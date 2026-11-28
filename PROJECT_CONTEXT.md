@@ -1,0 +1,160 @@
+# Catalysta — Project Context
+
+> Read this first. This file captures what Catalysta is, where the spec lives,
+> the current phase, and exact commands to build, test, and validate quality.
+
+## What Catalysta Is
+
+Catalysta is a **Windows-first, local-first AI coding environment** (a desktop
+app similar to a local Cursor/Claude Desktop). The architecture separates a
+UI-agnostic **Rust core** (that owns all state and business logic) from a **pure
+view** (the React frontend). Every model request must pass through a preflight
+guard before leaving the machine.
+
+- **License:** GPL-3.0-or-later.
+- **Authoritative spec:** [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md) (v2.0).
+- **Subordinate guidance:** [`docs/DYNAMIC-SCRUM.md`](docs/DYNAMIC-SCRUM.md) (Scrum; subordinate to MASTER-SPEC.md).
+
+## Current Phase
+
+**Phase 0 — Development Foundation.** No product features have been implemented.
+This work only establishes the toolchain, quality gates, CI, and agent
+instructions. Do **not** start Sprint 1 product work until a human explicitly
+authorizes it.
+
+## Stack
+
+- **Rust core:** Tokio async, Cargo workspace under [`crates/`](crates/).
+- **Desktop shell:** Tauri 2 (`apps/desktop/`).
+- **Frontend:** React 18 + TypeScript 5.7 + Vite 5 under
+  [`apps/desktop/frontend/`](apps/desktop/frontend).
+- **Data:** SQLite (WAL) via `rusqlite` (planned).
+- **HTTP:** `reqwest` with rustls (planned).
+- **Tokens:** `tiktoken-rs` (planned). **Indexing:** tree-sitter (planned).
+
+## Repository Layout
+
+```
+.
+├── .github/workflows/ci.yml        # CI (Rust + frontend, windows-latest)
+├── Cargo.toml                      # Cargo workspace manifest
+├── Cargo.lock                      # Locked (tracked)
+├── rust-toolchain.toml             # Pins stable + components
+├── rustfmt.toml                    # rustfmt config
+├── LICENSE                         # GPL-3.0-or-later
+├── readme.md
+├── docs/
+│   ├── MASTER-SPEC.md              # AUTHORITATIVE spec
+│   └── DYNAMIC-SCRUM.md            # Scrum (subordinate)
+├── crates/
+│   └── smoke/                      # Smoke-test crate (toolchain verification)
+│       ├── Cargo.toml
+│       ├── src/lib.rs
+│       └── src/main.rs
+└── apps/
+    └── desktop/
+        └── frontend/               # React + TS + Vite app
+            ├── package.json
+            ├── tsconfig.json
+            ├── vite.config.ts
+            ├── eslint.config.js
+            ├── .prettierrc.json
+            ├── .prettierignore
+            ├── index.html
+            └── src/
+                ├── main.tsx
+                ├── App.tsx
+                ├── App.test.tsx
+                ├── setupTests.ts
+                └── vite-env.d.ts
+```
+
+## How to Build / Run / Validate
+
+### Rust (requires rustup + stable toolchain)
+
+The Rust toolchain is installed via rustup. If a tool is not on `PATH`, locate
+it under `~/.rustup/toolchains/<channel>-x86_64-pc-windows-gnu/bin/` and call it
+by path, or run `source ~/.cargo/env` in a new shell.
+
+```bash
+# Format check (nonzero exit on mismatch)
+cargo fmt --all -- --check
+
+# Lint with warnings denied
+cargo clippy --all-targets --all-features -- -D warnings
+
+# Build
+cargo build --workspace
+
+# Test
+cargo test --workspace
+```
+
+### Frontend (requires Node.js >= 20 and npm)
+
+```bash
+cd apps/desktop/frontend
+npm ci                     # install deps (deterministic, from lockfile)
+npm run typecheck          # tsc -b
+npm run lint               # eslint (flat config), --max-warnings 0
+npm run format:check       # prettier --check
+npm run test               # vitest run
+npm run build              # tsc -b && vite build
+```
+
+## Testing Expectations
+
+- **Rust:** unit tests live next to code; integration tests under `crates/*/tests/`.
+  The crate `crates/smoke/` provides a minimal smoke test to verify the toolchain.
+- **Frontend:** Vitest + jsdom. Component tests use `@testing-library/react`.
+  Add DOM matchers via `src/setupTests.ts` (imports `@testing-library/jest-dom`).
+- Quality gates must **fail fast**: any failure must produce a nonzero exit code.
+
+## Code Conventions
+
+- **Rust:** `rustfmt` + `clippy -D warnings`. No `unsafe_code` (warned).
+- **TypeScript:** strict mode; `noUnusedLocals`, `noUnusedParameters`,
+  `noFallthroughCasesInSwitch`.
+- **Lint:** ESLint flat config (`eslint.config.js`) via `@typescript-eslint`.
+- **Format:** Prettier (single quotes, trailing commas, print width 100).
+- Keep the frontend a **pure view**; business logic stays in the Rust core.
+
+## Architectural Constraints (do not violate)
+
+- The Rust core owns all state; the frontend is a view.
+- Every model request goes through a preflight guard.
+- The Tauri adapter contains no business logic.
+- Do not move business logic from Rust into the frontend.
+
+## MVP Exclusions (Phase 0)
+
+No editor, chat, agent orchestration, context management, SQLite app data, tool
+execution, or Sprint 1 product features. This phase is tooling only.
+
+## Instructions for Future Agents
+
+1. **Read the spec first.** [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md) is the
+   source of truth. [`docs/DYNAMIC-SCRUM.md`](docs/DYNAMIC-SCRUM.md) is
+   subordinate.
+2. Work **within** the existing architecture; keep the Rust/frontend split.
+3. Make **small, focused** changes.
+4. Do **not** silently change the architecture, stack, or the
+   `EnsureCreatedAsync()` database initialization strategy. If a change is
+   needed, explain it and ask.
+5. **Run tests and quality checks** before claiming success.
+6. **Fix warnings** — `clippy -D warnings` and `lint --max-warnings 0` must be
+   clean.
+7. **Update docs** (this file, the spec, the Scrum doc) when behavior changes.
+8. **Never commit, stage, or push** unless explicitly asked.
+9. **Never claim a check passed unless you executed it** and saw the exit code.
+10. **Report environmental limitations separately** (offline CI, missing
+    toolchains, network restrictions) rather than hiding them.
+
+## Known Environment Notes
+
+- The workspace path contains spaces (`E:\Software Projects\Catalysta`). Quote
+  paths in shell commands.
+- `cmd.exe` does not support `&&`/`;` chaining the same way as bash; run
+  verification commands individually.
+- Rust installs to `~/.rustup/...`, not `~/.cargo/bin`, by default.
