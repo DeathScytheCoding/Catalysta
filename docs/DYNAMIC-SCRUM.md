@@ -7,7 +7,7 @@
 | Product | Catalysta (working name; confirm branding separately) |
 | Source of truth | `MAIN_SPEC.md` — v2.0, 2026-11-28 |
 | Document role | Living Scrum planning and execution record; subordinate to `MAIN_SPEC.md` |
-| Current state | Pre-MVP / Sprint 1 not yet started |
+| Current state | Pre-MVP / Sprint 1 **authorized and ready to implement** |
 | Product Owner | User |
 | Scrum Master | To be assigned / agent may facilitate Scrum practices |
 | Developers | User and coding agent(s), as assigned |
@@ -159,7 +159,7 @@ The backlog is ordered by a combination of product value, architectural dependen
 |---|---|
 | Sprint | 1 |
 | Proposed duration | 2 weeks |
-| State | Not started |
+| State | **Authorized 2026-11-28 by Product Owner; ready to implement.** Implementation begins in Code mode. |
 | Sprint Goal | Establish a buildable application foundation with a clean Rust-core / Tauri-adapter / React-frontend boundary, and prove that the core can persist and replay a minimal ordered event stream. |
 | Sprint scope | A deliberately small, testable slice of Phase 0 |
 | Selected PBIs | PB-001 (slice), PB-002 (minimal contract), PB-003 (minimal event log), PB-005 (logging baseline) |
@@ -222,7 +222,7 @@ Update this section during each working day / agent session. Keep entries concis
 
 | Date | Completed since last checkpoint | Next work | Blockers / decisions needed | Sprint Goal confidence |
 |---|---|---|---|---|
-| TBD | Sprint not started | Repository inspection | Confirm repository state and available capacity | Not assessed |
+| 2026-11-28 | Sprint 1 authorized by Product Owner; planning documents complete in `plans/`. | Begin PB-001 (workspace + Tauri shell). | None. | Not assessed |
 
 ### 6.6 Sprint Review
 
@@ -301,6 +301,8 @@ The agent maintaining this document MUST:
 | Date | Change | Reason |
 |---|---|---|
 | 2026-11-28 | Initial Scrum backlog and Sprint 1 plan created from `MAIN_SPEC.md` v2.0 | Establish an actionable, maintainable delivery plan |
+| 2026-11-28 | Sprint 1 authorized by the Product Owner; marked "authorized and ready to implement." Begin implementation per `plans/`. | Product Owner approval of the Sprint 1 slice |
+| 2026-11-28 | Created `docs/DECISIONS.md` and `docs/KNOWN_ISSUES.md` templates for recording architectural decisions and issues. | Maintain a durable decisions/issues log per spec §9 and §6 |
 
 ---
 

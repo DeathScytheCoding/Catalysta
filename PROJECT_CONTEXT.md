@@ -157,8 +157,43 @@ execution, or Sprint 1 product features. This phase is tooling only.
 7. **Update docs** (this file, the spec, the Scrum doc) when behavior changes.
 8. **Never commit, stage, or push** unless explicitly asked.
 9. **Never claim a check passed unless you executed it** and saw the exit code.
-10. **Report environmental limitations separately** (offline CI, missing
-    toolchains, network restrictions) rather than hiding them.
+11. **Report environmental limitations separately** (offline CI, missing
+     toolchains, network restrictions) rather than hiding them.
+
+## Resume Here (Sprint 1 Authorized — Ready to Implement)
+
+**Sprint 1 is authorized by the Product Owner (2026-11-28).** Detailed, actionable
+plans live in the [`plans/`](plans) directory. They break Sprint 1 into four PBI
+plans (PB-001, PB-002, PB-003, PB-005) plus a verification/acceptance document.
+`docs/DYNAMIC-SCRUM.md` now marks Sprint 1 as "authorized and ready to implement."
+
+**To implement Sprint 1 (in Code mode):**
+
+1. Read [`plans/README.md`](plans/README.md) for authority hierarchy and repo state.
+2. Read [`plans/sprint-1.md`](plans/sprint-1.md) for the Sprint Goal, constraints, ordering, and verification commands.
+3. Follow the PBI plans in dependency order:
+   `plans/pb-001-workspace-shell.md` → `plans/pb-002-command-event-contract.md` →
+   `plans/pb-003-event-log-persistence.md` (independent of these,
+   `plans/pb-005-logging.md` may start anytime).
+4. Use [`plans/verification-acceptance.md`](plans/verification-acceptance.md) to run every check and record actual exit codes.
+5. Record decisions in `docs/DECISIONS.md` and issues in `docs/KNOWN_ISSUES.md` (templates already drafted).
+6. Update `docs/DYNAMIC-SCRUM.md` (checkpoint notes, PBI statuses), `docs/MASTER-SPEC.md`/`DYNAMIC-SCRUM.md` decisions, and this file as decisions are made.
+
+**Sprint 1 goal:** a buildable Tauri + React/TS + Rust shell with a clean
+Rust-core / Tauri-adapter / React-frontend boundary, and a persisted,
+sequence-numbered event stream that can be replayed after restart. See
+`docs/DYNAMIC-SCRUM.md` §6 for the full Sprint Backlog.
+
+**Do not** begin Sprint 2 or any Phase 1 feature work until Sprint 1 is complete
+and its acceptance criteria pass.
+
+**State at hand-off:** All Rust and frontend scaffolding is verified as-is
+(`crates/smoke/` toolchain crate, `apps/desktop/frontend/` React app). The
+`apps/desktop/src-tauri/` backend, `crates/catalysta-core/`, the command/event
+contract, the event log, and logging baseline do **not** exist yet — they are to
+be created by Sprint 1 per the plans. [`docs/DECISIONS.md`](docs/DECISIONS.md) and
+[`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) are drafted; fill them in during
+implementation.
 
 ## Known Environment Notes
 
