@@ -120,6 +120,15 @@ npm run build              # tsc -b && vite build
 - **Format:** Prettier (single quotes, trailing commas, print width 100).
 - Keep the frontend a **pure view**; business logic stays in the Rust core.
 
+## Line Endings (LF)
+
+`.gitattributes` forces LF on checkout for all text files (`* text=auto eol=lf`).
+The local repo sets `core.autocrlf=true`, so without `.gitattributes` git would
+rewrite the LF-authored files to CRLF on checkout and break the formatters.
+- **Rust:** `rustfmt.toml` sets `newline_style = "Unix"`; `cargo fmt --all -- --check` fails on CRLF.
+- **Frontend:** Prettier uses the default `endOfLine = "lf"`; `format:check` fails on CRLF.
+- `git ls-files --eol` should show `w/lf i/lf` for every tracked text file. Keep authored files LF.
+
 ## Architectural Constraints (do not violate)
 
 - The Rust core owns all state; the frontend is a view.
