@@ -6,7 +6,7 @@
 | **Version** | 2.0 (MVP re-scope) |
 | **Date** | 2026-11-28 |
 | **Status** | Planning / pre-MVP |
-| **Working title** | TBD (placeholder: "the app") |
+| **Working title** | Catalysta |
 | **Primary language** | Rust (core), TypeScript (frontend) |
 | **Target platform** | Windows-first; cross-platform is an architectural constraint, not an MVP deliverable |
 | **Philosophy** | Local-first, modular, model-agnostic, context-efficient |
