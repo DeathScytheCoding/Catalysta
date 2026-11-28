@@ -1,0 +1,37 @@
+# Catalysta — Cargo workspace manifest.
+#
+# This is the root of a Cargo workspace. Product crates (core, context-manager,
+# model-providers, ...) are added here under `crates/` as the project is built.
+# See the workspace layout in docs/MASTER-SPEC.md §3.6.
+#
+# Run `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`,
+# and `cargo test` from this directory.
+
+[workspace]
+resolver = "2"
+members = [
+    "crates/smoke",
+]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.80"
+license = "GPL-3.0-or-later"
+
+# Shared dependencies are declared here and re-exported by member crates so that
+# every crate pins the same versions. Add crates here rather than in individual
+# package manifests.
+[workspace.dependencies]
+
+# Lints are defined once at the workspace level and enabled in each member with
+# `[lints] workspace = true`.
+#
+# The baseline is clippy::all (correctness + suspicious + style + complexity +
+# perf), which is the standard, well-understood default. We deliberately do not
+# enable pedantic / cargo / nursery groups yet; add them per-crate only when a
+# meaningful value is demonstrated.
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = "warn"

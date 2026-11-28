@@ -1,0 +1,17 @@
+# rustfmt configuration for the Catalysta workspace.
+#
+# This is a single, shared configuration applied to every crate in the
+# workspace so that formatting is consistent across the project. Verify it with
+# `cargo fmt --check` (no files modified) or apply it with `cargo fmt`.
+#
+# Only stable, channel-independent options are set here.
+
+# Use edition 2021 style formatting.
+edition = "2021"
+
+# These match rustfmt's documented defaults, stated explicitly so the intent is
+# visible and future changes are easy to spot.
+max_width = 100
+hard_tabs = false
+tab_spaces = 4
+newline_style = "Unix"
