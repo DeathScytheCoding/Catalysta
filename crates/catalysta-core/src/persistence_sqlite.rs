@@ -1,0 +1,237 @@
+//! SQLite-backed [`EventStore`] using WAL mode and forward migrations.
+//!
+//! This is the concrete persistence implementation for the sprint. The core
+//! depends only on the [`EventStore`] trait (see [`crate::persistence`]), so all
+//! SQLite-specific types are confined to this module. See `docs/DECISIONS.md`
+//! (D-004) for the `rusqlite` + `rusqlite-migrations` choice.
+//!
+//! The connection is wrapped in a [`std::sync::Mutex`] so the store satisfies
+//! the [`EventStore`] `Send + Sync` bound while remaining safe to share.
+
+use anyhow::{anyhow, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite_migration::{Migrations, M};
+use std::sync::Mutex;
+
+use crate::event::Event;
+use crate::persistence::EventStore;
+
+/// Name of the events table.
+const EVENTS_TABLE: &str = "events";
+
+/// The event schema. A single table with a sequence-numbered primary key.
+///
+/// `rusqlite_migration` uses `user_version` to apply forward migrations
+/// idempotently (see D-004).
+fn migrations() -> Migrations<'static> {
+    Migrations::new(vec![M::up(
+        r#"
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+"#,
+    )])
+}
+
+/// SQLite-backed event store.
+///
+/// The database lives at the path supplied to [`SqliteEventStore::open`].
+/// `append`/`read_all` preserve ascending sequence order.
+pub struct SqliteEventStore {
+    conn: Mutex<Connection>,
+}
+
+impl SqliteEventStore {
+    /// Open (creating if needed) a SQLite database at `path` and apply the
+    /// event schema migration.
+    ///
+    /// The database is opened in WAL mode for concurrent readers.
+    pub fn open(path: &std::path::Path) -> Result<Self> {
+        // Ensure the parent directory exists so opening the database does not
+        // fail on a fresh data directory.
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let mut conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+
+        // Apply the forward migration(s).
+        migrations().to_latest(&mut conn)?;
+
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// Serialize an event to its row values.
+    fn event_to_row(event: &Event) -> (i64, String, String, i64) {
+        (
+            event.id as i64,
+            event.kind.clone(),
+            event.payload.to_string(),
+            event.created_at,
+        )
+    }
+
+    /// Deserialize a row back into an event.
+    fn row_to_event(id: i64, kind: String, payload: String, created_at: i64) -> Result<Event> {
+        let payload = serde_json::from_str(&payload)
+            .map_err(|e| anyhow!("event payload is not valid JSON: {e}"))?;
+        Ok(Event {
+            id: id as u64,
+            kind,
+            payload,
+            created_at,
+        })
+    }
+
+    /// Compute the next strictly-increasing sequence number: one past the
+    /// current maximum `id` (or `0` for an empty table).
+    fn next_sequence_number(conn: &Connection) -> Result<i64> {
+        let max_id: Option<i64> = conn
+            .query_row(&format!("SELECT MAX(id) FROM {EVENTS_TABLE}"), [], |row| {
+                row.get::<_, Option<i64>>(0)
+            })
+            .optional()?
+            .flatten();
+        Ok(max_id.map_or(0, |m| m + 1))
+    }
+
+    /// Insert a fully-formed event, returning the stored row unchanged.
+    fn insert(conn: &Connection, event: &Event) -> Result<Event> {
+        let (id, kind, payload, created_at) = Self::event_to_row(event);
+        conn.execute(
+            &format!(
+                "INSERT INTO {EVENTS_TABLE} (id, kind, payload, created_at) VALUES (?1, ?2, ?3, ?4)"
+            ),
+            params![id, kind, payload, created_at],
+        )?;
+        Ok(event.clone())
+    }
+}
+
+impl EventStore for SqliteEventStore {
+    fn append(&self, event: &Event) -> Result<Event> {
+        let conn = self.conn.lock().expect("event store mutex poisoned");
+        // Assign the next strictly-increasing sequence number from the table so
+        // the store is self-sequencing even when appended to directly (bypassing
+        // the `EventLog` bookkeeping).
+        let id = Self::next_sequence_number(&conn)? as u64;
+        let persisted = Self::insert(
+            &conn,
+            &Event {
+                id,
+                kind: event.kind.clone(),
+                payload: event.payload.clone(),
+                created_at: event.created_at,
+            },
+        )?;
+        Ok(persisted)
+    }
+
+    fn read_all(&self) -> Result<Vec<Event>> {
+        let conn = self.conn.lock().expect("event store mutex poisoned");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT id, kind, payload, created_at FROM {EVENTS_TABLE} ORDER BY id ASC"
+        ))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        rows.into_iter()
+            .map(|(id, kind, payload, created_at)| {
+                Self::row_to_event(id, kind, payload, created_at)
+            })
+            .collect::<Result<_>>()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SqliteEventStore;
+    use crate::event::Event;
+    use crate::persistence::EventStore;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    /// A unique temp path per test so tests do not collide.
+    fn temp_db(name: &str) -> PathBuf {
+        let mut path = std::env::temp_dir();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        path.push(format!("catalysta-event-store-{name}-{nanos}.sqlite"));
+        path
+    }
+
+    fn record(text: &str) -> Event {
+        Event::new("record", json!({ "text": text }))
+    }
+
+    #[test]
+    fn migration_applies_cleanly_on_fresh_db() {
+        let path = temp_db("fresh");
+        let store = SqliteEventStore::open(&path).unwrap();
+        // A fresh store must not error; the schema was created.
+        assert!(store.read_all().unwrap().is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn append_assigns_sequence_numbers() {
+        let path = temp_db("append");
+        let store = SqliteEventStore::open(&path).unwrap();
+        let event = store.append(&record("a")).unwrap();
+        assert_eq!(event.id, 0);
+        assert_eq!(event.kind, "record");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn read_all_returns_events_in_order() {
+        let path = temp_db("order");
+        let store = SqliteEventStore::open(&path).unwrap();
+        store.append(&record("a")).unwrap();
+        store.append(&record("b")).unwrap();
+        store.append(&record("c")).unwrap();
+
+        let all = store.read_all().unwrap();
+        let ids: Vec<u64> = all.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![0, 1, 2]);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn persistence_survives_reopen_round_trip() {
+        let path = temp_db("roundtrip");
+
+        {
+            let store = SqliteEventStore::open(&path).unwrap();
+            store.append(&record("a")).unwrap();
+            store.append(&record("b")).unwrap();
+            store.append(&record("c")).unwrap();
+            // Drop the store (and its connection) before reopening.
+        }
+
+        // Reopen; events must be durable and ordered.
+        let reopened = SqliteEventStore::open(&path).unwrap();
+        let all = reopened.read_all().unwrap();
+        assert_eq!(all.len(), 3);
+        let ids: Vec<u64> = all.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![0, 1, 2]);
+        assert_eq!(all[1].payload, json!({ "text": "b" }));
+        let _ = std::fs::remove_file(&path);
+    }
+}

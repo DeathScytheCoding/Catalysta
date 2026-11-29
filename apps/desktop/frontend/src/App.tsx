@@ -1,12 +1,88 @@
-// Minimal placeholder root component.
+// Root component for the Catalysta sprint-1 demo.
 //
 // The frontend is a pure view layer that talks to the Rust core through the
 // Tauri adapter; business logic lives in the Rust core. See
-// docs/MASTER-SPEC.md §3 for the architecture. This component is intentionally
-// empty so the tooling (lint, typecheck, format, tests) can be verified before
-// real UI is built.
+// docs/MASTER-SPEC.md §3 for the architecture.
+//
+// This demo wires the core command/event contract end to end:
+//   * invoke("record", { text }) sends a Command into the core; the core
+//     appends a persisted Event and returns its sequence id.
+//   * listen("demo-event", ...) receives the Event the core emits back.
+// No business logic lives here — the view only renders payloads.
+import { useCallback, useEffect, useState } from 'react';
+import { type Event, listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
+
+const DEMO_EVENT_NAME = 'demo-event';
+
+/** Shape of a core Event as it crosses the IPC boundary (camelCase JSON). */
+interface DemoEvent {
+  id: number;
+  kind: string;
+  payload: Record<string, unknown>;
+  createdAt: number;
+}
+
 function App(): JSX.Element {
-  return <main className="app">Catalysta</main>;
+  const [text, setText] = useState('');
+  const [log, setLog] = useState<DemoEvent[]>([]);
+
+  // Register the one-way event listener once for the lifetime of the app.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    const unlistenPromise = listen<DemoEvent>(DEMO_EVENT_NAME, (event: Event<DemoEvent>) => {
+      setLog((prev) => [...prev, event.payload]);
+    });
+    unlistenPromise.then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      void unlistenPromise;
+      if (unlisten) {
+        void unlisten();
+      }
+    };
+  }, []);
+
+  const onSubmit = useCallback(async () => {
+    const trimmed = text.trim();
+    if (trimmed === '') {
+      return;
+    }
+    const id = await invoke<number>('record', { text: trimmed });
+    setText('');
+    setLog((prev) => [...prev, { id, kind: 'record', payload: { text: trimmed }, createdAt: 0 }]);
+  }, [text]);
+
+  return (
+    <main className="app">
+      <h1>Catalysta</h1>
+      <p className="hint">Type a note, record it, and watch the core append a persisted event.</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void onSubmit();
+        }}
+      >
+        <input
+          aria-label="note text"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="A note for the event log..."
+        />
+        <button type="submit">Record</button>
+      </form>
+      <ol className="event-log">
+        {log.map((event, index) => (
+          <li key={`${event.id ?? index}-${index}`}>
+            <code>
+              #{event.id ?? index} {event.kind} — {JSON.stringify(event.payload)}
+            </code>
+          </li>
+        ))}
+      </ol>
+    </main>
+  );
 }
 
 export default App;

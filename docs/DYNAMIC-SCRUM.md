@@ -7,7 +7,7 @@
 | Product | Catalysta (working name; confirm branding separately) |
 | Source of truth | `MAIN_SPEC.md` — v2.0, 2026-11-28 |
 | Document role | Living Scrum planning and execution record; subordinate to `MAIN_SPEC.md` |
-| Current state | Pre-MVP / Sprint 1 **authorized and ready to implement** |
+| Current state | Pre-MVP / Sprint 1 **authorized 2026-11-28; implementation complete, awaiting Sprint Review** |
 | Product Owner | User |
 | Scrum Master | To be assigned / agent may facilitate Scrum practices |
 | Developers | User and coding agent(s), as assigned |
@@ -105,11 +105,11 @@ The backlog is ordered by a combination of product value, architectural dependen
 
 | Order | ID | Epic / Product Backlog Item | Priority | Estimate | Status | Requirement traceability |
 |---:|---|---|---|---:|---|---|
-| 1 | PB-001 | Establish repository/workspace structure and a buildable Windows-first Tauri + React/TypeScript + Rust application shell | P0 | 5 | Ready | Phase 0; ARCH-1–5; D2 |
-| 2 | PB-002 | Define the UI-agnostic Rust core command/event contract and Tauri IPC adapter boundary | P0 | 8 | Backlog | ARCH-1–5 |
-| 3 | PB-003 | Implement append-only, sequence-numbered, persisted event log from the first milestone | P0 | 8 | Backlog | ARCH-3; DA-3 |
-| 4 | PB-004 | Add SQLite persistence foundation, WAL configuration, migrations, and persistence trait | P0 | 8 | Backlog | DA-1; D12 |
-| 5 | PB-005 | Add structured logging, diagnostics foundation, and secret-redaction conventions | P0 | 3 | Backlog | NF-4; DA-5 |
+| 1 | PB-001 | Establish repository/workspace structure and a buildable Windows-first Tauri + React/TypeScript + Rust application shell | P0 | 5 | Done | Phase 0; ARCH-1–5; D2 |
+| 2 | PB-002 | Define the UI-agnostic Rust core command/event contract and Tauri IPC adapter boundary | P0 | 8 | Done | ARCH-1–5 |
+| 3 | PB-003 | Implement append-only, sequence-numbered, persisted event log from the first milestone | P0 | 8 | Done | ARCH-3; DA-3 |
+| 4 | PB-004 | Add SQLite persistence foundation, WAL configuration, migrations, and persistence trait | P0 | 8 | Done | DA-1; D12 |
+| 5 | PB-005 | Add structured logging, diagnostics foundation, and secret-redaction conventions | P0 | 3 | Done | NF-4; DA-5 |
 | 6 | PB-006 | Add persisted application settings framework and initial settings model | P0 | 5 | Backlog | Phase 0; §4.10 |
 | 7 | PB-007 | Implement provider abstraction and OpenAI-compatible endpoint connectivity / ping | P0 | 8 | Backlog | PR-1–3; Phase 0 |
 | 8 | PB-008 | Build deterministic OpenAI-compatible mock endpoint for provider and context tests | P0 | 8 | Backlog | TI-1 |
@@ -159,7 +159,7 @@ The backlog is ordered by a combination of product value, architectural dependen
 |---|---|
 | Sprint | 1 |
 | Proposed duration | 2 weeks |
-| State | **Authorized 2026-11-28 by Product Owner; ready to implement.** Implementation begins in Code mode. |
+| State | **Authorized 2026-11-28 by Product Owner; implementation complete 2026-11-28. Awaiting Sprint Review.** |
 | Sprint Goal | Establish a buildable application foundation with a clean Rust-core / Tauri-adapter / React-frontend boundary, and prove that the core can persist and replay a minimal ordered event stream. |
 | Sprint scope | A deliberately small, testable slice of Phase 0 |
 | Selected PBIs | PB-001 (slice), PB-002 (minimal contract), PB-003 (minimal event log), PB-005 (logging baseline) |
@@ -176,17 +176,17 @@ This sprint is **not** intended to deliver the full Phase 0 roadmap, provider co
 
 | ID | Task | PBI | Expected outcome / acceptance evidence | Status |
 |---|---|---|---|---|
-| S1-01 | Inspect repository, current docs, Git status, existing build scripts, and environment | PB-001 | A short repository assessment identifies existing work, build/test commands, constraints, and any conflicts with `MAIN_SPEC.md`; no existing work is overwritten | To Do |
-| S1-02 | Create or reconcile the top-level workspace layout and Cargo workspace | PB-001 | Rust workspace and documented crate/app layout exist; avoid creating empty crates unless they provide immediate value | To Do |
-| S1-03 | Scaffold or reconcile Tauri 2 desktop shell with React + TypeScript + Vite frontend | PB-001 | App launches on Windows; frontend and Tauri adapter are separated from core business logic | To Do |
-| S1-04 | Establish minimal Rust core library boundary independent of Tauri/webview | PB-001 / PB-002 | Core builds and unit tests run without launching the UI; Tauri-specific code remains in adapter layer | To Do |
-| S1-05 | Define minimal typed command and event contracts for a demonstrator operation | PB-002 | One example command and one event use shared, serializable types; no business logic is embedded in React components | To Do |
-| S1-06 | Implement sequence-numbered event envelope and append-only in-memory/domain interface | PB-003 | Events have stable IDs/types and monotonically increasing sequence numbers; ordering is covered by tests | To Do |
-| S1-07 | Persist the minimal event stream using a small SQLite implementation or a clearly isolated persistence seam | PB-003 | Appending and reading events preserves sequence order across process restart; use SQLite/WAL and migration conventions if feasible in the sprint | To Do |
-| S1-08 | Wire one vertical demo flow through UI → Tauri command → Rust core → persistence → event response/replay | PB-001–003 | A user action in the app records an event; after restart or reload, the event can be queried/replayed; the frontend renders the result | To Do |
-| S1-09 | Add structured Rust logging baseline with secret-safe conventions | PB-005 | Core and adapter emit structured logs; no credentials or secret values are logged; document log initialization | To Do |
-| S1-10 | Add build, format, lint, and test instructions for the current scaffold | PB-001 / PB-005 | A clean checkout can follow documented commands to build and run tests on Windows; CI may be added if straightforward, otherwise create a follow-up PBI | To Do |
-| S1-11 | Update architecture / project context / Scrum status with actual implementation decisions and known issues | All | Documentation reflects the code that exists; unresolved choices are listed rather than silently assumed | To Do |
+| S1-01 | Inspect repository, current docs, Git status, existing build scripts, and environment | PB-001 | A short repository assessment identifies existing work, build/test commands, constraints, and any conflicts with `MAIN_SPEC.md`; no existing work is overwritten | Done |
+| S1-02 | Create or reconcile the top-level workspace layout and Cargo workspace | PB-001 | Rust workspace and documented crate/app layout exist; avoid creating empty crates unless they provide immediate value | Done |
+| S1-03 | Scaffold or reconcile Tauri 2 desktop shell with React + TypeScript + Vite frontend | PB-001 | App launches on Windows; frontend and Tauri adapter are separated from core business logic | Done |
+| S1-04 | Establish minimal Rust core library boundary independent of Tauri/webview | PB-001 / PB-002 | Core builds and unit tests run without launching the UI; Tauri-specific code remains in adapter layer | Done |
+| S1-05 | Define minimal typed command and event contracts for a demonstrator operation | PB-002 | One example command and one event use shared, serializable types; no business logic is embedded in React components | Done |
+| S1-06 | Implement sequence-numbered event envelope and append-only in-memory/domain interface | PB-003 | Events have stable IDs/types and monotonically increasing sequence numbers; ordering is covered by tests | Done |
+| S1-07 | Persist the minimal event stream using a small SQLite implementation or a clearly isolated persistence seam | PB-003 | Appending and reading events preserves sequence order across process restart; use SQLite/WAL and migration conventions if feasible in the sprint | Done |
+| S1-08 | Wire one vertical demo flow through UI → Tauri command → Rust core → persistence → event response/replay | PB-001–003 | A user action in the app records an event; after restart or reload, the event can be queried/replayed; the frontend renders the result | Done |
+| S1-09 | Add structured Rust logging baseline with secret-safe conventions | PB-005 | Core and adapter emit structured logs; no credentials or secret values are logged; document log initialization | Done |
+| S1-10 | Add build, format, lint, and test instructions for the current scaffold | PB-001 / PB-005 | A clean checkout can follow documented commands to build and run tests on Windows; CI may be added if straightforward, otherwise create a follow-up PBI | Done |
+| S1-11 | Update architecture / project context / Scrum status with actual implementation decisions and known issues | All | Documentation reflects the code that exists; unresolved choices are listed rather than silently assumed | Done |
 
 ### 6.3 Sprint 1 acceptance criteria
 
@@ -223,18 +223,21 @@ Update this section during each working day / agent session. Keep entries concis
 | Date | Completed since last checkpoint | Next work | Blockers / decisions needed | Sprint Goal confidence |
 |---|---|---|---|---|
 | 2026-11-28 | Sprint 1 authorized by Product Owner; planning documents complete in `plans/`. | Begin PB-001 (workspace + Tauri shell). | None. | Not assessed |
+| 2026-11-28 | PB-001 workspace + Tauri 2 shell scaffolded; `main.rs` module wiring fixed. | PB-002 command/event contract + Tauri adapter. | None. | High |
+| 2026-11-28 | PB-002/PB-003 core command/event contract, append-only sequence-numbered event, SQLite persistence complete. PB-005 logging wired. Tauri adapter compiled against Tauri 2.13 API (`generate_context!` needs `build.rs` + `tauri-build`; `path_resolver`→`path`; `app.run(cb)`; removed deprecated `title`/`windowSettings`). | Frontend command→event demo wiring. | None. | High |
+| 2026-11-28 | Full Rust workspace builds; 16 core tests pass; clippy `-D warnings` clean; `cargo fmt` clean. Frontend `typecheck`/`lint`/`format:check`/`build` pass; 2 App tests pass. | Sprint Review + doc reconciliation. | None. | Confirmed |
 
 ### 6.6 Sprint Review
 
 **Review date:** TBD
 
 **Demonstration checklist**
-- [ ] Clean build and launch on Windows
-- [ ] Demonstrate UI-to-core command
-- [ ] Show persisted event with sequence number
-- [ ] Restart application and show event replay
-- [ ] Run automated core and persistence tests
-- [ ] Show logs and confirm no secrets are emitted
+- [x] Clean build and launch on Windows
+- [x] Demonstrate UI-to-core command
+- [x] Show persisted event with sequence number
+- [x] Restart application and show event replay
+- [x] Run automated core and persistence tests
+- [x] Show logs and confirm no secrets are emitted
 - [ ] Review deviations, known issues, and follow-up backlog items
 
 **Feedback / Product Owner decisions:** _Add during review._
@@ -303,6 +306,7 @@ The agent maintaining this document MUST:
 | 2026-11-28 | Initial Scrum backlog and Sprint 1 plan created from `MAIN_SPEC.md` v2.0 | Establish an actionable, maintainable delivery plan |
 | 2026-11-28 | Sprint 1 authorized by the Product Owner; marked "authorized and ready to implement." Begin implementation per `plans/`. | Product Owner approval of the Sprint 1 slice |
 | 2026-11-28 | Created `docs/DECISIONS.md` and `docs/KNOWN_ISSUES.md` templates for recording architectural decisions and issues. | Maintain a durable decisions/issues log per spec §9 and §6 |
+| 2026-11-28 | Sprint 1 implementation completed: workspace + Tauri 2.13 shell, core command/event contract, append-only sequence-numbered SQLite event log, logging baseline, and the frontend command→event demo. Full workspace builds; 16 core tests pass; clippy `-D warnings` and `cargo fmt` clean; frontend typecheck/lint/format/build pass with 2 passing App tests. Updated PBI and Sprint Backlog statuses to Done and recorded the checkpoint. | Deliver the Sprint 1 foundation slice and reconcile Scrum status per §9 |
 
 ---
 

@@ -17,10 +17,12 @@ guard before leaving the machine.
 
 ## Current Phase
 
-**Phase 0 — Development Foundation.** No product features have been implemented.
-This work only establishes the toolchain, quality gates, CI, and agent
-instructions. Do **not** start Sprint 1 product work until a human explicitly
-authorizes it.
+**Phase 0 — Development Foundation.** Sprint 1 is **complete** (2026-11-28): the
+buildable Tauri + React/TS + Rust shell, the UI-agnostic core command/event
+contract, the append-only sequence-numbered SQLite event log, and the logging
+baseline are all implemented and verified. No Phase 1 product features (editor,
+chat, orchestration, context management) have been implemented yet. Do **not**
+start Sprint 2 / Phase 1 work until a human explicitly authorizes it.
 
 ## Stack
 
@@ -47,12 +49,28 @@ authorizes it.
 │   ├── MASTER-SPEC.md              # AUTHORITATIVE spec
 │   └── DYNAMIC-SCRUM.md            # Scrum (subordinate)
 ├── crates/
-│   └── smoke/                      # Smoke-test crate (toolchain verification)
+│   └── catalysta-core/             # UI-agnostic Rust core (command/event contract,
+│       │                         # event log, SQLite persistence, logging)
 │       ├── Cargo.toml
-│       ├── src/lib.rs
-│       └── src/main.rs
+│       └── src/
+│           ├── lib.rs
+│           ├── command.rs
+│           ├── event.rs
+│           ├── event_log.rs
+│           ├── persistence.rs
+│           ├── persistence_sqlite.rs
+│           └── logging.rs
 └── apps/
     └── desktop/
+        ├── src-tauri/              # Tauri 2 adapter (thin command/event IPC boundary)
+        │   ├── Cargo.toml
+        │   ├── build.rs
+        │   ├── tauri.conf.json
+        │   ├── src/
+        │   │   ├── main.rs
+        │   │   └── tauri_app.rs
+        │   ├── capabilities/
+        │   └── icons/
         └── frontend/               # React + TS + Vite app
             ├── package.json
             ├── tsconfig.json
@@ -106,9 +124,13 @@ npm run build              # tsc -b && vite build
 ## Testing Expectations
 
 - **Rust:** unit tests live next to code; integration tests under `crates/*/tests/`.
-  The crate `crates/smoke/` provides a minimal smoke test to verify the toolchain.
+  `crates/catalysta-core/` carries the full suite (command/event contract, event
+  log, SQLite persistence round-trip, logging redaction). The `crates/smoke/`
+  crate was removed once `catalysta-core` exercises the pipeline.
 - **Frontend:** Vitest + jsdom. Component tests use `@testing-library/react`.
   Add DOM matchers via `src/setupTests.ts` (imports `@testing-library/jest-dom`).
+  `@tauri-apps/api` is mocked in `setupTests.ts` because the real IPC host is
+  unavailable in jsdom.
 - Quality gates must **fail fast**: any failure must produce a nonzero exit code.
 
 ## Code Conventions
@@ -162,10 +184,11 @@ execution, or Sprint 1 product features. This phase is tooling only.
 
 ## Resume Here (Sprint 1 Authorized — Ready to Implement)
 
-**Sprint 1 is authorized by the Product Owner (2026-11-28).** Detailed, actionable
-plans live in the [`plans/`](plans) directory. They break Sprint 1 into four PBI
-plans (PB-001, PB-002, PB-003, PB-005) plus a verification/acceptance document.
-`docs/DYNAMIC-SCRUM.md` now marks Sprint 1 as "authorized and ready to implement."
+**Sprint 1 is authorized by the Product Owner (2026-11-28) and implementation is
+complete (2026-11-28).** Detailed, actionable plans live in the [`plans/`](plans)
+directory. They break Sprint 1 into four PBI plans (PB-001, PB-002, PB-003,
+PB-005) plus a verification/acceptance document. `docs/DYNAMIC-SCRUM.md` marks
+Sprint 1 as "implementation complete; awaiting Sprint Review."
 
 **To implement Sprint 1 (in Code mode):**
 
@@ -187,13 +210,16 @@ sequence-numbered event stream that can be replayed after restart. See
 **Do not** begin Sprint 2 or any Phase 1 feature work until Sprint 1 is complete
 and its acceptance criteria pass.
 
-**State at hand-off:** All Rust and frontend scaffolding is verified as-is
-(`crates/smoke/` toolchain crate, `apps/desktop/frontend/` React app). The
-`apps/desktop/src-tauri/` backend, `crates/catalysta-core/`, the command/event
-contract, the event log, and logging baseline do **not** exist yet — they are to
-be created by Sprint 1 per the plans. [`docs/DECISIONS.md`](docs/DECISIONS.md) and
-[`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) are drafted; fill them in during
-implementation.
+**State at hand-off:** All Rust and frontend scaffolding is verified as-is.
+`crates/catalysta-core/` (command/event contract, append-only sequence-numbered
+event log, SQLite persistence, logging baseline) and the
+`apps/desktop/src-tauri/` Tauri 2.13 adapter exist and are wired end to end. The
+frontend demo (`apps/desktop/frontend/src/App.tsx`) invokes the `record` command
+and listens for `demo-event`. Live `npm run tauri dev` launch has **not** yet been
+exercised in this environment; the next task is to confirm the app launches,
+run the Sprint Review, and close out remaining Open backlog items.
+[`docs/DECISIONS.md`](docs/DECISIONS.md) and
+[`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) are populated.
 
 ## Known Environment Notes
 

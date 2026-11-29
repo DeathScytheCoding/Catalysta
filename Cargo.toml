@@ -10,7 +10,8 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/smoke",
+    "crates/catalysta-core",
+    "apps/desktop/src-tauri",
 ]
 
 [workspace.package]
@@ -22,6 +23,17 @@ license = "GPL-3.0-or-later"
 # every crate pins the same versions. Add crates here rather than in individual
 # package manifests.
 [workspace.dependencies]
+# Shared dependencies are declared here and referenced by member crates so that
+# every crate pins the same versions.
+
+anyhow = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite_migration = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-core = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 
 # Lints are defined once at the workspace level and enabled in each member with
 # `[lints] workspace = true`.

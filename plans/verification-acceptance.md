@@ -37,14 +37,23 @@ Expected: all exit `0`.
 
 ### Tauri app launch (Windows, dev mode)
 
+The frontend `package.json` and the Tauri `src-tauri/` directory are **siblings** under `apps/desktop/`. The `beforeDevCommand`/`beforeBuildCommand` in `tauri.conf.json` are resolved relative to `apps/desktop/`, so they target `./frontend` (not `../frontend`):
+
 ```bat
-cd "e:\Software Projects\Catalysta\apps\desktop"
-npm run tauri dev
+cd "e:\Software Projects\Catalysta\apps\desktop\src-tauri"
+node "..\..\frontend\node_modules\@tauri-apps\cli\tauri.js" dev
 ```
 
-Expected: the window opens; the demonstrator command returns a value; an event is emitted to the frontend.
+or from the workspace root with `cargo` on `PATH`:
 
-> If `npm run tauri dev` needs `@tauri-apps/cli` or native build tools, add them in PB-001 and confirm. If they cannot be installed in this environment, record the limitation in `docs/KNOWN_ISSUES.md` and rely on the build/test commands above as evidence.
+```bat
+set "PATH=C:\Users\popcheese\.cargo\bin;C:\Users\popcheese\.rustup\toolchains\stable-x86_64-pc-windows-gnu\bin;%PATH%"
+node "e:\Software Projects\Catalysta\apps\desktop\frontend\node_modules\@tauri-apps\cli\tauri.js" dev
+```
+
+Expected: `npm --prefix ./frontend run dev` builds the Vite frontend, the Rust binary builds, the SQLite database migrates to version 1, and the app stays running in dev mode.
+
+> Verified 2026-11-28: the CLI builds, `beforeDevCommand` runs the Vite dev server, and the binary logs `Database migrated to version 1` and stays up. Note: `cargo` must be on `PATH` (rustup toolchain bin) or the CLI exits with "program not found".
 
 ## Test coverage checklist
 
