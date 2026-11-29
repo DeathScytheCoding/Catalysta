@@ -180,7 +180,32 @@ execution, or Sprint 1 product features. This phase is tooling only.
 8. **Never commit, stage, or push** unless explicitly asked.
 9. **Never claim a check passed unless you executed it** and saw the exit code.
 11. **Report environmental limitations separately** (offline CI, missing
-     toolchains, network restrictions) rather than hiding them.
+      toolchains, network restrictions) rather than hiding them.
+
+## Landmines
+
+- **Frontend demo renders `payload` from `App.tsx`:** the backend always emits a
+  full `DemoEvent`; the frontend renders `JSON.stringify(event.payload)`. In the
+  `onSubmit` handler the synthetic log entry must carry `payload: { text: trimmed }`
+  — an empty `payload: {}` was the cause of a past bug where the UI showed
+  `#0 record — {}` even though the backend stored the text correctly. Keep the two
+  in sync if the demo's entry shape changes.
+
+## Pitfalls & Workarounds
+
+**Tauri dev launch (permanent — applies every launch):**
+- The `@tauri-apps/cli` entry is `tauri.js`, **not** `bin.js` (per its
+  `package.json` `bin` field `{ "tauri": "./tauri.js" }`). Calling `bin.js`
+  fails with "Cannot find module".
+- It must be run from `apps/desktop/src-tauri/` (where `tauri.conf.json` lives).
+- It exits "program not found" if `cargo` isn't on `PATH`. Prepend the rustup
+  toolchain bin, e.g.
+  `set "PATH=C:\Users\popcheese\.cargo\bin;C:\Users\popcheese\.rustup\toolchains\stable-x86_64-pc-windows-gnu\bin;%PATH%"`.
+- The frontend is a **sibling** of `src-tauri` under `apps/desktop/`, but Tauri
+  resolves `beforeDevCommand`/`beforeBuildCommand` relative to `apps/desktop/`.
+  So those commands use `npm --prefix ./frontend run dev|build` — NOT
+  `../frontend` (which resolves to the nonexistent `apps/frontend`). See
+  `apps/desktop/src-tauri/tauri.conf.json`.
 
 ## Resume Here (Sprint 1 Authorized — Ready to Implement)
 
@@ -189,6 +214,18 @@ complete (2026-11-28).** Detailed, actionable plans live in the [`plans/`](plans
 directory. They break Sprint 1 into four PBI plans (PB-001, PB-002, PB-003,
 PB-005) plus a verification/acceptance document. `docs/DYNAMIC-SCRUM.md` marks
 Sprint 1 as "implementation complete; awaiting Sprint Review."
+
+**Sprint 1 is complete and the app launches.** No Sprint 2 / Phase 1 work is
+authorized — stop and ask before starting anything new.
+
+1. **Relaunch (Windows, dev mode):** from `apps/desktop/src-tauri/`, run
+   `node ..\..\frontend\node_modules\@tauri-apps\cli\tauri.js dev` with cargo on
+   `PATH` (see Pitfalls). The app builds, migrates the DB to version 1, and stays
+   up. Recorded events persist across relaunches.
+2. Run the Sprint Review / close out remaining Open backlog items in
+   `docs/DYNAMIC-SCRUM.md`.
+3. Do **not** begin Phase 1 (editor, chat, orchestration, context) until a human
+   explicitly authorizes it.
 
 **To implement Sprint 1 (in Code mode):**
 
@@ -210,14 +247,16 @@ sequence-numbered event stream that can be replayed after restart. See
 **Do not** begin Sprint 2 or any Phase 1 feature work until Sprint 1 is complete
 and its acceptance criteria pass.
 
-**State at hand-off:** All Rust and frontend scaffolding is verified as-is.
-`crates/catalysta-core/` (command/event contract, append-only sequence-numbered
-event log, SQLite persistence, logging baseline) and the
+**State at hand-off (verified 2026-11-29):** All Rust and frontend scaffolding is
+verified as-is. `crates/catalysta-core/` (command/event contract, append-only
+sequence-numbered event log, SQLite persistence, logging baseline) and the
 `apps/desktop/src-tauri/` Tauri 2.13 adapter exist and are wired end to end. The
 frontend demo (`apps/desktop/frontend/src/App.tsx`) invokes the `record` command
-and listens for `demo-event`. Live `npm run tauri dev` launch has **not** yet been
-exercised in this environment; the next task is to confirm the app launches,
-run the Sprint Review, and close out remaining Open backlog items.
+and listens for `demo-event`. Live `npm run tauri dev` launch **has** been
+exercised (see Resume Here #1) — backend logs "Database migrated to version 1",
+Vite serves HTTP 200, and the app stays up. Recorded events persist across
+relaunches (sequence numbers continue; e.g. a fresh run starts at id=2 after
+prior id=0/1). Commit `7aacef0 feat: Implement Sprint 1 foundation`.
 [`docs/DECISIONS.md`](docs/DECISIONS.md) and
 [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) are populated.
 
