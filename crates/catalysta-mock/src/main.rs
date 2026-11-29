@@ -1,0 +1,262 @@
+//! Standalone, deterministic OpenAI-compatible mock endpoint.
+//!
+//! This binary runs a tiny_http server that answers the subset of the OpenAI
+//! compatible `/v1/models` and `/v1/chat/completions` contract that the
+//! `catalysta_core` provider exercises in Sprint 2. It exists purely as test
+//! support: it is deterministic, isolated from production application code, and
+//! can be launched as a separate process.
+//!
+//! Usage:
+//!
+//! ```bat
+//! cargo run -p catalysta-mock -- --port 9099
+//! ```
+//!
+//! Optional flags (each also accepts an environment variable):
+//!
+//! * `--fail-models` / `MOCK_FAIL_MODELS=1` — return `503` on `/v1/models` to
+//!   exercise endpoint-error handling.
+//! * `--fail-auth` / `MOCK_FAIL_AUTH=1` — return `401` on `/v1/chat/completions`
+//!   to exercise authentication-failure handling.
+
+use std::env;
+use std::str::FromStr;
+
+use tiny_http::{Method, Request, Response, Server, StatusCode};
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+
+use catalysta_mock::{chat_completion_body, model_detail_body, model_list_body};
+
+/// The URL prefix the mock endpoint answers under.
+const MODELS_PATH: &str = "/v1/models";
+const CHAT_PATH: &str = "/v1/chat/completions";
+
+struct Args {
+    host: String,
+    port: u16,
+    fail_models: bool,
+    fail_auth: bool,
+}
+
+/// Parse CLI flags, falling back to environment variables and defaults.
+fn parse_args() -> Args {
+    let mut args = Args {
+        host: "127.0.0.1".to_string(),
+        port: 9099,
+        fail_models: false,
+        fail_auth: false,
+    };
+
+    let mut iter = env::args().skip(1);
+    while let Some(flag) = iter.next() {
+        match flag.as_str() {
+            "--host" => {
+                if let Some(value) = iter.next() {
+                    args.host = value;
+                }
+            }
+            "--port" => {
+                let value = match iter.next() {
+                    Some(v) => v,
+                    None => {
+                        eprintln!("--port requires a value");
+                        std::process::exit(2);
+                    }
+                };
+                args.port = u16::from_str(&value).unwrap_or_else(|_| {
+                    eprintln!("--port requires a numeric value");
+                    std::process::exit(2);
+                });
+            }
+            "--fail-models" => args.fail_models = true,
+            "--fail-auth" => args.fail_auth = true,
+            "-h" | "--help" => {
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth]");
+                std::process::exit(0);
+            }
+            other => {
+                eprintln!("unknown flag: {other}");
+                std::process::exit(2);
+            }
+        }
+    }
+
+    if let Ok(value) = env::var("MOCK_HOST") {
+        args.host = value;
+    }
+    if let Ok(value) = env::var("MOCK_PORT") {
+        if let Ok(port) = value.parse::<u16>() {
+            args.port = port;
+        } else {
+            eprintln!("MOCK_PORT is not numeric: {value}");
+            std::process::exit(2);
+        }
+    }
+    if is_truthy(env::var("MOCK_FAIL_MODELS").ok()) {
+        args.fail_models = true;
+    }
+    if is_truthy(env::var("MOCK_FAIL_AUTH").ok()) {
+        args.fail_auth = true;
+    }
+
+    args
+}
+
+/// Recognize common truthy spellings for boolean environment variables.
+fn is_truthy(value: Option<String>) -> bool {
+    matches!(
+        value
+            .as_deref()
+            .map(|v| v.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
+/// Build a JSON response with the given status code.
+fn json_response(body: String, status: StatusCode) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_string(body)
+        .with_header(
+            tiny_http::Header::from_bytes(b"content-type", b"application/json")
+                .expect("valid content-type header"),
+        )
+        .with_status_code(status)
+}
+
+/// Respond with a deterministic 503 used to exercise endpoint-error handling.
+fn endpoint_error(body: String) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_string(body)
+        .with_header(
+            tiny_http::Header::from_bytes(b"content-type", b"application/json")
+                .expect("valid content-type header"),
+        )
+        .with_status_code(StatusCode(503))
+}
+
+/// Respond with a deterministic 401 used to exercise auth-failure handling.
+fn auth_error(body: String) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_string(body)
+        .with_header(
+            tiny_http::Header::from_bytes(b"content-type", b"application/json")
+                .expect("valid content-type header"),
+        )
+        .with_status_code(StatusCode(401))
+}
+
+/// Route a GET request to the correct handler based on its path.
+fn handle_get(req: Request, args: &Args) {
+    let url = req.url().to_string();
+    let path = url.split('?').next().unwrap_or(&url);
+
+    match path {
+        p if p == MODELS_PATH => {
+            if args.fail_models {
+                tracing::warn!("serving 503 for {p} (MOCK_FAIL_MODELS)");
+                let body = serde_json::json!({
+                    "error": { "message": "models endpoint forced failure", "type": "mock_endpoint_error" },
+                })
+                .to_string();
+                let _ = req.respond(endpoint_error(body));
+            } else {
+                tracing::debug!("serving model list for {p}");
+                let body = model_list_body();
+                let _ = req.respond(json_response(body, StatusCode(200)));
+            }
+        }
+        p if p.starts_with(MODELS_PATH) => {
+            // /v1/models/{id}
+            let id = &p[MODELS_PATH.len()..].trim_start_matches('/');
+            if id.is_empty() {
+                handle_get(req, args);
+            } else {
+                tracing::debug!("serving model detail for {id}");
+                let body = model_detail_body(id);
+                let _ = req.respond(json_response(body, StatusCode(200)));
+            }
+        }
+        _ => {
+            let body = serde_json::json!({
+                "error": { "message": "not found", "type": "not_found" },
+            })
+            .to_string();
+            let _ = req.respond(json_response(body, StatusCode(404)));
+        }
+    }
+}
+
+/// Route a POST request to the correct handler based on its path.
+fn handle_post(req: Request, args: &Args) {
+    let url = req.url().to_string();
+    let path = url.split('?').next().unwrap_or(&url);
+
+    if path == CHAT_PATH {
+        if args.fail_auth {
+            tracing::warn!("serving 401 for chat completions (MOCK_FAIL_AUTH)");
+            let body = serde_json::json!({
+                "error": {
+                    "message": "invalid authentication",
+                    "type": "invalid_request_error",
+                    "code": "invalid_api_key",
+                },
+            })
+            .to_string();
+            let _ = req.respond(auth_error(body));
+        } else {
+            tracing::debug!("serving chat completion");
+            let body = chat_completion_body(7, 13);
+            let _ = req.respond(json_response(body, StatusCode(200)));
+        }
+    } else {
+        let body = serde_json::json!({
+            "error": { "message": "not found", "type": "not_found" },
+        })
+        .to_string();
+        let _ = req.respond(json_response(body, StatusCode(404)));
+    }
+}
+
+fn main() {
+    tracing_subscriber::registry()
+        .with(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,catalysta_mock=debug")),
+        )
+        .init();
+
+    let args = parse_args();
+    let bind = format!("{}:{}", args.host, args.port);
+
+    let server = match Server::http(&bind) {
+        Ok(server) => server,
+        Err(e) => {
+            eprintln!("failed to bind mock endpoint on {bind}: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    tracing::info!("catalysta-mock listening on http://{bind}");
+    println!("catalysta-mock listening on http://{bind}");
+    println!("  GET  /v1/models             -> model list");
+    println!("  GET  /v1/models/{{id}}      -> single model");
+    println!("  POST /v1/chat/completions   -> mock completion");
+    if args.fail_models {
+        println!("  (MOCK_FAIL_MODELS: /v1/models returns 503)");
+    }
+    if args.fail_auth {
+        println!("  (MOCK_FAIL_AUTH: /v1/chat/completions returns 401)");
+    }
+
+    for req in server.incoming_requests() {
+        match req.method() {
+            Method::Post => handle_post(req, &args),
+            Method::Get => handle_get(req, &args),
+            _ => {
+                let body = serde_json::json!({
+                    "error": { "message": "method not allowed", "type": "method_not_allowed" },
+                })
+                .to_string();
+                let _ = req.respond(json_response(body, StatusCode(405)));
+            }
+        }
+    }
+}

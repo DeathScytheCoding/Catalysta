@@ -1,0 +1,228 @@
+//! Provider contract integration tests.
+//!
+//! These tests exercise the [`Provider`] contract end-to-end against the
+//! standalone, deterministic mock endpoint binary (`catalysta-mock`), rather than
+//! against a real network endpoint. The mock is launched as a separate process so
+//! the core stays fully isolated from mock implementation details: the core
+//! depends only on the provider trait and the OpenAI-compatible wire contract,
+//! never on the mock crate.
+//!
+//! The mock binary is resolved from the target directory (see
+//! [`mock_binary_path`]) so the test does not depend on Cargo exporting the
+//! variable for a dev-dependency.
+//!
+//! See `docs/MASTER-SPEC.md` §4.3 (PR-1) and `plans/sprint-2.md`.
+
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Child, Command};
+use std::time::Duration;
+
+use catalysta_core::provider::capabilities::CapabilitySource;
+use catalysta_core::provider::errors::ProviderError;
+use catalysta_core::provider::openai::OpenAiCompatibleProvider;
+use catalysta_core::provider::traits::ProviderFromProfile;
+use catalysta_core::settings::ProviderProfile;
+
+/// A spawned mock endpoint that is shut down when dropped.
+struct MockEndpoint {
+    child: Child,
+}
+
+impl Drop for MockEndpoint {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The model ids the mock endpoint reports. Kept in sync with the mock crate.
+const MOCK_MODEL_IDS: &[&str] = &["gpt-4o", "llama-3", "llava-1.5"];
+
+/// Locate the sibling `catalysta-mock` binary.
+///
+/// The mock is a dev-dependency (test support only), so the canonical
+/// `CARGO_BIN_EXE_catalysta-mock` variable may be absent for the test target.
+/// Resolve the binary from the target directory, which is always correct for the
+/// default workspace layout.
+fn mock_binary_path() -> PathBuf {
+    if let Ok(path) = std::env::var("CARGO_BIN_EXE_catalysta-mock") {
+        return PathBuf::from(path);
+    }
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let workspace_root = manifest_dir
+        .parent()
+        .and_then(|crates| crates.parent())
+        .expect("catalysta-core is nested under crates/");
+    let target_dir = std::env::var("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| workspace_root.join("target"));
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    target_dir.join(profile).join("catalysta-mock.exe")
+}
+
+/// Bind a free TCP port and return its number.
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .expect("bind a free port")
+        .local_addr()
+        .expect("free port address")
+        .port()
+}
+
+/// Launch the mock endpoint on the given port.
+fn spawn_mock(port: u16) -> MockEndpoint {
+    let binary = mock_binary_path();
+    let child = Command::new(&binary)
+        .args(["--host", "127.0.0.1", "--port"])
+        .arg(port.to_string())
+        .spawn()
+        .expect("spawn the mock endpoint binary");
+    MockEndpoint { child }
+}
+
+/// Poll the mock endpoint's TCP port until it accepts connections (or give up).
+///
+/// A raw TCP connect is used instead of an HTTP client so the test needs no extra
+/// reqwest features: the mock binds the port before it can serve requests, so a
+/// successful connect is a reliable readiness signal.
+fn wait_until_ready(base_url: &str) {
+    let addr = base_url.trim_start_matches("http://").trim_end_matches('/');
+    for _ in 0..100 {
+        if TcpStream::connect(addr).is_ok() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("mock endpoint did not become ready on {base_url}");
+}
+
+/// Build a connectable profile pointing at the given base URL.
+fn connectable_profile(id: &str, base_url: &str) -> ProviderProfile {
+    let mut profile = ProviderProfile::with_id(id);
+    profile.name = format!("{id} profile");
+    profile.base_url = base_url.to_string();
+    profile.model.model_id = "gpt-4o".to_string();
+    profile
+}
+
+#[test]
+fn from_profile_rejects_profile_without_base_url() {
+    // Invalid configuration must surface as a Configuration error, not a panic.
+    let empty = ProviderProfile::default();
+    let err = OpenAiCompatibleProvider::from_profile(&empty).unwrap_err();
+    assert!(matches!(err, ProviderError::Configuration(_)));
+}
+
+#[test]
+fn from_profile_rejects_profile_without_model_id() {
+    let mut profile = connectable_profile("p1", "http://127.0.0.1:1234");
+    profile.model.model_id = String::new();
+    let err = OpenAiCompatibleProvider::from_profile(&profile).unwrap_err();
+    assert!(matches!(err, ProviderError::Configuration(_)));
+}
+
+#[test]
+fn provider_reports_identity_and_discovers_mock_models() {
+    let port = free_port();
+    let _mock = spawn_mock(port);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+
+    // Identity comes from the profile.
+    assert_eq!(provider.id(), "p1");
+    assert_eq!(provider.display_name(), "p1 profile");
+
+    // The mock serves exactly the three deterministic models.
+    let discovered = provider.discover_models();
+    let ids: Vec<&str> = discovered.iter().map(|info| info.id.as_str()).collect();
+    for expected in MOCK_MODEL_IDS {
+        assert!(
+            ids.contains(expected),
+            "missing model {expected} in {ids:?}"
+        );
+    }
+    assert_eq!(ids.len(), MOCK_MODEL_IDS.len(), "unexpected extra models");
+}
+
+#[test]
+fn connectivity_reports_connected_against_running_mock() {
+    let port = free_port();
+    let _mock = spawn_mock(port);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+    let result = provider.check_connectivity();
+    assert!(
+        matches!(
+            result,
+            catalysta_core::provider::openai::ProviderConnectivity::Connected { .. }
+        ),
+        "expected Connected, got {result:?}"
+    );
+}
+
+#[test]
+fn connectivity_reports_disconnected_when_mock_not_running() {
+    // Nothing is listening on this port, so connectivity must report Disconnected
+    // rather than Connected or a panic.
+    let port = free_port();
+    let base_url = format!("http://127.0.0.1:{port}");
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+    let result = provider.check_connectivity();
+    assert!(
+        matches!(
+            result,
+            catalysta_core::provider::openai::ProviderConnectivity::Disconnected { .. }
+        ),
+        "expected Disconnected, got {result:?}"
+    );
+}
+
+#[test]
+fn capability_probe_marks_model_list_as_discovered() {
+    let port = free_port();
+    let _mock = spawn_mock(port);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+    let caps = provider.probe_capabilities();
+
+    // The mock exposes a model list endpoint, so that capability is discovered.
+    assert!(caps.has_model_list.enabled);
+    assert_eq!(caps.has_model_list.source, CapabilitySource::Discovered);
+}
+
+#[test]
+fn error_mapping_classifies_connection_failure() {
+    // The core routes connection-level failures through ProviderError. Here the
+    // endpoint is unreachable, so the normalized error is a Connection error.
+    let port = free_port();
+    let base_url = format!("http://127.0.0.1:{port}");
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+
+    // Discover returns nothing when the endpoint is unreachable; the normalized
+    // contract is that discovery yields no models rather than panicking.
+    assert!(provider.discover_models().is_empty());
+
+    // Connectivity must surface as Disconnected, which is the Connection-class
+    // failure path in the normalized contract.
+    let result = provider.check_connectivity();
+    assert!(matches!(
+        result,
+        catalysta_core::provider::openai::ProviderConnectivity::Disconnected { .. }
+    ));
+}

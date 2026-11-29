@@ -32,7 +32,7 @@ describe('App', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText('#1 record — {}')).toBeInTheDocument();
+      expect(screen.getByText('#1 record — {"text":"hello"}')).toBeInTheDocument();
     });
   });
 });

@@ -1,0 +1,203 @@
+//! Application and provider settings models.
+//!
+//! These are the typed representations of what the user configures. They are
+//! plain data: serializable, testable, and independent of any storage backend.
+//!
+//! * [`AppSettings`] — application-level settings (currently: which provider is
+//!   selected).
+//! * [`ProviderProfile`] — everything needed to connect to an OpenAI-compatible
+//!   model endpoint.
+//! * [`ApiStyle`] — the wire contract a provider speaks (only `OpenAiCompatible`
+//!   for this sprint).
+//! * [`CapabilitySource`] — records whether a capability value was discovered from
+//!   the endpoint or supplied explicitly by the user.
+
+use serde::{Deserialize, Serialize};
+
+/// The API contract a provider implements.
+///
+/// Only one style exists for this sprint (OpenAI-compatible, which LM Studio
+/// follows), but the type is an enum so new styles can be added without churn.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApiStyle {
+    /// OpenAI-compatible chat completions endpoint.
+    #[default]
+    OpenAiCompatible,
+}
+
+/// Whether a capability value was discovered from the endpoint or supplied by the
+/// user. Recorded so unknown values are not silently treated as known facts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilitySource {
+    /// Discovered from the endpoint (for example a `/v1/models` list or a
+    /// capability probe).
+    Discovered,
+    /// Supplied explicitly by the user in the settings UI.
+    #[default]
+    UserConfigured,
+}
+
+/// Model capability information for a provider profile.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapabilityFlags {
+    /// The endpoint exposes a model list endpoint (for example `/v1/models`).
+    pub has_model_list: bool,
+    /// The endpoint exposes reliable context-window metadata.
+    pub has_context_window: bool,
+    /// The endpoint exposes token/usage statistics in responses.
+    pub has_usage: bool,
+    /// The endpoint exposes tool/function calling.
+    pub has_tool_call: bool,
+}
+
+/// A single model configuration within a [`ProviderProfile`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelConfig {
+    /// The model identifier (for example `gpt-4o` or `lmstudio-ai/llama-3`).
+    pub model_id: String,
+    /// The context window in tokens, if known. `None` means unknown.
+    pub context_window: Option<u32>,
+    /// Where the context-window value came from.
+    pub context_window_source: CapabilitySource,
+    /// The maximum number of output tokens, if constrained. `None` means
+    /// unconstrained / unknown.
+    pub max_output_tokens: Option<u32>,
+    /// The request timeout in milliseconds.
+    pub request_timeout_ms: u32,
+}
+
+impl Default for ModelConfig {
+    fn default() -> Self {
+        Self {
+            model_id: String::new(),
+            context_window: None,
+            context_window_source: CapabilitySource::UserConfigured,
+            max_output_tokens: None,
+            request_timeout_ms: 30_000,
+        }
+    }
+}
+
+/// A persisted provider profile: everything needed to connect to an
+/// OpenAI-compatible endpoint.
+///
+/// A profile stores a credential *reference*, never the API key itself. The
+/// reference is opaque to the core; credential storage is deferred (see
+/// `docs/DECISIONS.md`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderProfile {
+    /// Stable identifier for this profile (for example a UUID or a user-facing
+    /// name). Unique within the set of profiles.
+    pub id: String,
+    /// Human-readable name for the profile.
+    pub name: String,
+    /// The API contract this provider speaks.
+    pub api_style: ApiStyle,
+    /// The base URL of the endpoint (for example `http://localhost:1234`).
+    pub base_url: String,
+    /// A reference to the stored credential, never the key itself. Empty when the
+    /// endpoint requires no authentication.
+    pub credential_reference: String,
+    /// The model this profile talks to by default.
+    pub model: ModelConfig,
+    /// The capabilities learned about this endpoint.
+    pub capabilities: CapabilityFlags,
+}
+
+impl ProviderProfile {
+    /// Build an empty profile with the given id, useful for a new profile being
+    /// created in the UI.
+    pub fn with_id(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            ..Default::default()
+        }
+    }
+
+    /// The effective request timeout in milliseconds.
+    pub fn request_timeout_ms(&self) -> u32 {
+        self.model.request_timeout_ms
+    }
+
+    /// Validate that the profile has enough information to attempt a connection.
+    ///
+    /// Returns an error string describing the first problem, or `Ok(())` when
+    /// the profile is connectable. This is a light check; the endpoint itself
+    /// confirms connectivity.
+    pub fn validate_connectable(&self) -> Result<(), String> {
+        if self.base_url.trim().is_empty() {
+            return Err("base URL is required".to_string());
+        }
+        if self.model.model_id.trim().is_empty() {
+            return Err("model id is required".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// Application-level settings.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct AppSettings {
+    /// The id of the provider profile selected by default. Empty means none is
+    /// selected.
+    pub selected_provider_id: String,
+}
+
+impl AppSettings {
+    /// The selected provider id, if any.
+    pub fn selected_provider(&self) -> Option<&str> {
+        let id = self.selected_provider_id.trim();
+        if id.is_empty() {
+            None
+        } else {
+            Some(id)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_style_serializes_to_snake_case() {
+        let json = serde_json::to_string(&ApiStyle::OpenAiCompatible).unwrap();
+        assert_eq!(json, "\"open_ai_compatible\"");
+    }
+
+    #[test]
+    fn default_profile_is_empty() {
+        let profile = ProviderProfile::default();
+        assert!(profile.base_url.is_empty());
+        assert!(profile.model.model_id.is_empty());
+        assert_eq!(profile.credential_reference, "");
+    }
+
+    #[test]
+    fn validate_requires_base_url_and_model() {
+        let mut profile = ProviderProfile::with_id("1");
+        assert!(profile.validate_connectable().is_err());
+        profile.base_url = "http://localhost:1234".to_string();
+        assert!(profile.validate_connectable().is_err());
+        profile.model.model_id = "gpt-4o".to_string();
+        assert!(profile.validate_connectable().is_ok());
+    }
+
+    #[test]
+    fn app_settings_selected_provider_handles_empty() {
+        let mut settings = AppSettings::default();
+        assert!(settings.selected_provider().is_none());
+        settings.selected_provider_id = "p1".to_string();
+        assert_eq!(settings.selected_provider(), Some("p1"));
+    }
+
+    #[test]
+    fn profile_round_trips_through_json() {
+        let profile = ProviderProfile::with_id("p1");
+        let json = serde_json::to_string(&profile).unwrap();
+        let decoded: ProviderProfile = serde_json::from_str(&json).unwrap();
+        assert_eq!(profile, decoded);
+    }
+}

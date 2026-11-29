@@ -17,16 +17,22 @@
 //! (§3, ARCH-1–5). Keep business logic here; the Tauri adapter only translates.
 
 pub mod command;
+pub mod conversation;
 pub mod event;
 pub mod event_log;
 pub mod logging;
 pub mod persistence;
 pub mod persistence_sqlite;
+pub mod provider;
+pub mod settings;
 
 pub use command::Command;
+pub use conversation::{Message, NormalizedResponse};
 pub use event::Event;
 pub use event_log::EventLog;
 pub use persistence::EventStore;
+pub use provider::{Provider, ProviderFromProfile};
+pub use settings::{AppSettings, ProviderProfile, SettingsService, SettingsStore};
 
 // Re-export the migration types so adapters/tests can apply the schema.
 pub use rusqlite_migration::{Migrations, M};

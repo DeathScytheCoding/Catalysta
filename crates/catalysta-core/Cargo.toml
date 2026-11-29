@@ -16,9 +16,18 @@ rusqlite.workspace = true
 rusqlite_migration.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 tracing-core.workspace = true
 tracing-subscriber.workspace = true
+reqwest.workspace = true
+
+# The mock endpoint is test support only: it is a dev-dependency, never a
+# production dependency, so the core stays isolated from mock implementation
+# details (see plans/sprint-2.md "Mock isolation"). It lets the integration
+# tests reach the sibling binary via `CARGO_BIN_EXE_catalysta-mock`.
+[dev-dependencies]
+catalysta-mock = { path = "../catalysta-mock" }
 
 [lints]
 workspace = true

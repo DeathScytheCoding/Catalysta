@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { type Event, listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
+import ProviderSettings from './components/ProviderSettings';
 
 const DEMO_EVENT_NAME = 'demo-event';
 
@@ -23,7 +24,10 @@ interface DemoEvent {
   createdAt: number;
 }
 
+type Tab = 'demo' | 'settings';
+
 function App(): JSX.Element {
+  const [tab, setTab] = useState<Tab>('demo');
   const [text, setText] = useState('');
   const [log, setLog] = useState<DemoEvent[]>([]);
 
@@ -56,32 +60,59 @@ function App(): JSX.Element {
 
   return (
     <main className="app">
-      <h1>Catalysta</h1>
-      <p className="hint">Type a note, record it, and watch the core append a persisted event.</p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void onSubmit();
-        }}
+    <h1>Catalysta</h1>
+    <nav className="tabs" aria-label="app sections">
+      <button
+        type="button"
+        className={tab === 'demo' ? 'tab tab--active' : 'tab'}
+        onClick={() => setTab('demo')}
+        aria-selected={tab === 'demo'}
+        role="tab"
       >
-        <input
-          aria-label="note text"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="A note for the event log..."
-        />
-        <button type="submit">Record</button>
-      </form>
-      <ol className="event-log">
-        {log.map((event, index) => (
-          <li key={`${event.id ?? index}-${index}`}>
-            <code>
-              #{event.id ?? index} {event.kind} — {JSON.stringify(event.payload)}
-            </code>
-          </li>
-        ))}
-      </ol>
-    </main>
+        Event log
+      </button>
+      <button
+        type="button"
+        className={tab === 'settings' ? 'tab tab--active' : 'tab'}
+        onClick={() => setTab('settings')}
+        aria-selected={tab === 'settings'}
+        role="tab"
+      >
+        Provider settings
+      </button>
+    </nav>
+
+    {tab === 'demo' ? (
+      <>
+        <p className="hint">Type a note, record it, and watch the core append a persisted event.</p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void onSubmit();
+          }}
+        >
+          <input
+            aria-label="note text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="A note for the event log..."
+          />
+          <button type="submit">Record</button>
+        </form>
+        <ol className="event-log">
+          {log.map((event, index) => (
+            <li key={`${event.id ?? index}-${index}`}>
+              <code>
+                #{event.id ?? index} {event.kind} — {JSON.stringify(event.payload)}
+              </code>
+            </li>
+          ))}
+        </ol>
+      </>
+    ) : (
+      <ProviderSettings />
+    )}
+  </main>
   );
 }
 

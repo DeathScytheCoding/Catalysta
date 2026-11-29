@@ -1,0 +1,112 @@
+//! Provider abstraction.
+//!
+//! The core depends only on the [`Provider`] trait, never on a specific
+//! implementation (OpenAI-compatible, LM Studio, mock, ...). This keeps
+//! application logic decoupled from any provider's wire protocol. See
+//! `docs/MASTER-SPEC.md` §4.3 (PR-1) and the architectural constraints in
+//! `plans/sprint-2.md`.
+//!
+//! The trait intentionally models only what this sprint needs: connectivity
+/// checking, model discovery, and capability probing. It is deliberately not
+/// over-generalized; future providers are added by implementing this trait.
+use crate::provider::capabilities::ModelCapabilities;
+use crate::provider::errors::ProviderError;
+use crate::provider::openai::{ModelInfo, ProviderConnectivity};
+
+/// A model provider abstraction.
+///
+/// Implementations translate provider-specific wire formats into normalized
+/// internal types. The core depends on this trait, not on any concrete
+/// implementation.
+pub trait Provider: Send + Sync + std::fmt::Debug {
+    /// A short, stable identifier for this provider (for example `openai`).
+    fn id(&self) -> &str;
+
+    /// A human-readable display name.
+    fn display_name(&self) -> &str;
+
+    /// Check that the endpoint is reachable and returns a useful, normalized
+    /// connectivity result.
+    fn check_connectivity(&self) -> ProviderConnectivity;
+
+    /// Discover the models available at the endpoint, if the endpoint exposes
+    /// such an endpoint. Returns an empty list when discovery is not supported.
+    fn discover_models(&self) -> Vec<ModelInfo>;
+
+    /// Probe what capabilities the endpoint exposes.
+    ///
+    /// Capabilities that the endpoint does not expose reliably are left as
+    /// user-configured/unknown rather than assumed.
+    fn probe_capabilities(&self) -> ModelCapabilities;
+}
+
+/// A provider that can be constructed from a provider profile.
+///
+/// This is a convenience super-trait so the Tauri adapter can build a concrete
+/// provider from a persisted [`crate::settings::ProviderProfile`].
+pub trait ProviderFromProfile: Provider {
+    /// Build a provider from a profile. Returns a [`ProviderError::Configuration`]
+    /// when the profile is not connectable.
+    fn from_profile(
+        profile: &crate::settings::ProviderProfile,
+    ) -> Result<Box<dyn Provider>, ProviderError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::capabilities::Capability;
+    use crate::settings::ProviderProfile;
+
+    /// A trivial test provider implementing the trait directly.
+    #[derive(Debug)]
+    struct StubProvider {
+        id: String,
+    }
+
+    impl Provider for StubProvider {
+        fn id(&self) -> &str {
+            &self.id
+        }
+        fn display_name(&self) -> &str {
+            "Stub"
+        }
+        fn check_connectivity(&self) -> ProviderConnectivity {
+            ProviderConnectivity::Connected {
+                message: "ok".to_string(),
+            }
+        }
+        fn discover_models(&self) -> Vec<ModelInfo> {
+            vec![ModelInfo {
+                id: "stub-model".to_string(),
+            }]
+        }
+        fn probe_capabilities(&self) -> ModelCapabilities {
+            ModelCapabilities {
+                has_tool_call: Capability::discovered(true),
+                ..Default::default()
+            }
+        }
+    }
+
+    #[test]
+    fn stub_provider_reports_identity_and_models() {
+        let provider: Box<dyn Provider> = Box::new(StubProvider {
+            id: "stub".to_string(),
+        });
+        assert_eq!(provider.id(), "stub");
+        assert_eq!(provider.discover_models().len(), 1);
+        assert!(provider.probe_capabilities().has_tool_call.enabled);
+    }
+
+    #[test]
+    fn profile_from_stub_builds_provider() {
+        let mut profile = ProviderProfile::with_id("p1");
+        profile.base_url = "http://localhost:1234".to_string();
+        profile.model.model_id = "gpt-4o".to_string();
+        // The concrete OpenAI provider can be built from a profile.
+        let provider =
+            crate::provider::openai::OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+        assert_eq!(provider.id(), "p1");
+    }
+}

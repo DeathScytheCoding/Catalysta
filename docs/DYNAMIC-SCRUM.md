@@ -7,7 +7,7 @@
 | Product | Catalysta (working name; confirm branding separately) |
 | Source of truth | `MASTER-SPEC.md` — v2.0, 2026-11-28 |
 | Document role | Living Scrum planning and execution record; subordinate to `MASTER-SPEC.md` |
-| | Current state | Pre-MVP / Sprint 1 **authorized 2026-11-28; implementation complete; Sprint Review held 2026-11-29 — Accepted/Complete. Awaiting explicit PO authorization before Sprint 2 (Phase 0 continuation) and Sprint 3 / Phase 1.** |
+| | Current state | Pre-MVP / Sprint 1 **Authorized 2026-11-28; implementation complete; Sprint Review held 2026-11-29 — Accepted/Complete.** Sprint 2 (Phase 0 continuation) **implemented and verified 2026-11-29** (56 Rust tests pass; frontend typecheck/lint/test/build green). Sprint 3 / Phase 1 (Model layer, ledger, preflight guard) remains gated on explicit PO authorization. |
 | Product Owner | User |
 | Scrum Master | To be assigned / agent may facilitate Scrum practices |
 | Developers | User and coding agent(s), as assigned |
@@ -110,10 +110,10 @@ The backlog is ordered by a combination of product value, architectural dependen
 | 3 | PB-003 | Implement append-only, sequence-numbered, persisted event log from the first milestone | P0 | 8 | Done | ARCH-3; DA-3 |
 | 4 | PB-004 | Add SQLite persistence foundation, WAL configuration, migrations, and persistence trait | P0 | 8 | Done | DA-1; D12 |
 | 5 | PB-005 | Add structured logging, diagnostics foundation, and secret-redaction conventions | P0 | 3 | Done | NF-4; DA-5 |
-| 6 | PB-006 | Add persisted application settings framework and initial settings model | P0 | 5 | Backlog | Phase 0; §4.10 |
-| 7 | PB-007 | Implement provider abstraction and OpenAI-compatible endpoint connectivity / ping | P0 | 8 | Backlog | PR-1–3; Phase 0 |
-| 8 | PB-008 | Build deterministic OpenAI-compatible mock endpoint for provider and context tests | P0 | 8 | Backlog | TI-1 |
-| 9 | PB-009 | Implement normalized internal message, response, usage, and tool-call data model | P0 | 8 | Backlog | PR-3; TL-1 |
+| 6 | PB-006 | Add persisted application settings framework and initial settings model | P0 | 5 | Done | Phase 0; §4.10 |
+| 7 | PB-007 | Implement provider abstraction and OpenAI-compatible endpoint connectivity / ping | P0 | 8 | Done | PR-1–3; Phase 0 |
+| 8 | PB-008 | Build deterministic OpenAI-compatible mock endpoint for provider and context tests | P0 | 8 | Done | TI-1 |
+| 9 | PB-009 | Implement normalized internal message, response, usage, and tool-call data model | P0 | 8 | Done | PR-3; TL-1 |
 | 10 | PB-010 | Implement streaming OpenAI-compatible chat transport, cancellation, error mapping, and retries | P0 | 13 | Backlog | PR-1; PR-8; AC-PR-1 |
 | 11 | PB-011 | Implement immutable context ledger and computed working-context view | P0 | 13 | Backlog | CX-1–3; DA-1 |
 | 12 | PB-012 | Implement token estimation, output/reasoning reservation, calibration model, and request preflight guard | P0 | 13 | Backlog | CX-6; CX-8; PR-12; AC-CX-1 |
@@ -266,6 +266,51 @@ in `PROJECT_CONTEXT.md` as a landmine.
 | Keep docs (Scrum, PROJECT_CONTEXT, DECISIONS, KNOWN_ISSUES) updated each session | Agent | Sprint 2 | In progress |
 | Keep Phase 1 / Sprint 3 gated behind explicit Product Owner authorization | PO | Sprint 2 | Not started |
 
+## 7. Sprint 2 — Provider Configuration & Connectivity
+
+### Sprint metadata
+
+Field | Value |
+|---|---|
+Sprint | 2 |
+Proposed duration | 2 weeks |
+State | **Implemented and verified 2026-11-29 (56 Rust tests pass; frontend typecheck/lint/test/build green).** |
+Sprint Goal | Complete Phase 0: persisted application settings, an OpenAI-compatible provider abstraction, endpoint connectivity, capability probing, normalized model data contracts, and a deterministic mock endpoint; add the initial provider settings UI. |
+Sprint scope | Phase 0 continuation of the Sprint 1 foundation |
+Selected PBIs | PB-006, PB-007, PB-008, PB-009 |
+Capacity | TBD after repository inspection and availability check |
+
+### 7.1 Sprint Backlog
+
+ID | Task | PBI | Expected outcome / acceptance evidence | Status |
+|---|---|---|---|---|
+| S2-01 | Inspect Sprint 1 implementation, current repository state, settings schema, database migrations, and existing command/event contracts | All | Assessment confirms reuse of the existing SQLite/WAL foundation; migration requirements identified; no existing work overwritten | Done |
+| S2-01a | Confirm the async dependency surface and toolchain fit | PB-006–009 | `reqwest`/`tokio` resolved under the pinned toolchain; no `rust-version`/`edition` bump required | Done |
+| S2-02 | Implement the initial persisted application settings model | PB-006 | Typed `AppSettings`; load/save through the core; survives reopen | Done |
+| S2-03 | Implement provider profile persistence and configuration operations | PB-006 | Profiles upsert/list/get/delete; survive reopen; store base URL, model, credential reference | Done |
+| S2-04 | Expose settings operations through the Tauri command/event boundary | PB-006 | Six settings/provider commands exposed; frontend reads/updates without owning persistence | Done |
+| S2-05 | Build the initial provider settings interface | PB-006 | Tabbed ProviderSettings UI: list/create/edit/save/delete profiles, select default provider, validate before save; Sprint 1 demo preserved | Done |
+| S2-06 | Define normalized provider-facing message, response, usage, and tool-call types | PB-009 | Types serializable, round-trip tested, independent of provider JSON | Done |
+| S2-07 | Define the provider trait and normalized error model | PB-007 / PB-009 | Core interacts through a stable interface; errors classify configuration/connection/auth/rate-limit/server | Done |
+| S2-08 | Implement the initial OpenAI-compatible provider client | PB-007 | Builds valid requests; maps responses; trailing-slash normalization; rejects missing base URL | Done |
+| S2-09 | Implement endpoint connectivity testing and model discovery | PB-007 | Connectivity verified against the mock; disconnected when mock not running; model discovery works | Done |
+| S2-10 | Implement initial capability probing and explicit configuration fallback | PB-007 | Capability values carry a source; discovered overrides user-configured; round-trip tested | Done |
+| S2-11 | Build the initial deterministic mock endpoint | PB-008 | Standalone runnable server; model list/detail/chat completion; error responses | Done |
+| S2-12 | Add provider contract and settings persistence tests | PB-006–009 | Provider-contract integration tests (mock) + settings round-trip/upsert/delete/reopen tests | Done |
+| S2-13 | Update project context, architecture, decisions, known issues, and Scrum documentation | All | `PROJECT_CONTEXT.md`, `DECISIONS.md`, `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md` updated to reflect the implementation | Done |
+
+### 7.2 Sprint 2 verification (2026-11-29)
+
+- Rust: `cargo test --workspace` → **56 passed** (45 unit + 7 provider-contract integration + 4 mock).
+- Frontend (from `apps/desktop/frontend`): `typecheck` ✓, `lint` ✓ (`--max-warnings 0`), `test` ✓ (8 tests: 2 App + 6 ProviderSettings), `build` ✓.
+- Note: a stale `App.test.tsx` assertion (`#1 record — {}`) was updated to the intended `{"text":"hello"}` to match the documented payload-sync behavior.
+
+### 7.3 Sprint 2 retrospective
+
+- **What worked:** The existing SQLite/WAL foundation was reused for settings without a second persistence system; the camelCase IPC wire format matched the frontend contract with no extra mapping; the mock endpoint enabled provider-contract integration tests.
+- **What did not work / impediments:** Credential-store (`keyring`) integration was deferred per `DA-5`/spec; the settings UI is unstyled (consistent with the Sprint 1 demo).
+- **Improvement actions for Sprint 3:** Keep Phase 1 / Sprint 3 gated behind explicit PO authorization; finalize credential handling; consider UI styling polish.
+
 ## 7. Risks, dependencies, and open decisions
 
 | ID | Risk / question | Impact | Mitigation / next action | Status |
@@ -317,7 +362,8 @@ The agent maintaining this document MUST:
 | 2026-11-28 | Sprint 1 authorized by the Product Owner; marked "authorized and ready to implement." Begin implementation per `plans/`. | Product Owner approval of the Sprint 1 slice |
 | 2026-11-28 | Created `docs/DECISIONS.md` and `docs/KNOWN_ISSUES.md` templates for recording architectural decisions and issues. | Maintain a durable decisions/issues log per spec §9 and §6 |
 | 2026-11-28 | Sprint 1 implementation completed: workspace + Tauri 2.13 shell, core command/event contract, append-only sequence-numbered SQLite event log, logging baseline, and the frontend command→event demo. Full workspace builds; 16 core tests pass; clippy `-D warnings` and `cargo fmt` clean; frontend typecheck/lint/format/build pass with 2 passing App tests. Updated PBI and Sprint Backlog statuses to Done and recorded the checkpoint. | Deliver the Sprint 1 foundation slice and reconcile Scrum status per §9 |
-| 2026-11-29 | Sprint 1 Review held — Accepted/Complete; no blockers; Sprint 2 (Phase 0 continuation) and Sprint 3 / Phase 1 gated on explicit PO authorization. Retrospective recorded. Fixed `MAIN_SPEC.md` → `MASTER-SPEC.md` filename drift across this doc and `plans/`. | Close out Sprint 1 administration per §9 |
+| | 2026-11-29 | Sprint 1 Review held — Accepted/Complete; no blockers; Sprint 2 (Phase 0 continuation) and Sprint 3 / Phase 1 gated on explicit PO authorization. Retrospective recorded. Fixed `MAIN_SPEC.md` → `MASTER-SPEC.md` filename drift across this doc and `plans/`. | Close out Sprint 1 administration per §9 |
+| | 2026-11-29 | Sprint 2 implemented and verified: settings framework + provider profile persistence (PB-006), OpenAI-compatible provider abstraction with connectivity and capability probing (PB-007), deterministic mock endpoint (PB-008), normalized message/response/usage/tool types (PB-009), and the tabbed ProviderSettings UI wired into the app. 56 Rust tests pass; frontend typecheck/lint/test/build green. Updated PBI statuses to Done, added Sprint 2 section and checkpoint. | Deliver the Sprint 2 Phase 0 continuation and reconcile Scrum status per §9 |
 
 ---
 

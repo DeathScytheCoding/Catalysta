@@ -25,15 +25,22 @@ chat, orchestration, context management) have been implemented yet. Do **not**
 start Sprint 3 / Phase 1 work until a human explicitly authorizes it.
 
 **Sprint 2 (Phase 0, continued) — Provider Configuration & Connectivity.**
-A full, implementer-ready plan lives in [`plans/sprint-2.md`](plans/sprint-2.md)
-(selected PBIs: PB-006, PB-007, PB-008, PB-009). It is **not yet authorized** —
-do not begin until a human explicitly approves. The plan was reviewed against
-`MASTER-SPEC.md`, `DYNAMIC-SCRUM.md`, and the actual Sprint 1 code; the review
-added a "Dependencies and environment changes" section and new risks (R-015,
-R-016) covering the async dependency surface (`reqwest`/`tokio`), a
-`rust-version` bump risk (workspace pins `1.80`), runnable-mock-endpoint
-requirements, secret/keyring handling, and forward-only DB migrations. See
-"Resume Here" below.
+[`plans/sprint-2.md`](plans/sprint-2.md) (selected PBIs: PB-006, PB-007, PB-008,
+PB-009). **Implemented and verified 2026-11-29.** All 56 Rust tests pass
+(45 unit + 7 provider-contract integration + 4 mock); frontend typecheck/lint/
+test/build are green (8 tests). The Rust settings framework, provider profile
+persistence, OpenAI-compatible provider abstraction, connectivity/capability
+probing, and the deterministic mock endpoint are complete. The initial provider
+settings UI is wired into the app. See "State at hand-off (Sprint 2)" below.
+
+**Phase / Sprint mapping (corrected 2026-11-29):** Phase 0 = Foundation spans
+two sprints — **Sprint 1** (Foundation slice 1, Done) and **Sprint 2**
+(Phase 0 continuation: settings + provider connectivity, Done when the app
+persists settings/events and reaches a configured endpoint per `MASTER-SPEC.md`
+Phase 0). **Sprint 3 = Phase 1** (Model layer, ledger, preflight guard). Sprint
+2 is a continuation of Phase 0, not of Sprint 1; Sprint 3 is the first Phase 1
+sprint. `DYNAMIC-SCRUM.md` and this file were updated so all gating references
+read "Sprint 3 / Phase 1" rather than the previous "Sprint 2 / Phase 1".
 
 **Phase / Sprint mapping (corrected 2026-11-29):** Phase 0 = Foundation spans
 two sprints — **Sprint 1** (Foundation slice 1, Done) and **Sprint 2**
@@ -50,8 +57,8 @@ read "Sprint 3 / Phase 1" rather than the previous "Sprint 2 / Phase 1".
 - **Desktop shell:** Tauri 2 (`apps/desktop/`).
 - **Frontend:** React 18 + TypeScript 5.7 + Vite 5 under
   [`apps/desktop/frontend/`](apps/desktop/frontend).
-- **Data:** SQLite (WAL) via `rusqlite` (planned).
-- **HTTP:** `reqwest` with rustls (planned).
+- **Data:** SQLite (WAL) via `rusqlite` (forward migrations via `rusqlite-migrations`).
+- **HTTP:** `reqwest` with rustls (added in Sprint 2).
 - **Tokens:** `tiktoken-rs` (planned). **Indexing:** tree-sitter (planned).
 
 ## Repository Layout
@@ -68,29 +75,48 @@ read "Sprint 3 / Phase 1" rather than the previous "Sprint 2 / Phase 1".
 ├── docs/
 │   ├── MASTER-SPEC.md              # AUTHORITATIVE spec
 │   └── DYNAMIC-SCRUM.md            # Scrum (subordinate)
-├── crates/
-│   └── catalysta-core/             # UI-agnostic Rust core (command/event contract,
-│       │                         # event log, SQLite persistence, logging)
-│       ├── Cargo.toml
-│       └── src/
-│           ├── lib.rs
-│           ├── command.rs
-│           ├── event.rs
-│           ├── event_log.rs
-│           ├── persistence.rs
-│           ├── persistence_sqlite.rs
-│           └── logging.rs
+└── crates/
+    └── catalysta-core/             # UI-agnostic Rust core (command/event contract,
+        │                         # event log, SQLite persistence, logging,
+        │                         # settings, provider abstraction)
+        │       ├── Cargo.toml
+        │       └── src/
+        │           ├── lib.rs
+        │           ├── command.rs
+        │           ├── event.rs
+        │           ├── event_log.rs
+        │           ├── persistence.rs
+        │           ├── persistence_sqlite.rs
+        │           ├── logging.rs
+        │           ├── settings/
+        │           │   ├── mod.rs
+        │           │   ├── models.rs        # App settings + provider profiles
+        │           │   └── service.rs       # Persistence + CRUD operations
+        │           ├── provider/
+        │           │   ├── mod.rs
+        │           │   ├── traits.rs          # Provider abstraction
+        │           │   ├── openai.rs          # OpenAI-compatible client
+        │           │   ├── capabilities.rs    # Model capability info
+        │           │   └── errors.rs          # Normalized provider errors
+        │           └── conversation/
+        │               ├── mod.rs
+        │               └── models.rs          # Normalized message/response/usage
+        └── catalysta-mock/           # Deterministic OpenAI-compatible mock endpoint
+            ├── Cargo.toml
+            └── src/
+                ├── lib.rs
+                └── main.rs            # Standalone runnable mock server
 └── apps/
     └── desktop/
         ├── src-tauri/              # Tauri 2 adapter (thin command/event IPC boundary)
         │   ├── Cargo.toml
         │   ├── build.rs
         │   ├── tauri.conf.json
-        │   ├── src/
-        │   │   ├── main.rs
-        │   │   └── tauri_app.rs
         │   ├── capabilities/
-        │   └── icons/
+        │   ├── icons/
+        │   └── src/
+        │       ├── main.rs
+        │       └── tauri_app.rs       # record + settings/provider command handlers
         └── frontend/               # React + TS + Vite app
             ├── package.json
             ├── tsconfig.json
@@ -101,10 +127,14 @@ read "Sprint 3 / Phase 1" rather than the previous "Sprint 2 / Phase 1".
             ├── index.html
             └── src/
                 ├── main.tsx
-                ├── App.tsx
+                ├── App.tsx            # demo tab + Provider settings tab
                 ├── App.test.tsx
                 ├── setupTests.ts
-                └── vite-env.d.ts
+                ├── vite-env.d.ts
+                ├── settings.ts        # IPC wrapper (frontend↔Rust contract)
+                └── components/
+                    ├── ProviderSettings.tsx
+                    └── ProviderSettings.test.tsx
 ```
 
 ## How to Build / Run / Validate
@@ -270,16 +300,34 @@ and its acceptance criteria pass.
 
 **State at hand-off (verified 2026-11-29):** All Rust and frontend scaffolding is
 verified as-is. `crates/catalysta-core/` (command/event contract, append-only
-sequence-numbered event log, SQLite persistence, logging baseline) and the
+sequence-numbered event log, SQLite persistence, logging baseline, settings
+framework, provider abstraction, conversation models) and the
 `apps/desktop/src-tauri/` Tauri 2.13 adapter exist and are wired end to end. The
 frontend demo (`apps/desktop/frontend/src/App.tsx`) invokes the `record` command
-and listens for `demo-event`. Live `npm run tauri dev` launch **has** been
-exercised (see Resume Here #1) — backend logs "Database migrated to version 1",
-Vite serves HTTP 200, and the app stays up. Recorded events persist across
-relaunches (sequence numbers continue; e.g. a fresh run starts at id=2 after
-prior id=0/1). Commit `7aacef0 feat: Implement Sprint 1 foundation`.
+and listens for `demo-event`; the app now also exposes a **Provider settings**
+tab that renders `<ProviderSettings />` and talks to the core through
+`settings.ts`. Live `npm run tauri dev` launch **has** been exercised (see Resume
+Here #1) — backend logs "Database migrated to version 1", Vite serves HTTP 200,
+and the app stays up. Recorded events persist across relaunches (sequence numbers
+continue; e.g. a fresh run starts at id=2 after prior id=0/1). Commit
+`7aacef0 feat: Implement Sprint 1 foundation`.
 [`docs/DECISIONS.md`](docs/DECISIONS.md) and
 [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) are populated.
+
+**State at hand-off — Sprint 2 (verified 2026-11-29):** The Sprint 2 Rust work is
+complete: `crates/catalysta-core/src/settings/` (models + service, sharing the
+SQLite DB with an idempotent schema), `crates/catalysta-core/src/provider/`
+(traits, OpenAI-compatible client, capability probing, normalized errors),
+`crates/catalysta-core/src/conversation/` (normalized message/response/usage/tool
+types), and `crates/catalysta-mock/` (standalone runnable mock server). The Tauri
+adapter exposes `settings_get_app`, `settings_save_app`, `profiles_list`,
+`profiles_get`, `profiles_save`, `profiles_delete`. The frontend has a
+`settings.ts` IPC wrapper and a tabbed `ProviderSettings` component wired into
+`App.tsx` (the Sprint 1 demo is preserved behind the "Event log" tab). Verified:
+**56 Rust tests pass** (`cargo test --workspace`: 45 unit + 7 provider-contract
+integration + 4 mock), and the frontend **typecheck/lint/test/build** are green
+(8 tests). Credential-store (`keyring`) integration is deferred; profiles store a
+credential reference only. See `docs/DECISIONS.md` D-013–D-017.
 
 **Sprint 2 hand-off (plan reviewed 2026-11-29 — awaiting PO authorization):**
 [`plans/sprint-2.md`](plans/sprint-2.md) is complete and implementer-ready.
