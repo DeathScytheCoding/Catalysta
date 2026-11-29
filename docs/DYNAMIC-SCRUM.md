@@ -1,13 +1,13 @@
 # Catalysta — Dynamic Scrum Product Backlog & Sprint Plan
 
-> **Agent maintenance directive — keep this document current.** The implementing agent MUST update this Scrum document continuously as requirements change and as the project progresses. Keep the Product Backlog ordered, revise estimates and acceptance criteria when new information is learned, add or update risks and decisions, and maintain an accurate Sprint Backlog and status. Update it at the end of each meaningful work session and before/after each sprint event. Never silently change the authoritative requirements: reconcile changes with `MAIN_SPEC.md` and record architectural or scope decisions in the Decisions Log and the main specification as appropriate.
+> **Agent maintenance directive — keep this document current.** The implementing agent MUST update this Scrum document continuously as requirements change and as the project progresses. Keep the Product Backlog ordered, revise estimates and acceptance criteria when new information is learned, add or update risks and decisions, and maintain an accurate Sprint Backlog and status. Update it at the end of each meaningful work session and before/after each sprint event. Never silently change the authoritative requirements: reconcile changes with `MASTER-SPEC.md` and record architectural or scope decisions in the Decisions Log and the main specification as appropriate.
 
 | Field | Value |
 |---|---|
 | Product | Catalysta (working name; confirm branding separately) |
-| Source of truth | `MAIN_SPEC.md` — v2.0, 2026-11-28 |
-| Document role | Living Scrum planning and execution record; subordinate to `MAIN_SPEC.md` |
-| Current state | Pre-MVP / Sprint 1 **authorized 2026-11-28; implementation complete, awaiting Sprint Review** |
+| Source of truth | `MASTER-SPEC.md` — v2.0, 2026-11-28 |
+| Document role | Living Scrum planning and execution record; subordinate to `MASTER-SPEC.md` |
+| Current state | Pre-MVP / Sprint 1 **authorized 2026-11-28; implementation complete; Sprint Review held 2026-11-29 — Accepted/Complete. Awaiting explicit PO authorization before Sprint 2 / Phase 1.** |
 | Product Owner | User |
 | Scrum Master | To be assigned / agent may facilitate Scrum practices |
 | Developers | User and coding agent(s), as assigned |
@@ -53,8 +53,8 @@ This document uses Scrum terminology, with a practical lightweight process for a
 
 ### Working agreements
 
-1. `MAIN_SPEC.md` is authoritative for product scope, requirements, architecture, and acceptance criteria. This document organizes delivery; it does not override the specification.
-2. Do not silently expand MVP scope. Post-MVP items in `MAIN_SPEC.md` §8 remain excluded from MVP delivery.
+1. `MASTER-SPEC.md` is authoritative for product scope, requirements, architecture, and acceptance criteria. This document organizes delivery; it does not override the specification.
+2. Do not silently expand MVP scope. Post-MVP items in `MASTER-SPEC.md` §8 remain excluded from MVP delivery.
 3. Every PBI must link to relevant requirement IDs and have testable acceptance criteria.
 4. Prefer small, independently testable vertical increments. Split PBIs that cannot reasonably complete within a sprint.
 5. Do not mark a PBI Done merely because code was written. Its acceptance criteria, tests, documentation, and integration requirements must be met.
@@ -62,14 +62,14 @@ This document uses Scrum terminology, with a practical lightweight process for a
 7. The agent must inspect the repository, existing documentation, and current Git state before implementation. Do not assume the repository is empty or overwrite existing work.
 8. Agents may inspect Git status, diffs, and history but MUST NOT stage or commit changes. The user controls staging and commits.
 9. Ask the Product Owner only when a decision materially affects product scope, user experience, security, or an unresolved specification question. Otherwise choose the simplest compliant option, record the assumption, and continue.
-10. All implementation work must preserve the architecture boundaries in `MAIN_SPEC.md` §3. In particular, the Rust core owns application state and agent/tool loops; the frontend is a view; every model request must use the common request pipeline and preflight guard.
+10. All implementation work must preserve the architecture boundaries in `MASTER-SPEC.md` §3. In particular, the Rust core owns application state and agent/tool loops; the frontend is a view; every model request must use the common request pipeline and preflight guard.
 
 ## 3. Definition of Ready (DoR)
 
 A PBI is Ready for Sprint Planning when:
 
 - Its user/business outcome is understandable.
-- It has a stable identifier, priority, and relevant `MAIN_SPEC.md` requirement references.
+- It has a stable identifier, priority, and relevant `MASTER-SPEC.md` requirement references.
 - Acceptance criteria are observable and testable.
 - Dependencies and known risks are identified.
 - It is small enough to complete within a sprint, or has been split.
@@ -81,7 +81,7 @@ A PBI does not need exhaustive technical design before refinement. Technical dis
 
 A PBI is Done only when all applicable conditions are true:
 
-- Implementation satisfies the PBI acceptance criteria and relevant `MAIN_SPEC.md` requirements.
+- Implementation satisfies the PBI acceptance criteria and relevant `MASTER-SPEC.md` requirements.
 - Automated tests are added or updated and pass; critical core logic has tests before integration.
 - Formatting, linting, and relevant builds pass on the target environment.
 - No known regression or unresolved blocker is hidden; remaining issues are recorded.
@@ -140,7 +140,7 @@ The backlog is ordered by a combination of product value, architectural dependen
 | 33 | PB-033 | Complete performance, 8-hour soak, Windows packaging, documentation, and release hardening | P0 | 13 | Backlog | NF-*; WIN-5; AC-RL-*; §6.9 |
 | 34 | PB-034 | PWA companion, LAN access, authentication, and remote approvals | P3 | TBD | Deferred | Post-MVP Phase 7 |
 | 35 | PB-035 | Persistent project knowledge, semantic retrieval, and knowledge subagent | P3 | TBD | Deferred | Post-MVP Phases 8–10 |
-| 36 | PB-036 | Anthropic provider, per-subagent model selection, MCP, concurrent subagents, LSP/debugger, and other later extensions | P3 | TBD | Deferred | `MAIN_SPEC.md` §8 |
+| 36 | PB-036 | Anthropic provider, per-subagent model selection, MCP, concurrent subagents, LSP/debugger, and other later extensions | P3 | TBD | Deferred | `MASTER-SPEC.md` §8 |
 
 ### 5.2 Backlog refinement notes
 
@@ -159,7 +159,7 @@ The backlog is ordered by a combination of product value, architectural dependen
 |---|---|
 | Sprint | 1 |
 | Proposed duration | 2 weeks |
-| State | **Authorized 2026-11-28 by Product Owner; implementation complete 2026-11-28. Awaiting Sprint Review.** |
+| State | **Authorized 2026-11-28 by Product Owner; implementation complete 2026-11-28; Sprint Review held 2026-11-29 — Accepted/Complete. Sprint 2 / Phase 1 pending explicit PO authorization.** |
 | Sprint Goal | Establish a buildable application foundation with a clean Rust-core / Tauri-adapter / React-frontend boundary, and prove that the core can persist and replay a minimal ordered event stream. |
 | Sprint scope | A deliberately small, testable slice of Phase 0 |
 | Selected PBIs | PB-001 (slice), PB-002 (minimal contract), PB-003 (minimal event log), PB-005 (logging baseline) |
@@ -176,7 +176,7 @@ This sprint is **not** intended to deliver the full Phase 0 roadmap, provider co
 
 | ID | Task | PBI | Expected outcome / acceptance evidence | Status |
 |---|---|---|---|---|
-| S1-01 | Inspect repository, current docs, Git status, existing build scripts, and environment | PB-001 | A short repository assessment identifies existing work, build/test commands, constraints, and any conflicts with `MAIN_SPEC.md`; no existing work is overwritten | Done |
+| S1-01 | Inspect repository, current docs, Git status, existing build scripts, and environment | PB-001 | A short repository assessment identifies existing work, build/test commands, constraints, and any conflicts with `MASTER-SPEC.md`; no existing work is overwritten | Done |
 | S1-02 | Create or reconcile the top-level workspace layout and Cargo workspace | PB-001 | Rust workspace and documented crate/app layout exist; avoid creating empty crates unless they provide immediate value | Done |
 | S1-03 | Scaffold or reconcile Tauri 2 desktop shell with React + TypeScript + Vite frontend | PB-001 | App launches on Windows; frontend and Tauri adapter are separated from core business logic | Done |
 | S1-04 | Establish minimal Rust core library boundary independent of Tauri/webview | PB-001 / PB-002 | Core builds and unit tests run without launching the UI; Tauri-specific code remains in adapter layer | Done |
@@ -200,7 +200,7 @@ Sprint 1 is successful when all of the following are demonstrated:
 6. Automated tests cover event sequence ordering, persistence round-trip, and core behavior independent of the UI.
 7. Structured logs are available and the logging conventions do not expose secrets.
 8. Build / test / format commands are documented and repeatable.
-9. `MAIN_SPEC.md` remains authoritative; any discovered architecture discrepancy is recorded for Product Owner review.
+9. `MASTER-SPEC.md` remains authoritative; any discovered architecture discrepancy is recorded for Product Owner review.
 10. The user can inspect a working increment during the Sprint Review.
 
 **Important:** If SQLite persistence cannot be completed safely within the sprint, do not fake completion with an in-memory event store. Split the work, retain the event API contract, and explicitly report the incomplete persistence acceptance criterion. The Sprint Goal should be renegotiated with the Product Owner if necessary.
@@ -229,7 +229,7 @@ Update this section during each working day / agent session. Keep entries concis
 
 ### 6.6 Sprint Review
 
-**Review date:** TBD
+**Review date:** 2026-11-29
 
 **Demonstration checklist**
 - [x] Clean build and launch on Windows
@@ -238,23 +238,33 @@ Update this section during each working day / agent session. Keep entries concis
 - [x] Restart application and show event replay
 - [x] Run automated core and persistence tests
 - [x] Show logs and confirm no secrets are emitted
-- [ ] Review deviations, known issues, and follow-up backlog items
+- [x] Review deviations, known issues, and follow-up backlog items
 
-**Feedback / Product Owner decisions:** _Add during review._
+**Feedback / Product Owner decisions:** No blockers; proceed to Sprint 2 once
+authorized. No scope expansion into Phase 1 without explicit Product Owner
+authorization. No specification decisions this cycle.
 
-**Outcome:** `Not reviewed`
+**Outcome:** `Accepted / Complete`
 
 ### 6.7 Sprint Retrospective
 
-**What worked:** _Complete after review._
+**What worked:** All Rust and frontend quality gates were green on first pass
+(full workspace build, 16 core tests, `clippy -D warnings`, `cargo fmt`,
+frontend typecheck/lint/format/build). The Rust-core / Tauri-adapter /
+React-frontend boundary held cleanly.
 
-**What did not work / impediments:** _Complete after review._
+**What did not work / impediments:** Minor documentation reconciliation lag
+(e.g. the `MAIN_SPEC.md` → `MASTER-SPEC.md` filename drift across the Scrum doc
+and plans, now fixed) and a frontend payload-sync bug in the demo
+(`App.tsx` `onSubmit` rendered an empty `payload: {}`), now fixed and recorded
+in `PROJECT_CONTEXT.md` as a landmine.
 
 **Improvement actions for Sprint 2:**
 
 | Action | Owner | Due | Status |
 |---|---|---|---|
-| TBD | TBD | Sprint 2 | Not started |
+| Keep docs (Scrum, PROJECT_CONTEXT, DECISIONS, KNOWN_ISSUES) updated each session | Agent | Sprint 2 | In progress |
+| Keep Phase 1 / Sprint 2 gated behind explicit Product Owner authorization | PO | Sprint 2 | Not started |
 
 ## 7. Risks, dependencies, and open decisions
 
@@ -267,7 +277,7 @@ Update this section during each working day / agent session. Keep entries concis
 | R-005 | Application name remains unconfirmed | Branding churn | Use a neutral internal package name or existing repository name; do not block technical work | Open |
 | R-006 | SQLite schema and event envelope may need evolution | Migration/replay risk | Version schema, add migrations, and test forward migration as schema evolves | Open |
 | Q-001 | Confirm Sprint duration and start date | Sprint calendar | Proposed default is two weeks; Product Owner may change | Open |
-| Q-002 | Confirm initial supported syntax-highlighting languages | Editor scope | Refer to `MAIN_SPEC.md` §9.2; do not let this block foundation work | Open |
+| Q-002 | Confirm initial supported syntax-highlighting languages | Editor scope | Refer to `MASTER-SPEC.md` §9.2; do not let this block foundation work | Open |
 | Q-003 | Confirm whether orchestrator remains read-only by default | Orchestrator policy | Current spec default is read-only plus delegation | Open |
 
 ## 8. Release-level milestones
@@ -294,7 +304,7 @@ The agent maintaining this document MUST:
 - Add newly discovered requirements as PBIs with IDs and traceability. Mark whether they are MVP or post-MVP.
 - Update estimates after refinement; retain a short note when an estimate changes materially.
 - Move incomplete Sprint Backlog work back to the Product Backlog at Sprint end; do not automatically carry it into the next sprint.
-- Record decisions that affect architecture, scope, security, persistence, or acceptance criteria in the project's Decisions Log and reconcile `MAIN_SPEC.md` where needed.
+- Record decisions that affect architecture, scope, security, persistence, or acceptance criteria in the project's Decisions Log and reconcile `MASTER-SPEC.md` where needed.
 - Keep completed work completed unless a regression or changed requirement invalidates its acceptance criteria.
 - Update the current sprint, dates, goal, capacity, review outcome, retrospective actions, and milestone statuses as the project evolves.
 - Preserve history by adding dated notes rather than erasing important decisions or review outcomes.
@@ -303,10 +313,11 @@ The agent maintaining this document MUST:
 
 | Date | Change | Reason |
 |---|---|---|
-| 2026-11-28 | Initial Scrum backlog and Sprint 1 plan created from `MAIN_SPEC.md` v2.0 | Establish an actionable, maintainable delivery plan |
+| 2026-11-28 | Initial Scrum backlog and Sprint 1 plan created from `MASTER-SPEC.md` v2.0 | Establish an actionable, maintainable delivery plan |
 | 2026-11-28 | Sprint 1 authorized by the Product Owner; marked "authorized and ready to implement." Begin implementation per `plans/`. | Product Owner approval of the Sprint 1 slice |
 | 2026-11-28 | Created `docs/DECISIONS.md` and `docs/KNOWN_ISSUES.md` templates for recording architectural decisions and issues. | Maintain a durable decisions/issues log per spec §9 and §6 |
 | 2026-11-28 | Sprint 1 implementation completed: workspace + Tauri 2.13 shell, core command/event contract, append-only sequence-numbered SQLite event log, logging baseline, and the frontend command→event demo. Full workspace builds; 16 core tests pass; clippy `-D warnings` and `cargo fmt` clean; frontend typecheck/lint/format/build pass with 2 passing App tests. Updated PBI and Sprint Backlog statuses to Done and recorded the checkpoint. | Deliver the Sprint 1 foundation slice and reconcile Scrum status per §9 |
+| 2026-11-29 | Sprint 1 Review held — Accepted/Complete; no blockers; Sprint 2 / Phase 1 gated on explicit PO authorization. Retrospective recorded. Fixed `MAIN_SPEC.md` → `MASTER-SPEC.md` filename drift across this doc and `plans/`. | Close out Sprint 1 administration per §9 |
 
 ---
 
@@ -314,7 +325,7 @@ The agent maintaining this document MUST:
 
 At the start of every implementation session:
 
-1. Read `MAIN_SPEC.md` and this document.
+1. Read `MASTER-SPEC.md` and this document.
 2. Inspect the repository, current Git status, and relevant project documentation.
 3. Confirm the current sprint and Sprint Goal; do not assume this is still Sprint 1.
 4. Identify the highest-priority unblocked Sprint Backlog task.
@@ -327,4 +338,4 @@ At the end of a sprint, facilitate the Sprint Review and Retrospective, return u
 
 ---
 
-**Authority reminder:** If this document and `MAIN_SPEC.md` disagree, follow `MAIN_SPEC.md` while surfacing the discrepancy. Do not silently alter the product specification.
+**Authority reminder:** If this document and `MASTER-SPEC.md` disagree, follow `MASTER-SPEC.md` while surfacing the discrepancy. Do not silently alter the product specification.

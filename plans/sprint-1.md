@@ -7,7 +7,7 @@
 | State | Not started |
 | Sprint Goal | Establish a buildable application foundation with a clean **Rust-core / Tauri-adapter / React-frontend** boundary, and prove that the core can **persist and replay a minimal ordered event stream**. |
 | Selected PBIs | PB-001, PB-002, PB-003, PB-005 |
-| Traceability | `MAIN_SPEC.md` Phase 0; ARCH-1–5; DA-1/DA-3; NF-4; D2/D12 |
+| Traceability | `MASTER-SPEC.md` Phase 0; ARCH-1–5; DA-1/DA-3; NF-4; D2/D12 |
 | DoD | See `DYNAMIC-SCRUM.md` §4 and `verification-acceptance.md` |
 
 ## Why this sprint
@@ -125,7 +125,7 @@ npm run tauri dev
 6. Automated tests cover event sequence ordering, persistence round-trip, and core behavior independent of the UI.
 7. Structured logs are available and do not expose secrets.
 8. Build / test / format commands are documented and repeatable.
-9. `MAIN_SPEC.md` remains authoritative; any architecture discrepancy is recorded.
+9. `MASTER-SPEC.md` remains authoritative; any architecture discrepancy is recorded.
 10. The Product Owner can inspect a working increment.
 
 ## Risks

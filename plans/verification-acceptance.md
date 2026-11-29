@@ -79,7 +79,7 @@ Verify each and record pass/fail:
 6. [ ] Automated tests cover event sequence ordering, persistence round-trip, and core behavior independent of the UI.
 7. [ ] Structured logs are available and the logging conventions do not expose secrets.
 8. [ ] Build / test / format commands are documented and repeatable.
-9. [ ] `MAIN_SPEC.md` remains authoritative; any discovered architecture discrepancy is recorded for Product Owner review.
+9. [ ] `MASTER-SPEC.md` remains authoritative; any discovered architecture discrepancy is recorded for Product Owner review.
 10. [ ] The user can inspect a working increment during the Sprint Review.
 
 ## Documentation updates (must be complete before claiming Done)
