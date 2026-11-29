@@ -7,7 +7,7 @@
 | Product | Catalysta (working name; confirm branding separately) |
 | Source of truth | `MASTER-SPEC.md` — v2.0, 2026-11-28 |
 | Document role | Living Scrum planning and execution record; subordinate to `MASTER-SPEC.md` |
-| Current state | Pre-MVP / Sprint 1 **authorized 2026-11-28; implementation complete; Sprint Review held 2026-11-29 — Accepted/Complete. Awaiting explicit PO authorization before Sprint 2 / Phase 1.** |
+| | Current state | Pre-MVP / Sprint 1 **authorized 2026-11-28; implementation complete; Sprint Review held 2026-11-29 — Accepted/Complete. Awaiting explicit PO authorization before Sprint 2 (Phase 0 continuation) and Sprint 3 / Phase 1.** |
 | Product Owner | User |
 | Scrum Master | To be assigned / agent may facilitate Scrum practices |
 | Developers | User and coding agent(s), as assigned |
@@ -159,7 +159,7 @@ The backlog is ordered by a combination of product value, architectural dependen
 |---|---|
 | Sprint | 1 |
 | Proposed duration | 2 weeks |
-| State | **Authorized 2026-11-28 by Product Owner; implementation complete 2026-11-28; Sprint Review held 2026-11-29 — Accepted/Complete. Sprint 2 / Phase 1 pending explicit PO authorization.** |
+| State | **Authorized 2026-11-28 by Product Owner; implementation complete 2026-11-28; Sprint Review held 2026-11-29 — Accepted/Complete. Sprint 2 (Phase 0 continuation) and Sprint 3 / Phase 1 pending explicit PO authorization.** |
 | Sprint Goal | Establish a buildable application foundation with a clean Rust-core / Tauri-adapter / React-frontend boundary, and prove that the core can persist and replay a minimal ordered event stream. |
 | Sprint scope | A deliberately small, testable slice of Phase 0 |
 | Selected PBIs | PB-001 (slice), PB-002 (minimal contract), PB-003 (minimal event log), PB-005 (logging baseline) |
@@ -264,7 +264,7 @@ in `PROJECT_CONTEXT.md` as a landmine.
 | Action | Owner | Due | Status |
 |---|---|---|---|
 | Keep docs (Scrum, PROJECT_CONTEXT, DECISIONS, KNOWN_ISSUES) updated each session | Agent | Sprint 2 | In progress |
-| Keep Phase 1 / Sprint 2 gated behind explicit Product Owner authorization | PO | Sprint 2 | Not started |
+| Keep Phase 1 / Sprint 3 gated behind explicit Product Owner authorization | PO | Sprint 2 | Not started |
 
 ## 7. Risks, dependencies, and open decisions
 
@@ -317,7 +317,7 @@ The agent maintaining this document MUST:
 | 2026-11-28 | Sprint 1 authorized by the Product Owner; marked "authorized and ready to implement." Begin implementation per `plans/`. | Product Owner approval of the Sprint 1 slice |
 | 2026-11-28 | Created `docs/DECISIONS.md` and `docs/KNOWN_ISSUES.md` templates for recording architectural decisions and issues. | Maintain a durable decisions/issues log per spec §9 and §6 |
 | 2026-11-28 | Sprint 1 implementation completed: workspace + Tauri 2.13 shell, core command/event contract, append-only sequence-numbered SQLite event log, logging baseline, and the frontend command→event demo. Full workspace builds; 16 core tests pass; clippy `-D warnings` and `cargo fmt` clean; frontend typecheck/lint/format/build pass with 2 passing App tests. Updated PBI and Sprint Backlog statuses to Done and recorded the checkpoint. | Deliver the Sprint 1 foundation slice and reconcile Scrum status per §9 |
-| 2026-11-29 | Sprint 1 Review held — Accepted/Complete; no blockers; Sprint 2 / Phase 1 gated on explicit PO authorization. Retrospective recorded. Fixed `MAIN_SPEC.md` → `MASTER-SPEC.md` filename drift across this doc and `plans/`. | Close out Sprint 1 administration per §9 |
+| 2026-11-29 | Sprint 1 Review held — Accepted/Complete; no blockers; Sprint 2 (Phase 0 continuation) and Sprint 3 / Phase 1 gated on explicit PO authorization. Retrospective recorded. Fixed `MAIN_SPEC.md` → `MASTER-SPEC.md` filename drift across this doc and `plans/`. | Close out Sprint 1 administration per §9 |
 
 ---
 

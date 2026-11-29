@@ -22,7 +22,27 @@ buildable Tauri + React/TS + Rust shell, the UI-agnostic core command/event
 contract, the append-only sequence-numbered SQLite event log, and the logging
 baseline are all implemented and verified. No Phase 1 product features (editor,
 chat, orchestration, context management) have been implemented yet. Do **not**
-start Sprint 2 / Phase 1 work until a human explicitly authorizes it.
+start Sprint 3 / Phase 1 work until a human explicitly authorizes it.
+
+**Sprint 2 (Phase 0, continued) — Provider Configuration & Connectivity.**
+A full, implementer-ready plan lives in [`plans/sprint-2.md`](plans/sprint-2.md)
+(selected PBIs: PB-006, PB-007, PB-008, PB-009). It is **not yet authorized** —
+do not begin until a human explicitly approves. The plan was reviewed against
+`MASTER-SPEC.md`, `DYNAMIC-SCRUM.md`, and the actual Sprint 1 code; the review
+added a "Dependencies and environment changes" section and new risks (R-015,
+R-016) covering the async dependency surface (`reqwest`/`tokio`), a
+`rust-version` bump risk (workspace pins `1.80`), runnable-mock-endpoint
+requirements, secret/keyring handling, and forward-only DB migrations. See
+"Resume Here" below.
+
+**Phase / Sprint mapping (corrected 2026-11-29):** Phase 0 = Foundation spans
+two sprints — **Sprint 1** (Foundation slice 1, Done) and **Sprint 2**
+(Phase 0 continuation: settings + provider connectivity, Done when the app
+persists settings/events and reaches a configured endpoint per `MASTER-SPEC.md`
+Phase 0). **Sprint 3 = Phase 1** (Model layer, ledger, preflight guard). Sprint
+2 is a continuation of Phase 0, not of Sprint 1; Sprint 3 is the first Phase 1
+sprint. `DYNAMIC-SCRUM.md` and this file were updated so all gating references
+read "Sprint 3 / Phase 1" rather than the previous "Sprint 2 / Phase 1".
 
 ## Stack
 
@@ -215,8 +235,9 @@ directory. They break Sprint 1 into four PBI plans (PB-001, PB-002, PB-003,
 PB-005) plus a verification/acceptance document. `docs/DYNAMIC-SCRUM.md` marks
 Sprint 1 as "implementation complete; awaiting Sprint Review."
 
-**Sprint 1 is complete and the app launches.** No Sprint 2 / Phase 1 work is
-authorized — stop and ask before starting anything new.
+**Sprint 1 is complete and the app launches.** No Sprint 2 (Phase 0
+continuation) or Sprint 3 / Phase 1 work is authorized — stop and ask before
+starting anything new.
 
 1. **Relaunch (Windows, dev mode):** from `apps/desktop/src-tauri/`, run
    `node ..\..\frontend\node_modules\@tauri-apps\cli\tauri.js dev` with cargo on
@@ -259,6 +280,29 @@ relaunches (sequence numbers continue; e.g. a fresh run starts at id=2 after
 prior id=0/1). Commit `7aacef0 feat: Implement Sprint 1 foundation`.
 [`docs/DECISIONS.md`](docs/DECISIONS.md) and
 [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) are populated.
+
+**Sprint 2 hand-off (plan reviewed 2026-11-29 — awaiting PO authorization):**
+[`plans/sprint-2.md`](plans/sprint-2.md) is complete and implementer-ready.
+Before starting, a Code-mode agent MUST read `plans/sprint-2.md` and the
+"Dependencies and environment changes" section, which call out the critical
+Sprint 1→2 gaps this review surfaced:
+
+1. **The Sprint 1 core is synchronous** (sync `rusqlite`, no Tokio). `reqwest`
+   needs a Tokio runtime — add `tokio` + `reqwest` (`rustls-tls`) to the workspace
+   manifest and re-export from `catalysta-core`.
+2. **Toolchain fit is unconfirmed.** The workspace pins `rust-version = "1.80"`
+   and `edition = "2021"`. `reqwest`/`tokio` may pull transitive deps that need a
+   newer `rust-version`; if so, surface a bump to the PO (material change) rather
+   than doing it silently.
+3. **The mock endpoint must be runnable** as a standalone server/crate/example
+   (Sprint Review demo needs it), not just a unit-test fixture.
+4. **Secret/keyring** — decide in-sprint whether to integrate the OS credential
+   store (`keyring`) now or persist only a credential reference; profiles never
+   store the key.
+5. **Forward-only DB migration** — `events.sqlite` is at `user_version` 1; any
+   settings/provider tables must be added as a forward migration that preserves
+   the existing `events` table/rows. Never recreate or drop the DB.
+No Sprint 2 work is authorized. Do not begin until a human explicitly approves.
 
 ## Known Environment Notes
 
