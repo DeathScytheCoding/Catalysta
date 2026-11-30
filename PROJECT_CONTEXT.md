@@ -128,6 +128,71 @@ the `stable-x86_64-pc-windows-gnu` toolchain's self-contained `dlltool.exe` fail
 
 ## Resume Here
 
+**Next agent action: implement Sprint 3 / Phase 1 (Model layer, ledger, preflight guard).**
+The Sprint 3 plan is complete and written to [`plans/sprint-3.md`](plans/sprint-3.md) — read it
+first. Branch is `feature/sprint-3` (one sprint = one branch).
+
+**Scope this sprint (3 PBIs): PB-010 streaming chat transport, PB-013 serialized request queue,
+PB-014 basic chat UI.** Deferred to Sprint 4: PB-011 (context ledger), PB-012 (token estimation +
+preflight guard).
+
+**Execution order (start here):**
+1. Read `plans/sprint-3.md` in full, then `MASTER-SPEC.md` Phase 1 §7 and `DYNAMIC-SCRUM.md` §7.
+2. Inspect the repo, Git status, and existing Sprint 1/2 code (S3-01). Confirm K-012 is still open.
+3. Highest-priority follow-up is the K-012 provider-trait architecture gap: add a chat-completion /
+   error-surfacing method to the `Provider` trait and enable non-2xx error handling so `ProviderError`
+   (Authentication/Server) surfaces instead of being read as `Connected`.
+4. Build in strict dependency order: SSE parser → chat-completion entry point (K-012) → streaming
+   client → mock SSE streaming → provider streaming contract tests (AC-PR-1) → request queue →
+   Tauri streaming/cancellation boundary → chat UI → docs.
+
+**Do NOT:** build a chat path that bypasses the request queue or the future preflight guard;
+implement the ledger/preflight/tool loop in this sprint (add dated stubs for Sprint 4);
+stage/commit/push unless asked.
+
+**Re-launch the app to inspect:** from `apps/desktop/src-tauri/`, run
+`node ..\..\frontend\node_modules\@tauri-apps\cli\tauri.js dev` (cargo on PATH); open the chat UI.
+Run the quality gates above if continuing.
+
+Quality-gate fixes are in the working tree (uncommitted); commit only if the user asks.
+## Pitfalls & Workarounds
+
+**Tauri dev launch (permanent):**
+- `@tauri-apps/cli` entry is `tauri.js`, **not** `bin.js`. Run from `apps/desktop/src-tauri/`.
+- Exits "program not found" if `cargo` isn't on PATH — prepend the rustup toolchain bin.
+- Vite resolves `beforeDevCommand` relative to `apps/desktop/`, so Tauri config uses
+  `npm --prefix ./frontend run dev` (NOT `../frontend`). See `apps/desktop/src-tauri/tauri.conf.json`.
+
+**Serde/IPC field-name mismatch (Sprint 2):**
+- Symptom: `invalid args profile for command profiles_save: missing field has_model_list`
+  / `missing field api_style`. Cause: Rust structs had no `rename_all` (serialized snake_case)
+  while the frontend sent camelCase. Fix: added `#[serde(rename_all = "camelCase")]` to the four
+  settings structs. Verified (cargo test + clippy clean).
+
+**Endpoint ambiguity in settings UI (Sprint 2):**
+- The core auto-appends `/v1` (`/v1/models`, `/v1/chat/completions`); `base_url` must be the host
+  only, and `model_id` is the model name in the chat body (not an endpoint). Added a "Endpoint"
+  section + helper text to `ProviderSettings.tsx` and a `ProviderSettings.css` so Base URL and
+  Model id are visually separated and documented.
+
+**Concatenated list-item rendering (Sprint 2):**
+- Symptom: a saved profile showed `testhttp://localhost:3313/v1ornith-1.5-9b`. Cause: `ProfileListView`
+  renders name/url/model as three inline `<span>`s with no separation (fixed in CSS, no JSX change).
+  `ProviderSettings.css` now stacks them vertically with `—` separators (`.profile-item__meta`,
+  `.profile-item__url::before`, `.profile-item__model::before`).
+
+**cmd.exe gotchas:** workspace path has spaces (quote paths); `cmd.exe` lacks reliable `&&`/`;`
+chaining — run cargo verification commands (`cargo fmt`, `cargo clippy`, `cargo test`) individually.
+
+**Toolchain:**
+
+**Rust gnu toolchain breaks `cargo test` on Windows (2026-11-30, verified this session):**
+the `stable-x86_64-pc-windows-gnu` toolchain's self-contained `dlltool.exe` fails with `CreateProcess`, and its bundled `gcc.exe` can only link, not compile C, so the C build scripts for `windows-sys`, `getrandom`, and `parking_lot_core` can't compile. No system MinGW/Cygwin gcc available to supply one.
+- **What works:** run tests via the **msvc** toolchain cargo directly:
+  `C:\Users\popcheese\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin\cargo.exe test --workspace` (57 tests pass). Format/lint checks via `cargo fmt` are toolchain-agnostic.
+
+## Resume Here
+
 **Sprint 2 is Done and committed.** No further Sprint 2 work is queued. To re-launch:
 
 1. From `apps/desktop/src-tauri/`, run
