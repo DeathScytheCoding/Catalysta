@@ -96,8 +96,7 @@ async fn record(app: AppHandle, text: String) -> Result<u64, String> {
         .text()
         .ok_or_else(|| "record command has no text payload".to_string())?;
 
-    tracing::info!("record command received: {text}");
-
+    // Do not log the note text: it may contain secrets. Log metadata (event id) only.
     let event = Event::new("record", serde_json::json!({ "text": text }));
     let persisted = store.append(&event).map_err(|e| e.to_string())?;
     tracing::info!("appended event id={}", persisted.id);

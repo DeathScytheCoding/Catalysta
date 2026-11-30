@@ -273,8 +273,11 @@ fn fail_models_flag_is_handled_without_panicking() {
     // reported as Connected rather than a Server-class failure. ProviderError::Server
     // is therefore not reachable through the current trait.
     let connectivity = provider.check_connectivity();
-    assert!(matches!(
-        connectivity,
-        catalysta_core::provider::openai::ProviderConnectivity::Connected { .. }
-    ), "503 is not treated as a transport error and surfaces as Connected");
+    assert!(
+        matches!(
+            connectivity,
+            catalysta_core::provider::openai::ProviderConnectivity::Connected { .. }
+        ),
+        "503 is not treated as a transport error and surfaces as Connected"
+    );
 }

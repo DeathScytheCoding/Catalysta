@@ -94,8 +94,20 @@ where
     }
 
     /// Delete a provider profile by id.
+    ///
+    /// If the deleted profile is currently selected, the selected id is cleared
+    /// and persisted so settings do not retain a dangling reference.
     pub fn delete_profile(&self, id: &str) -> Result<()> {
-        self.store.delete_provider_profile(id)
+        self.store.delete_provider_profile(id)?;
+
+        let settings = self.store.load_app_settings()?;
+        if settings.selected_provider_id == id {
+            self.store.save_app_settings(&AppSettings {
+                selected_provider_id: String::new(),
+            })?;
+        }
+
+        Ok(())
     }
 }
 

@@ -53,9 +53,8 @@ function App(): JSX.Element {
     if (trimmed === '') {
       return;
     }
-    const id = await invoke<number>('record', { text: trimmed });
+    await invoke<number>('record', { text: trimmed });
     setText('');
-    setLog((prev) => [...prev, { id, kind: 'record', payload: { text: trimmed }, createdAt: 0 }]);
   }, [text]);
 
   return (

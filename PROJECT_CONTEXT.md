@@ -1,5 +1,6 @@
 # Catalysta — Project Context
 
+> Last updated: 2026-11-30 11:39 UTC / 2026-11-30 06:39 America/Indianapolis (UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
 > exact build/test commands, and what hurt while working here.
 
@@ -12,6 +13,18 @@ Architecture separates a UI-agnostic **Rust core** (owns all state/business logi
 - **License:** GPL-3.0-or-later.
 - **Authoritative spec:** [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md).
 - **Subordinate:** [`docs/DYNAMIC-SCRUM.md`](docs/DYNAMIC-SCRUM.md).
+
+## Phase 0 Maintenance — Quality Gates
+
+A batch of quality-gate / security fixes was applied (all verified this session):
+
+1. **Frontend Prettier** — formatted `apps/desktop/frontend/src/App.tsx` and `apps/desktop/frontend/src/components/ProviderSettings.tsx`. `npm run format:check` passes.
+2. **cargo fmt** — reformatted `crates/catalysta-core/tests/provider_contract.rs` ~L273 (assert/matches formatting). `cargo fmt --all -- --check` clean.
+3. **Security — note text leak** — removed `tracing::info!("record command received: {text}")` from the `record` command in `apps/desktop/src-tauri/src/tauri_app.rs`; it now logs only the event id. Prevents secrets in notes from reaching stderr unredacted.
+4. **Duplicate event-log render** — removed the locally-reconstructed `setLog` append from `onSubmit` in `apps/desktop/frontend/src/App.tsx`; the `invoke('record')` result is discarded and the `demo-event` listener is the single source of truth. Prevents each recorded note from rendering twice.
+5. **Dangling selected profile** — `delete_profile` in `crates/catalysta-core/src/settings/service.rs` now clears AND persists `selected_provider_id` to SQLite when the deleted profile is the selected one. Prevents `load()` restoring a selection pointing at a deleted profile.
+
+**Current State:** all 5 quality-gate issues are fixed and verified — `cargo fmt --all -- --check` clean, `cargo clippy` clean, `cargo test --workspace` 57 tests pass. The working tree has uncommitted changes in `apps/desktop/src-tauri/src/tauri_app.rs`, `apps/desktop/frontend/src/App.tsx`, `crates/catalysta-core/src/settings/service.rs`, and `crates/catalysta-core/tests/provider_contract.rs` (do not commit — project rule).
 
 ## Current Phase
 
@@ -104,7 +117,14 @@ bin to PATH then run
   `.profile-item__url::before`, `.profile-item__model::before`).
 
 **cmd.exe gotchas:** workspace path has spaces (quote paths); `cmd.exe` lacks reliable `&&`/`;`
-chaining — run verification commands individually.
+chaining — run cargo verification commands (`cargo fmt`, `cargo clippy`, `cargo test`) individually.
+
+**Toolchain:**
+
+**Rust gnu toolchain breaks `cargo test` on Windows (2026-11-30, verified this session):**
+the `stable-x86_64-pc-windows-gnu` toolchain's self-contained `dlltool.exe` fails with `CreateProcess`, and its bundled `gcc.exe` can only link, not compile C, so the C build scripts for `windows-sys`, `getrandom`, and `parking_lot_core` can't compile. No system MinGW/Cygwin gcc available to supply one.
+- **What works:** run tests via the **msvc** toolchain cargo directly:
+  `C:\Users\popcheese\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin\cargo.exe test --workspace` (57 tests pass). Format/lint checks via `cargo fmt` are toolchain-agnostic.
 
 ## Resume Here
 
@@ -118,12 +138,14 @@ chaining — run verification commands individually.
 
 **Next step — Sprint 3 / Phase 1 (Model layer, ledger, preflight guard): GATED on explicit PO authorization.** No action until a human authorizes it. If the PO wants it in Sprint 3, the highest-priority follow-up is the provider-trait architecture gap (K-012): add a chat-completion / error-surfacing method to the `Provider` trait and enable non-2xx error handling, so `ProviderError` (Authentication/Server) can surface instead of being read as `Connected`.
 
+Quality-gate fixes are in the working tree (uncommitted); commit only if the user asks.
+
 ## Environment & Setup Notes
 
 - Path with spaces: `E:\Software Projects\Catalysta` — quote all paths.
 - Rust installs to `~/.rustup/...`, not `~/.cargo/bin`, by default.
 - `git` on Windows: quote the repo path in `cd "..."` and use `&&` (cmd.exe).
 
-## Git Status (clean)
+## Git Status (dirty)
 
-Working tree is clean (zero uncommitted, zero staged). Branch: `feature/sprint-1` @ `8e1b733` ("fix: Corrected provider settings IPC serialization and UI rendering"), one commit ahead of `7803eb5` ("feature: Implemented Sprint 2 provider configuration and connectivity"), up to date with `origin/feature/sprint-1`. Per project rules, do not commit/stage/push unless asked.
+Working tree is DIRTY with uncommitted changes in `apps/desktop/src-tauri/src/tauri_app.rs`, `apps/desktop/frontend/src/App.tsx`, `crates/catalysta-core/src/settings/service.rs`, and `crates/catalysta-core/tests/provider_contract.rs` (the Phase 0 quality-gate fixes). Per project rules, do not commit/stage/push unless asked. Branch: `feature/sprint-1` @ `8e1b733` ("fix: Corrected provider settings IPC serialization and UI rendering"), one commit ahead of `7803eb5` ("feature: Implemented Sprint 2 provider configuration and connectivity"), up to date with `origin/feature/sprint-1`.
