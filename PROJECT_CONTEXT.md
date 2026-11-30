@@ -43,7 +43,7 @@ were updated so all gating references read "Sprint 3 / Phase 1".
 ```bash
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
-cargo test --workspace          # 56 tests: 45 unit + 7 provider-contract + 4 mock
+cargo test --workspace          # 57 tests: 45 unit + 8 provider-contract + 4 mock
 ```
 
 **Frontend** (`apps/desktop/frontend`, Node ≥ 20):
@@ -108,13 +108,15 @@ chaining — run verification commands individually.
 
 ## Resume Here
 
-**Sprint 2 is complete and pending review.** No further work is queued. To re-launch:
+**Sprint 2 is Done and committed.** No further Sprint 2 work is queued. To re-launch:
 
 1. From `apps/desktop/src-tauri/`, run
    `node ..\..\frontend\node_modules\@tauri-apps\cli\tauri.js dev` (cargo on PATH).
 2. Open the **Provider settings** tab; verify a saved profile renders as three separated lines
    (name / — URL / — model), not concatenated.
-3. Run the quality gates above if continuing (Sprint 3 remains unauthorized until a human approves).
+3. Run the quality gates above if continuing.
+
+**Next step — Sprint 3 / Phase 1 (Model layer, ledger, preflight guard): GATED on explicit PO authorization.** No action until a human authorizes it. If the PO wants it in Sprint 3, the highest-priority follow-up is the provider-trait architecture gap (K-012): add a chat-completion / error-surfacing method to the `Provider` trait and enable non-2xx error handling, so `ProviderError` (Authentication/Server) can surface instead of being read as `Connected`.
 
 ## Environment & Setup Notes
 
@@ -122,12 +124,6 @@ chaining — run verification commands individually.
 - Rust installs to `~/.rustup/...`, not `~/.cargo/bin`, by default.
 - `git` on Windows: quote the repo path in `cd "..."` and use `&&` (cmd.exe).
 
-## Git Status (uncommitted, as of dehydrate)
+## Git Status (clean)
 
-Staged, not committed:
-- `apps/desktop/frontend/src/components/ProviderSettings.css` (new — first stylesheet)
-- `apps/desktop/frontend/src/components/ProviderSettings.tsx` (endpoint section + helper text)
-- `apps/desktop/frontend/src/settings.ts` (kebab→snake_case command names)
-- `crates/catalysta-core/src/settings/models.rs` (4× `#[serde(rename_all = "camelCase")]`)
-
-Branch: `feature/sprint-1` @ `7803eb5`. Per project rules, do not commit/stage/push unless asked.
+Working tree is clean (zero uncommitted, zero staged). Branch: `feature/sprint-1` @ `8e1b733` ("fix: Corrected provider settings IPC serialization and UI rendering"), one commit ahead of `7803eb5` ("feature: Implemented Sprint 2 provider configuration and connectivity"), up to date with `origin/feature/sprint-1`. Per project rules, do not commit/stage/push unless asked.

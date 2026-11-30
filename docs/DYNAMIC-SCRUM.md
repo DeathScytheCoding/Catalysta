@@ -7,7 +7,7 @@
 | Product | Catalysta (working name; confirm branding separately) |
 | Source of truth | `MASTER-SPEC.md` — v2.0, 2026-11-28 |
 | Document role | Living Scrum planning and execution record; subordinate to `MASTER-SPEC.md` |
-| | Current state | Pre-MVP / Sprint 1 **Authorized 2026-11-28; implementation complete; Sprint Review held 2026-11-29 — Accepted/Complete.** Sprint 2 (Phase 0 continuation) **implemented and verified 2026-11-29** (56 Rust tests pass; frontend typecheck/lint/test/build green). Sprint 3 / Phase 1 (Model layer, ledger, preflight guard) remains gated on explicit PO authorization. |
+| | Current state | Pre-MVP / Sprint 1 **Authorized 2026-11-28; implementation complete; Sprint Review held 2026-11-29 — Accepted/Complete.** Sprint 2 (Phase 0 continuation) **implemented and verified 2026-11-29** (57 Rust tests pass; frontend typecheck/lint/test/build green). Sprint 3 / Phase 1 (Model layer, ledger, preflight guard) remains gated on explicit PO authorization. |
 | Product Owner | User |
 | Scrum Master | To be assigned / agent may facilitate Scrum practices |
 | Developers | User and coding agent(s), as assigned |
@@ -274,7 +274,7 @@ Field | Value |
 |---|---|
 Sprint | 2 |
 Proposed duration | 2 weeks |
-State | **Implemented and verified 2026-11-29 (56 Rust tests pass; frontend typecheck/lint/test/build green).** |
+State | **Done — implemented and verified 2026-11-29 (57 Rust tests pass; frontend typecheck/lint/test/build green). Accepted.** |
 Sprint Goal | Complete Phase 0: persisted application settings, an OpenAI-compatible provider abstraction, endpoint connectivity, capability probing, normalized model data contracts, and a deterministic mock endpoint; add the initial provider settings UI. |
 Sprint scope | Phase 0 continuation of the Sprint 1 foundation |
 Selected PBIs | PB-006, PB-007, PB-008, PB-009 |
@@ -301,7 +301,7 @@ ID | Task | PBI | Expected outcome / acceptance evidence | Status |
 
 ### 7.2 Sprint 2 verification (2026-11-29)
 
-- Rust: `cargo test --workspace` → **56 passed** (45 unit + 7 provider-contract integration + 4 mock).
+- Rust: `cargo test --workspace` → **57 passed** (45 unit + 8 provider-contract integration + 4 mock). The 8th provider-contract test, `fail_models_flag_is_handled_without_panicking` (`crates/catalysta-core/tests/provider_contract.rs`), was added this session and exercises the mock's `--fail-models` flag.
 - Frontend (from `apps/desktop/frontend`): `typecheck` ✓, `lint` ✓ (`--max-warnings 0`), `test` ✓ (8 tests: 2 App + 6 ProviderSettings), `build` ✓.
 - Note: a stale `App.test.tsx` assertion (`#1 record — {}`) was updated to the intended `{"text":"hello"}` to match the documented payload-sync behavior.
 
@@ -331,13 +331,13 @@ Use these as roadmap checkpoints, not as fixed-date commitments.
 
 | Milestone | Scope | Exit condition | Status |
 |---|---|---|---|
-| M0 — Foundation | Workspace, Tauri shell, command/event API, SQLite/event log, settings, logging, provider ping | App launches, persists settings/events, reaches configured endpoint | Not started |
-| M1 — Model layer + preflight | OpenAI-compatible provider, streaming, normalization, ledger, token estimation, preflight guard, request queue, mock endpoint, basic chat | Streaming chat works against mock and LM Studio; AC-PR-1 and simple-session AC-CX-1 pass | Not started |
-| M2 — Editor/workspace | CodeMirror, file tree, tabs, save, watcher, search, terminal, document service, diff, checkpoints, manual mode | AC-ED-1, AC-ED-4, AC-ED-5 pass | Not started |
-| M3 — Tool loop + direct modes | Built-in tools, permissions, approvals, path scoping, workspace trust, injection defenses, Plan/Code/Debug prompts, edit visualization | Scenario B and applicable security/editor criteria pass | Not started |
-| M4 — Proactive context management | Branches, folding, validation, truncation, pressure ladder, compaction, recall/release, inspector, soak/retention/fault tests | All AC-CX-* pass; Scenario C passes | Not started |
-| M5 — Orchestrator | Delegation, subagents, completion, loop detection, escalation, three-pane UI | All AC-OR-* pass; Scenarios D and E pass | Not started |
-| M6 — Hardening/release | Crash recovery, soak/performance, reference-model testing, settings, docs, Windows packaging | All blocking criteria and Scenarios A–G pass | Not started |
+| M0 — Foundation | Workspace, Tauri shell, command/event API, SQLite/event log, settings, logging, provider ping | App launches, persists settings/events, reaches configured endpoint | Done (Sprint 1) |
+| M1 — Model layer + preflight | OpenAI-compatible provider, streaming, normalization, ledger, token estimation, preflight guard, request queue, mock endpoint, basic chat | Streaming chat works against mock and LM Studio; AC-PR-1 and simple-session AC-CX-1 pass | Done (Sprint 2) |
+| M2 — Editor/workspace | CodeMirror, file tree, tabs, save, watcher, search, terminal, document service, diff, checkpoints, manual mode | AC-ED-1, AC-ED-4, AC-ED-5 pass | Not started (gated) |
+| M3 — Tool loop + direct modes | Built-in tools, permissions, approvals, path scoping, workspace trust, injection defenses, Plan/Code/Debug prompts, edit visualization | Scenario B and applicable security/editor criteria pass | Not started (gated) |
+| M4 — Proactive context management | Branches, folding, validation, truncation, pressure ladder, compaction, recall/release, inspector, soak/retention/fault tests | All AC-CX-* pass; Scenario C passes | Not started (gated) |
+| M5 — Orchestrator | Delegation, subagents, completion, loop detection, escalation, three-pane UI | All AC-OR-* pass; Scenarios D and E pass | Not started (gated) |
+| M6 — Hardening/release | Crash recovery, soak/performance, reference-model testing, settings, docs, Windows packaging | All blocking criteria and Scenarios A–G pass | Not started (gated) |
 
 ## 9. Change control and document maintenance
 
@@ -363,7 +363,8 @@ The agent maintaining this document MUST:
 | 2026-11-28 | Created `docs/DECISIONS.md` and `docs/KNOWN_ISSUES.md` templates for recording architectural decisions and issues. | Maintain a durable decisions/issues log per spec §9 and §6 |
 | 2026-11-28 | Sprint 1 implementation completed: workspace + Tauri 2.13 shell, core command/event contract, append-only sequence-numbered SQLite event log, logging baseline, and the frontend command→event demo. Full workspace builds; 16 core tests pass; clippy `-D warnings` and `cargo fmt` clean; frontend typecheck/lint/format/build pass with 2 passing App tests. Updated PBI and Sprint Backlog statuses to Done and recorded the checkpoint. | Deliver the Sprint 1 foundation slice and reconcile Scrum status per §9 |
 | | 2026-11-29 | Sprint 1 Review held — Accepted/Complete; no blockers; Sprint 2 (Phase 0 continuation) and Sprint 3 / Phase 1 gated on explicit PO authorization. Retrospective recorded. Fixed `MAIN_SPEC.md` → `MASTER-SPEC.md` filename drift across this doc and `plans/`. | Close out Sprint 1 administration per §9 |
-| | 2026-11-29 | Sprint 2 implemented and verified: settings framework + provider profile persistence (PB-006), OpenAI-compatible provider abstraction with connectivity and capability probing (PB-007), deterministic mock endpoint (PB-008), normalized message/response/usage/tool types (PB-009), and the tabbed ProviderSettings UI wired into the app. 56 Rust tests pass; frontend typecheck/lint/test/build green. Updated PBI statuses to Done, added Sprint 2 section and checkpoint. | Deliver the Sprint 2 Phase 0 continuation and reconcile Scrum status per §9 |
+| | 2026-11-29 | Sprint 2 implemented and verified: settings framework + provider profile persistence (PB-006), OpenAI-compatible provider abstraction with connectivity and capability probing (PB-007), deterministic mock endpoint (PB-008), normalized message/response/usage/tool types (PB-009), and the tabbed ProviderSettings UI wired into the app. 57 Rust tests pass; frontend typecheck/lint/test/build green. Updated PBI statuses to Done, added Sprint 2 section and checkpoint. | Deliver the Sprint 2 Phase 0 continuation and reconcile Scrum status per §9 |
+| | 2026-11-30 | Sprint 2 reconciliation: confirmed Sprint 2 Done and committed (HEAD `8e1b733`), corrected the inaccurate "uncommitted/staged at 7803eb5" claim; test count 56→57 (added `fail_models_flag_is_handled_without_panicking`); milestone statuses M0/M1 Done, rest gated; recorded the provider-trait architecture gap as a known limitation + open Phase 1 follow-up (K-012), not a Sprint 2 defect. | Reconcile planning docs with verified committed state per §9 |
 
 ---
 

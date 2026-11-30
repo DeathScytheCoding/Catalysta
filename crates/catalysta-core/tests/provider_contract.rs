@@ -85,6 +85,26 @@ fn spawn_mock(port: u16) -> MockEndpoint {
     MockEndpoint { child }
 }
 
+/// Launch the mock endpoint with an optional feature flag appended.
+///
+/// The `--fail-models` and `--fail-auth` flags exercise the mock's error paths
+/// against the real provider.
+fn spawn_mock_with_flag(port: u16, flag: &str) -> MockEndpoint {
+    let binary = mock_binary_path();
+    let child = Command::new(&binary)
+        .args(["--host", "127.0.0.1", "--port"])
+        .arg(port.to_string())
+        .arg(flag)
+        .spawn()
+        .expect("spawn the mock endpoint binary");
+    MockEndpoint { child }
+}
+
+/// Launch the mock endpoint with `--fail-models` (503 on `/v1/models`).
+fn spawn_mock_fail_models(port: u16) -> MockEndpoint {
+    spawn_mock_with_flag(port, "--fail-models")
+}
+
 /// Poll the mock endpoint's TCP port until it accepts connections (or give up).
 ///
 /// A raw TCP connect is used instead of an HTTP client so the test needs no extra
@@ -225,4 +245,36 @@ fn error_mapping_classifies_connection_failure() {
         result,
         catalysta_core::provider::openai::ProviderConnectivity::Disconnected { .. }
     ));
+}
+
+#[test]
+fn fail_models_flag_is_handled_without_panicking() {
+    // The mock's --fail-models flag returns HTTP 503 on /v1/models. The primary
+    // contract under test is that a failing endpoint is handled gracefully: model
+    // discovery returns an empty list (a 503 body carries no valid model data)
+    // rather than panicking, matching the unreachable-endpoint contract.
+    let port = free_port();
+    let _mock = spawn_mock_fail_models(port);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+
+    assert!(
+        provider.discover_models().is_empty(),
+        "503 model list must yield no discovered models"
+    );
+
+    // Gap (documented in the completion report): neither check_connectivity nor
+    // discover_models can surface ProviderError::Server for this path.
+    // check_connectivity returns ProviderConnectivity (not ProviderError), and
+    // reqwest does not treat a non-2xx status as a transport error, so the 503 is
+    // reported as Connected rather than a Server-class failure. ProviderError::Server
+    // is therefore not reachable through the current trait.
+    let connectivity = provider.check_connectivity();
+    assert!(matches!(
+        connectivity,
+        catalysta_core::provider::openai::ProviderConnectivity::Connected { .. }
+    ), "503 is not treated as a transport error and surfaces as Connected");
 }
