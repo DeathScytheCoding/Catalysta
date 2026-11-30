@@ -41,6 +41,7 @@ pub enum CapabilitySource {
 
 /// Model capability information for a provider profile.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CapabilityFlags {
     /// The endpoint exposes a model list endpoint (for example `/v1/models`).
     pub has_model_list: bool,
@@ -54,6 +55,7 @@ pub struct CapabilityFlags {
 
 /// A single model configuration within a [`ProviderProfile`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ModelConfig {
     /// The model identifier (for example `gpt-4o` or `lmstudio-ai/llama-3`).
     pub model_id: String,
@@ -87,6 +89,7 @@ impl Default for ModelConfig {
 /// reference is opaque to the core; credential storage is deferred (see
 /// `docs/DECISIONS.md`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderProfile {
     /// Stable identifier for this profile (for example a UUID or a user-facing
     /// name). Unique within the set of profiles.
@@ -139,6 +142,7 @@ impl ProviderProfile {
 
 /// Application-level settings.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     /// The id of the provider profile selected by default. Empty means none is
     /// selected.

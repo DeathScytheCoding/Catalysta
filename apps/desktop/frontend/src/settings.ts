@@ -50,14 +50,15 @@ export interface AppSettings {
   selectedProviderId: string;
 }
 
-// Tauri command names (snake_case on the Rust side, converted to kebab-case
-// by the command boundary).
-const SETTINGS_GET_APP = 'settings-get-app';
-const SETTINGS_SAVE_APP = 'settings-save-app';
-const PROFILES_LIST = 'profiles-list';
-const PROFILES_GET = 'profiles-get';
-const PROFILES_SAVE = 'profiles-save';
-const PROFILES_DELETE = 'profiles-delete';
+// Tauri command names. Tauri registers each command under its literal Rust
+// function name and never converts it, so the frontend must call the exact
+// snake_case names defined in `apps/desktop/src-tauri/src/tauri_app.rs`.
+const SETTINGS_GET_APP = 'settings_get_app';
+const SETTINGS_SAVE_APP = 'settings_save_app';
+const PROFILES_LIST = 'profiles_list';
+const PROFILES_GET = 'profiles_get';
+const PROFILES_SAVE = 'profiles_save';
+const PROFILES_DELETE = 'profiles_delete';
 
 async function getSettings<T>(command: string, args: Record<string, unknown>): Promise<T> {
   return invoke<T>(command, args);

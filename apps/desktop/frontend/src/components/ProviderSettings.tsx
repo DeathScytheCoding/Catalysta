@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import './ProviderSettings.css';
 import {
   AppSettings,
   CapabilityFlags,
@@ -308,37 +309,39 @@ function ProfileEditor({
         />
       </div>
 
-      <div className="field">
-        <label htmlFor="profile-url">Base URL</label>
-        <input
-          id="profile-url"
-          value={profile.baseUrl}
-          aria-label="provider base URL"
-          placeholder="http://localhost:1234"
-          onChange={(e) => onUpdate({ baseUrl: e.target.value })}
-        />
-      </div>
+      <section className="section" aria-label="endpoint">
+        <h3 className="section__title">Endpoint</h3>
 
-      <div className="field">
-        <label htmlFor="profile-credential">Credential reference</label>
-        <input
-          id="profile-credential"
-          value={profile.credentialReference}
-          aria-label="credential reference"
-          placeholder="optional"
-          onChange={(e) => onUpdate({ credentialReference: e.target.value })}
-        />
-      </div>
+        <div className="field">
+          <label htmlFor="profile-url">Base URL</label>
+          <input
+            id="profile-url"
+            value={profile.baseUrl}
+            aria-label="provider base URL"
+            placeholder="http://localhost:1234"
+            onChange={(e) => onUpdate({ baseUrl: e.target.value })}
+          />
+          <span className="field__hint">
+            OpenAI-compatible base URL. The core adds <code>/v1</code> automatically, so enter the
+            host only — for example <code>http://localhost:1234</code> targets <code>/v1/models</code>.
+            Do not include <code>/v1</code> yourself.
+          </span>
+        </div>
 
-      <div className="field">
-        <label htmlFor="profile-model">Model id</label>
-        <input
-          id="profile-model"
-          value={profile.model.modelId}
-          aria-label="model id"
-          onChange={(e) => onUpdateModel({ modelId: e.target.value })}
-        />
-      </div>
+        <div className="field">
+          <label htmlFor="profile-model">Model id</label>
+          <input
+            id="profile-model"
+            value={profile.model.modelId}
+            aria-label="model id"
+            onChange={(e) => onUpdateModel({ modelId: e.target.value })}
+          />
+          <span className="field__hint">
+            The model name sent in the chat request, for example <code>gpt-4o</code> or{' '}
+            <code>lmstudio-ai/llama-3</code>. This is the model identifier, not an endpoint.
+          </span>
+        </div>
+      </section>
 
       <div className="field">
         <label htmlFor="profile-timeout">Request timeout (ms)</label>
