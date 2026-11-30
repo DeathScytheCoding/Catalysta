@@ -1,0 +1,394 @@
+//! Serialized request queue.
+//!
+//! Per `ARCH-7` in `docs/MASTER-SPEC.md`, every model request must pass through
+//! a single serialized pipeline. This module implements that pipeline: a
+//! FIFO queue with a defined priority policy, per-entry cancellation handles,
+//! and a bounded concurrency of one so requests never overlap.
+//!
+//! The queue is deliberately a plain, synchronous data structure with no async
+//! boundary. The streaming loop runs on the provider side inside
+//! [`tokio::Runtime::block_on`](tokio::runtime::Runtime::block_on), so the queue
+//! stays object-safe and lives on the same synchronous core as the rest of the
+//! application. This keeps the queue the documented seam where the Sprint 4
+//! preflight guard will drop in.
+//!
+//! See `plans/sprint-3.md` for the queue's role in the streaming pipeline.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// The priority of a queued request.
+///
+/// Higher priority requests are served before lower-priority ones that arrive
+/// later. The documented policy (ARCH-7) ranks foreground turns above
+/// preflight-required turns above background work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    /// A foreground turn the user is waiting on. Highest priority.
+    Foreground,
+    /// A request that may require preflight checks before it can be sent.
+    PreflightRequired,
+    /// A background request that can wait. Lowest priority.
+    Background,
+}
+
+impl Default for Priority {
+    fn default() -> Self {
+        Priority::Foreground
+    }
+}
+
+/// A unique, monotonic id for a queued entry.
+pub type QueueEntryId = u64;
+
+/// A request waiting in the queue.
+///
+/// The entry carries a cancellation handle so callers can abort an in-flight
+/// request without corrupting the queue.
+#[derive(Clone, Debug)]
+pub struct QueueEntry {
+    /// The stable, monotonic id assigned when the entry was enqueued.
+    pub id: QueueEntryId,
+    /// The request priority, used for ordering.
+    pub priority: Priority,
+    /// The cancellation handle for this entry.
+    pub cancel: CancellationHandle,
+    /// A short, human-readable label (for example the turn text) for
+    /// diagnostics. Kept generic so the queue carries no domain logic.
+    pub label: String,
+}
+
+/// A handle to cancel the request associated with a [`QueueEntry`].
+///
+/// Dropping the last handle cancels the request. The queue keeps its own handle
+/// so cancelling an entry from the queue does not drop the queue's reference
+/// prematurely.
+///
+/// Cloning a handle shares the same underlying cancellation state, so callers
+/// can retain a handle to cancel an entry long after the entry itself is gone.
+#[derive(Clone, Debug)]
+pub struct CancellationHandle {
+    inner: std::sync::Arc<(Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl CancellationHandle {
+    /// Build a fresh, non-cancelled handle.
+    pub fn new() -> Self {
+        Self {
+            inner: std::sync::Arc::new((Mutex::new(false), std::sync::Condvar::new())),
+        }
+    }
+
+    /// Request cancellation of the associated entry.
+    pub fn cancel(&self) {
+        let (guard, condvar) = &*self.inner;
+        *guard.lock().expect("queue cancel lock poisoned") = true;
+        condvar.notify_all();
+    }
+
+    /// Whether cancellation has been requested.
+    pub fn is_cancelled(&self) -> bool {
+        *self
+            .inner
+            .0
+            .lock()
+            .expect("queue cancel lock poisoned")
+    }
+
+    /// Block until cancellation is requested, or the timeout elapses.
+    ///
+    /// Returns `true` if cancellation was requested, `false` if the timeout
+    /// elapsed first. This lets a streaming loop periodically check whether it
+    /// should stop.
+    pub fn wait_for_cancel(&self, timeout: Duration) -> bool {
+        let (guard, condvar) = &*self.inner;
+        let (locked, _elapsed) = condvar
+            .wait_timeout(guard.lock().expect("queue cancel lock poisoned"), timeout)
+            .expect("queue cancel condvar timed out");
+        *locked
+    }
+}
+
+impl Default for CancellationHandle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A serialized request queue.
+///
+/// The queue holds entries in priority order and exposes a strict concurrency
+/// of one: a single entry is in flight at a time. Cancelling an entry marks it
+/// cancelled without removing other entries, so the queue stays intact.
+#[derive(Debug)]
+pub struct RequestQueue {
+    entries: Mutex<VecDeque<QueueEntry>>,
+    next_id: AtomicU64,
+    /// The number of entries currently in flight. Kept at one to serialize.
+    in_flight: std::sync::Arc<Mutex<usize>>,
+    /// The single entry currently in flight, if any. Tracked separately so
+    /// [`RequestQueue::cancel_entry`] can flag it without removing it from the
+    /// waiting queue.
+    in_flight_entry: std::sync::Arc<Mutex<Option<QueueEntry>>>,
+    /// The maximum number of entries allowed to wait before a new entry is
+    /// rejected. Bounds memory for long idle queues.
+    max_waiters: usize,
+}
+
+impl Default for RequestQueue {
+    fn default() -> Self {
+        Self::new(1024)
+    }
+}
+
+impl RequestQueue {
+    /// Build a queue with the given maximum number of waiting entries.
+    ///
+    /// Enqueuing past [`max_waiters`] returns [`RequestQueueError::Full`] so
+    /// callers can react instead of growing unbounded.
+    pub fn new(max_waiters: usize) -> Self {
+        Self {
+            entries: Mutex::new(VecDeque::new()),
+            next_id: AtomicU64::new(1),
+            in_flight: std::sync::Arc::new(Mutex::new(0)),
+            in_flight_entry: std::sync::Arc::new(Mutex::new(None)),
+            max_waiters,
+        }
+    }
+
+    /// Enqueue a new entry with the given priority and label.
+    ///
+    /// Returns the assigned [`QueueEntry`] (including its cancellation handle)
+    /// and the resulting queue depth, or an error when the queue is full.
+    pub fn enqueue(
+        &self,
+        priority: Priority,
+        label: impl Into<String>,
+    ) -> Result<(QueueEntry, usize), RequestQueueError> {
+        let mut entries = self.entries.lock().expect("queue entries lock poisoned");
+        if entries.len() >= self.max_waiters {
+            return Err(RequestQueueError::Full);
+        }
+
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let entry = QueueEntry {
+            id,
+            priority,
+            cancel: CancellationHandle::new(),
+            label: label.into(),
+        };
+        entries.push_back(entry.clone());
+        Ok((entry, entries.len()))
+    }
+
+    /// The number of entries currently tracked by the queue: those waiting plus
+    /// the single entry in flight.
+    pub fn len(&self) -> usize {
+        let waiting = self
+            .entries
+            .lock()
+            .expect("queue entries lock poisoned")
+            .len();
+        waiting + *self.in_flight.lock().expect("queue in-flight lock poisoned")
+    }
+
+    /// Whether the queue is empty.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The number of entries currently in flight (0 or 1).
+    pub fn in_flight(&self) -> usize {
+        *self
+            .in_flight
+            .lock()
+            .expect("queue in-flight lock poisoned")
+    }
+
+    /// Mark an entry cancelled and return whether it was known.
+    ///
+    /// Cancelling an in-flight entry only flags the handle so the streaming loop
+    /// stops, leaving the queue intact. Cancelling a waiting entry removes it.
+    pub fn cancel_entry(&self, id: QueueEntryId) -> bool {
+        // If the entry is the one currently in flight, only flag its handle.
+        {
+            let slot = self
+                .in_flight_entry
+                .lock()
+                .expect("queue in-flight-entry lock poisoned");
+            if let Some(entry) = slot.as_ref() {
+                if entry.id == id {
+                    entry.cancel.cancel();
+                    return true;
+                }
+            }
+        }
+        // Otherwise remove a waiting entry.
+        {
+            let mut entries = self.entries.lock().expect("queue entries lock poisoned");
+            if let Some(pos) = entries.iter().position(|e| e.id == id) {
+                let entry = entries.remove(pos).expect("deque entry exists");
+                entry.cancel.cancel();
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Reserve an in-flight slot. Returns `Ok(())` if a slot was taken, or
+    /// [`RequestQueueError::Busy`] if one is already in flight.
+    ///
+    /// Promotes the highest-priority waiting entry into the in-flight slot so
+    /// requests run one at a time in priority order.
+    pub fn begin_in_flight(&self) -> Result<(), RequestQueueError> {
+        let mut slot = self
+            .in_flight
+            .lock()
+            .expect("queue in-flight lock poisoned");
+        if *slot > 0 {
+            return Err(RequestQueueError::Busy);
+        }
+        if let Some(entry) = self.pop_highest_priority() {
+            *self
+                .in_flight_entry
+                .lock()
+                .expect("queue in-flight-entry lock poisoned")
+            = Some(entry);
+        }
+        *slot = 1;
+        Ok(())
+    }
+
+    /// Release the in-flight slot, requeueing the entry to the front so its
+    /// priority is honored on the next run.
+    pub fn end_in_flight(&self) {
+        if let Some(entry) = self
+            .in_flight_entry
+            .lock()
+            .expect("queue in-flight-entry lock poisoned")
+            .take()
+        {
+            self.entries
+                .lock()
+                .expect("queue entries lock poisoned")
+                .push_front(entry);
+        }
+        *self.in_flight.lock().expect("queue in-flight lock poisoned") = 0;
+    }
+
+    /// Remove and return the highest-priority waiting entry, if any.
+    fn pop_highest_priority(&self) -> Option<QueueEntry> {
+        let mut entries = self
+            .entries
+            .lock()
+            .expect("queue entries lock poisoned");
+        let index = entries
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, entry)| entry.priority)
+            .map(|(index, _)| index)?;
+        entries.remove(index)
+    }
+}
+
+/// Errors the request queue can produce.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RequestQueueError {
+    /// The queue already has an entry in flight; requests are serialized.
+    Busy,
+    /// The queue has reached its maximum number of waiting entries.
+    Full,
+}
+
+impl std::fmt::Display for RequestQueueError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RequestQueueError::Busy => write!(f, "a request is already in flight"),
+            RequestQueueError::Full => write!(f, "the request queue is full"),
+        }
+    }
+}
+
+impl std::error::Error for RequestQueueError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enqueue_assigns_increasing_ids() {
+        let queue = RequestQueue::new(10);
+        let (first, _) = queue.enqueue(Priority::Foreground, "a").unwrap();
+        let (second, _) = queue.enqueue(Priority::Foreground, "b").unwrap();
+        assert_eq!(first.id + 1, second.id);
+    }
+
+    #[test]
+    fn cancel_removes_waiting_entry() {
+        let queue = RequestQueue::new(10);
+        let (entry, _) = queue.enqueue(Priority::Background, "wait").unwrap();
+        assert!(queue.len() == 1);
+        assert!(queue.cancel_entry(entry.id));
+        assert_eq!(queue.len(), 0);
+        assert!(entry.cancel.is_cancelled());
+    }
+
+    #[test]
+    fn cancel_flags_in_flight_entry_without_corrupting_queue() {
+        let queue = RequestQueue::new(10);
+        let (entry, _) = queue.enqueue(Priority::Foreground, "running").unwrap();
+        queue.begin_in_flight().unwrap();
+        assert!(queue.in_flight() == 1);
+        // The entry is in flight, so cancel only flags the handle and keeps the
+        // queue intact.
+        assert!(queue.cancel_entry(entry.id));
+        assert_eq!(queue.len(), 1);
+        assert!(entry.cancel.is_cancelled());
+        queue.end_in_flight();
+    }
+
+    #[test]
+    fn cancel_unknown_entry_returns_false() {
+        let queue = RequestQueue::new(10);
+        assert!(!queue.cancel_entry(999));
+    }
+
+    #[test]
+    fn enqueue_rejects_when_full() {
+        let queue = RequestQueue::new(2);
+        queue.enqueue(Priority::Foreground, "a").unwrap();
+        queue.enqueue(Priority::Foreground, "b").unwrap();
+        let result = queue.enqueue(Priority::Foreground, "c");
+        assert!(matches!(result, Err(RequestQueueError::Full)));
+    }
+
+    #[test]
+    fn begin_in_flight_serializes_requests() {
+        let queue = RequestQueue::new(10);
+        assert!(queue.begin_in_flight().is_ok());
+        assert_eq!(queue.begin_in_flight(), Err(RequestQueueError::Busy));
+        queue.end_in_flight();
+        assert!(queue.begin_in_flight().is_ok());
+        queue.end_in_flight();
+    }
+
+    #[test]
+    fn cancellation_handle_blocks_until_cancelled() {
+        let handle = CancellationHandle::new();
+        let waiter = handle.clone();
+        let child = std::thread::spawn(move || {
+            waiter.wait_for_cancel(Duration::from_millis(20))
+        });
+        std::thread::sleep(Duration::from_millis(20));
+        handle.cancel();
+        assert!(child.join().unwrap());
+    }
+
+    #[test]
+    fn cancellation_handle_timeout_returns_false() {
+        let handle = CancellationHandle::new();
+        assert!(!handle.wait_for_cancel(Duration::from_millis(10)));
+    }
+}

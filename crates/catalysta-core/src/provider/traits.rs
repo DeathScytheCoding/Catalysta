@@ -6,12 +6,21 @@
 //! `docs/MASTER-SPEC.md` §4.3 (PR-1) and the architectural constraints in
 //! `plans/sprint-2.md`.
 //!
-//! The trait intentionally models only what this sprint needs: connectivity
-/// checking, model discovery, and capability probing. It is deliberately not
-/// over-generalized; future providers are added by implementing this trait.
+//! The trait models what the application needs: connectivity checking, model
+//! discovery, capability probing, and streaming chat. It is deliberately not
+//! over-generalized; future providers are added by implementing this trait.
+//!
+//! Streaming chat is object-safe on the pinned toolchain: the streaming loop
+//! runs on the provider side inside [`tokio::Runtime::block_on`]
+//! ([`tokio::runtime::Runtime::block_on`](tokio::runtime::Runtime::block_on)),
+//! never in the frontend or Tauri adapter. The [`Provider::chat`] method
+//! consumes the stream, normalizes it, and reports progress through a callback
+//! so the Tauri adapter can emit live events while the stream is still running.
 use crate::provider::capabilities::ModelCapabilities;
 use crate::provider::errors::ProviderError;
 use crate::provider::openai::{ModelInfo, ProviderConnectivity};
+use crate::conversation::{Message, NormalizedResponse};
+use crate::request_queue::CancellationHandle;
 
 /// A model provider abstraction.
 ///
@@ -38,6 +47,34 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
     /// Capabilities that the endpoint does not expose reliably are left as
     /// user-configured/unknown rather than assumed.
     fn probe_capabilities(&self) -> ModelCapabilities;
+
+    /// Stream a chat completion from the endpoint.
+    ///
+    /// This is the streaming chat entry point added in Sprint 3 (fixing the
+    /// K-012 trait gap). It sends `messages` to the endpoint, yields normalized
+    /// [`NormalizedResponse`]s through `on_event` as the stream progresses, and
+    /// returns the final [`NormalizedResponse`] once the stream closes.
+    ///
+    /// The streaming loop runs on the provider side inside
+    /// [`tokio::Runtime::block_on`](tokio::runtime::Runtime::block_on) so the trait
+    /// stays object-safe. The callback lets the caller (the Tauri adapter) emit
+    /// live tokens to the frontend while the stream is still running.
+    ///
+    /// Cancellation is cooperative: pass a [`CancellationHandle`] and the provider
+    /// polls it with sub-second responsiveness. Cancelling stops the stream and
+    /// returns [`ProviderError::Connection`] with the reason `cancelled`. Cancelling
+    /// does not corrupt the request queue; the caller owns that lifecycle.
+    ///
+    /// Non-2xx responses surface as [`ProviderError`] (authentication, rate limit,
+    /// server, or a generic `Other` variant carrying the status code). Transient
+    /// failures are retried with exponential backoff honoring `Retry-After`;
+    /// non-recoverable errors (for example 401) are not retried.
+    fn chat(
+        &self,
+        messages: Vec<Message>,
+        cancel: Option<CancellationHandle>,
+        on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
+    ) -> Result<NormalizedResponse, ProviderError>;
 }
 
 /// A provider that can be constructed from a provider profile.
@@ -86,6 +123,18 @@ mod tests {
                 has_tool_call: Capability::discovered(true),
                 ..Default::default()
             }
+        }
+        fn chat(
+            &self,
+            _messages: Vec<crate::conversation::Message>,
+            _cancel: Option<crate::request_queue::CancellationHandle>,
+            _on_event: &mut dyn FnMut(
+                crate::conversation::NormalizedResponse,
+            ) -> Result<(), ProviderError>,
+        ) -> Result<crate::conversation::NormalizedResponse, ProviderError> {
+            Err(ProviderError::Server(
+                "stub provider does not stream".to_string(),
+            ))
         }
     }
 

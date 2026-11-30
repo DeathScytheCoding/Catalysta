@@ -1,9 +1,9 @@
 //! OpenAI-compatible provider implementation.
 //!
 //! This is the initial concrete provider. It speaks the OpenAI-compatible chat
-//! completions / models API, which LM Studio also implements. The provider is
-//! deliberately kept simple for this sprint: connectivity checking, model
-//! discovery, and capability probing. Streaming chat is out of scope.
+//! completions / models API, which LM Studio also implements. It performs
+//! connectivity checking, model discovery, capability probing, and streaming
+//! chat.
 //!
 //! Provider-specific request/response JSON is parsed here and translated into
 //! normalized [`crate::conversation`] types at this boundary. See
@@ -13,18 +13,24 @@
 //! all sync). To talk HTTP without introducing an async trait boundary — which
 //! would be awkward for a `dyn Provider` on the pinned toolchain — each provider
 //! drives [`reqwest`] through an internal multi-threaded tokio runtime. The
-//! runtime is built once and reused.
+//! runtime is built once and reused. The streaming chat loop runs on the provider
+//! side inside [`tokio::Runtime::block_on`](tokio::runtime::Runtime::block_on),
+//! so the [`crate::provider::traits::Provider`] trait stays object-safe.
 
 use anyhow::Result;
-use reqwest::Client;
+use futures_util::stream::StreamExt;
+use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::runtime::Runtime;
 
+use crate::conversation::{Message, NormalizedResponse};
 use crate::provider::capabilities::{Capability, ModelCapabilities};
 use crate::provider::errors::ProviderError;
 use crate::provider::traits::{Provider, ProviderFromProfile};
+use crate::request_queue::CancellationHandle;
 use crate::settings::ProviderProfile;
+use crate::streaming::{SseEvent, SseParser};
 
 /// Information about a single model exposed by a provider.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +86,13 @@ impl OpenAiCompatibleProvider {
     }
 
     /// Build the shared HTTP client.
+    ///
+    /// Non-2xx responses are surfaced (the K-012 fix) by checking the response
+    /// status in [`OpenAiCompatibleProvider::chat_stream`] — the pinned reqwest
+    /// build has `default-features = false`, so `error_on_non_2xx()` is not
+    /// available. Without the explicit status check, `reqwest` treats a non-2xx
+    /// response (for example 401 or 503) as a successful `Ok` body, so
+    /// authentication and server failures were silently read as `Connected`.
     fn http_client(&self) -> anyhow::Result<Client> {
         Client::builder()
             .timeout(self.timeout())
@@ -93,10 +106,6 @@ impl OpenAiCompatibleProvider {
     }
 
     /// Build the full URL for the chat completions endpoint.
-    ///
-    /// Not yet wired to a chat call in this sprint; kept to document the
-    /// endpoint contract for the next iteration.
-    #[allow(dead_code)]
     fn chat_url(&self) -> String {
         format!("{}/v1/chat/completions", self.trim_base_url())
     }
@@ -127,6 +136,166 @@ impl OpenAiCompatibleProvider {
         resp.text()
             .await
             .map_err(|e| anyhow::anyhow!("failed to read response body: {e}"))
+    }
+
+    /// Build the streaming chat request.
+    fn build_chat_request(&self, messages: &[Message]) -> anyhow::Result<reqwest::RequestBuilder> {
+        let body = serde_json::json!({
+            "model": self.model_id(),
+            "messages": messages,
+            "stream": true,
+        });
+        let payload = body.to_string();
+        let client = self.http_client()?;
+        Ok(client
+            .post(self.chat_url())
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(payload))
+    }
+
+    /// Stream a chat completion, retrying transient failures.
+    ///
+    /// Runs inside [`tokio::Runtime::block_on`](tokio::runtime::Runtime::block_on)
+    /// from [`Provider::chat`] so the trait stays object-safe.
+    async fn chat_stream(
+        &self,
+        messages: Vec<Message>,
+        cancel: Option<CancellationHandle>,
+        on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
+    ) -> Result<NormalizedResponse, ProviderError> {
+        let mut attempt: u32 = 0;
+
+        loop {
+            // Cooperative cancellation with sub-second responsiveness.
+            if let Some(cancel) = &cancel {
+                if cancel.is_cancelled() {
+                    tracing::info!("chat cancelled by caller");
+                    return Err(Self::cancelled_error());
+                }
+            }
+
+            // `RequestBuilder` is not cloneable, so build a fresh request each
+            // attempt. Each attempt reads a new request from the endpoint.
+            let request = match self.build_chat_request(&messages) {
+                Ok(request) => request,
+                Err(e) => return Err(ProviderError::from(e)),
+            };
+
+            match self.with_auth(request).send().await {
+                Ok(response) => {
+                    let status = response.status();
+                    if status.is_success() {
+                        return self
+                            .consume_stream(response, cancel, on_event)
+                            .await;
+                    }
+                    let retry_after = retry_after_header(&response);
+                    if should_retry_status(status) && attempt < MAX_RETRIES {
+                        attempt += 1;
+                        let delay = retry_delay(retry_after, attempt);
+                        tracing::warn!(
+                            "chat returned {status}; retrying in {delay:?} (attempt {attempt}/{MAX_RETRIES})"
+                        );
+                        tokio::time::sleep(delay).await;
+                        continue;
+                    }
+                    let body = response.text().await.unwrap_or_default();
+                    return Err(self.map_status(status, &body));
+                }
+                Err(e) => {
+                    // A transport-level failure. Retry transient ones, surface others.
+                    if attempt < MAX_RETRIES {
+                        attempt += 1;
+                        let delay = retry_delay(None, attempt);
+                        tracing::warn!(
+                            "chat request failed: {e}; retrying in {delay:?} (attempt {attempt}/{MAX_RETRIES})"
+                        );
+                        tokio::time::sleep(delay).await;
+                        continue;
+                    }
+                    return Err(ProviderError::from(anyhow::Error::from(e)));
+                }
+            }
+        }
+    }
+
+    /// Consume a streaming chat response, normalizing each SSE event.
+    ///
+    /// Yields a [`NormalizedResponse`] through `on_event` for each streamed
+    /// delta, and returns the fully-accumulated response once the stream closes.
+    async fn consume_stream(
+        &self,
+        response: reqwest::Response,
+        cancel: Option<CancellationHandle>,
+        on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
+    ) -> Result<NormalizedResponse, ProviderError> {
+        let mut stream = response.bytes_stream();
+        let mut parser = SseParser::new();
+        let mut state = ChatStreamState::default();
+
+        loop {
+            // Poll cancellation between chunks so cancellation is responsive even
+            // when the endpoint is quiet.
+            if let Some(cancel) = &cancel {
+                if cancel.wait_for_cancel(Duration::from_millis(200)) {
+                    tracing::info!("stream cancelled by caller");
+                    return Err(Self::cancelled_error());
+                }
+            }
+
+            match stream.next().await {
+                Some(chunk) => {
+                    let bytes = chunk.map_err(|e| {
+                        ProviderError::Connection(format!("failed to read stream chunk: {e}"))
+                    })?;
+                    parser.feed(&bytes);
+                    while let Some(event) = parser.next() {
+                        match event {
+                            SseEvent::Done => return Ok(state.finalize()),
+                            SseEvent::Data(payload) => {
+                                let response = parse_chunk(&payload, &mut state)?;
+                                if on_event(response).is_err() {
+                                    // The caller declined this event; stop the stream.
+                                    return Ok(state.finalize());
+                                }
+                            }
+                        }
+                    }
+                }
+                // The stream ended without the `[DONE]` sentinel; finalize with
+                // whatever was accumulated.
+                None => return Ok(state.finalize()),
+            }
+        }
+    }
+
+    /// Map a non-2xx HTTP status into a normalized [`ProviderError`].
+    fn map_status(&self, status: StatusCode, body: &str) -> ProviderError {
+        let message = if body.trim().is_empty() {
+            status.as_str().to_string()
+        } else {
+            body.to_string()
+        };
+        match status {
+            s if s == StatusCode::UNAUTHORIZED || s == StatusCode::FORBIDDEN => {
+                ProviderError::Authentication(message)
+            }
+            s if s == StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited(message),
+            s if s.is_server_error() => ProviderError::Server(message),
+            s if s.is_client_error() => ProviderError::Other {
+                status_code: Some(s.as_u16()),
+                message,
+            },
+            _ => ProviderError::Other {
+                status_code: Some(status.as_u16()),
+                message,
+            },
+        }
+    }
+
+    /// The normalized error returned when the caller cancels a streaming chat.
+    fn cancelled_error() -> ProviderError {
+        ProviderError::Connection("chat cancelled by caller".to_string())
     }
 }
 
@@ -177,6 +346,108 @@ impl Provider for OpenAiCompatibleProvider {
         }
         caps
     }
+
+    fn chat(
+        &self,
+        messages: Vec<Message>,
+        cancel: Option<CancellationHandle>,
+        on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
+    ) -> Result<NormalizedResponse, ProviderError> {
+        // The streaming loop runs on the provider side inside block_on so the
+        // trait stays object-safe.
+        self.runtime
+            .block_on(self.chat_stream(messages, cancel, on_event))
+    }
+}
+
+/// The maximum number of retries for a transient chat failure.
+const MAX_RETRIES: u32 = 4;
+
+/// A single streamed chat-completion chunk, before normalization.
+#[derive(Debug, Deserialize)]
+struct ChatChunk {
+    /// The delta payload carrying incremental content.
+    #[serde(default)]
+    delta: ChatDelta,
+    /// Whether the chunk ends the stream.
+    #[serde(default)]
+    finish_reason: Option<String>,
+}
+
+/// The incremental content of a streamed chunk.
+#[derive(Debug, Default, Deserialize)]
+struct ChatDelta {
+    /// The assistant text produced by this chunk.
+    #[serde(default)]
+    content: Option<String>,
+}
+
+/// Accumulated state while consuming a streamed chat completion.
+#[derive(Debug, Default)]
+struct ChatStreamState {
+    /// The assistant text accumulated across chunks.
+    content: String,
+    /// Whether the stream emitted the `[DONE]` sentinel.
+    ended: bool,
+}
+
+impl ChatStreamState {
+    /// The fully-accumulated response, whether or not the stream ended cleanly.
+    fn finalize(&self) -> NormalizedResponse {
+        NormalizedResponse::text(self.content.clone())
+    }
+}
+
+/// Parse a single SSE `data:` payload into a normalized [`NormalizedResponse`].
+///
+/// Returns an error if the payload is not a valid chat-completion chunk.
+fn parse_chunk(payload: &str, state: &mut ChatStreamState) -> Result<NormalizedResponse, ProviderError> {
+    let chunk: ChatChunk = match serde_json::from_str(payload) {
+        Ok(chunk) => chunk,
+        Err(e) => return Err(ProviderError::Other {
+            status_code: None,
+            message: format!("failed to parse chat chunk: {e}"),
+        }),
+    };
+    if let Some(content) = chunk.delta.content {
+        state.content.push_str(&content);
+    }
+    if chunk.finish_reason.as_deref() == Some("stop") {
+        state.ended = true;
+    }
+    Ok(NormalizedResponse::text(state.content.clone()))
+}
+
+/// Whether a non-2xx status should be retried.
+fn should_retry_status(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::BAD_GATEWAY
+            | StatusCode::SERVICE_UNAVAILABLE
+            | StatusCode::GATEWAY_TIMEOUT
+            | StatusCode::TOO_MANY_REQUESTS
+    )
+}
+
+/// The delay before the next retry.
+///
+/// Honors a `Retry-After` header expressed in seconds when present; otherwise
+/// uses exponential backoff based on the attempt number.
+fn retry_delay(retry_after: Option<u64>, attempt: u32) -> Duration {
+    if let Some(seconds) = retry_after {
+        return Duration::from_secs(seconds);
+    }
+    // Exponential backoff: 100ms, 200ms, 400ms, 800ms, ...
+    let base: u64 = 100;
+    let delay_ms = base * 2u64.pow(attempt.saturating_sub(1));
+    Duration::from_millis(delay_ms)
+}
+
+/// Read the `Retry-After` header (seconds form) from a response.
+fn retry_after_header(response: &reqwest::Response) -> Option<u64> {
+    let value = response.headers().get(reqwest::header::RETRY_AFTER)?;
+    let value = value.to_str().ok()?;
+    value.parse::<u64>().ok()
 }
 
 impl ProviderFromProfile for OpenAiCompatibleProvider {
