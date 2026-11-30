@@ -1,0 +1,153 @@
+//! Normalized conversation data types.
+//!
+//! These are the internal, provider-agnostic types the rest of Catalysta uses.
+//! Provider-specific request/response JSON is translated into these types at the
+//! provider boundary (see [`crate::provider`]). Keeping them independent of any
+//! provider's JSON means application logic never couples to OpenAI/LM Studio
+//! shapes.
+//!
+//! See `docs/MASTER-SPEC.md` §4.3 (PR-1) and `docs/DECISIONS.md`.
+
+use serde::{Deserialize, Serialize};
+
+/// The role of a participant in a conversation turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// The end user.
+    User,
+    /// The model assistant.
+    Assistant,
+    /// System-level instructions.
+    System,
+}
+
+/// A normalized conversation message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    /// The participant role.
+    pub role: Role,
+    /// The text content of the message.
+    pub content: String,
+}
+
+impl Message {
+    /// Build a user message.
+    pub fn user(content: impl Into<String>) -> Self {
+        Self {
+            role: Role::User,
+            content: content.into(),
+        }
+    }
+
+    /// Build an assistant message.
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self {
+            role: Role::Assistant,
+            content: content.into(),
+        }
+    }
+
+    /// Build a system message.
+    pub fn system(content: impl Into<String>) -> Self {
+        Self {
+            role: Role::System,
+            content: content.into(),
+        }
+    }
+}
+
+/// A tool (function) the assistant can call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCall {
+    /// Stable identifier for the tool call.
+    pub id: String,
+    /// The name of the tool/function to invoke.
+    pub function_name: String,
+    /// The arguments to pass to the function, as raw JSON.
+    pub arguments: serde_json::Value,
+}
+
+/// Normalized usage statistics for a response.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    /// Input tokens consumed.
+    pub prompt_tokens: u32,
+    /// Output tokens produced.
+    pub completion_tokens: u32,
+    /// Total tokens consumed.
+    pub total_tokens: u32,
+}
+
+/// A normalized assistant response from a provider.
+///
+/// This is what the rest of Catalysta operates on, regardless of which provider
+/// produced it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NormalizedResponse {
+    /// The assistant message text.
+    pub message: Message,
+    /// Tool calls the assistant requested, if any.
+    #[serde(default)]
+    pub tool_calls: Vec<ToolCall>,
+    /// Usage statistics, if the provider reported them.
+    #[serde(default)]
+    pub usage: Usage,
+}
+
+impl NormalizedResponse {
+    /// Build a plain text assistant response with no tool calls or usage.
+    pub fn text(content: impl Into<String>) -> Self {
+        Self {
+            message: Message::assistant(content),
+            tool_calls: Vec::new(),
+            usage: Usage::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_roles_serialize_to_snake_case() {
+        let json = serde_json::to_string(&Role::Assistant).unwrap();
+        assert_eq!(json, "\"assistant\"");
+    }
+
+    #[test]
+    fn helper_constructors_set_role() {
+        assert_eq!(Message::user("hi").role, Role::User);
+        assert_eq!(Message::system("sys").role, Role::System);
+        assert_eq!(Message::assistant("yo").role, Role::Assistant);
+    }
+
+    #[test]
+    fn response_defaults_tool_calls_and_usage() {
+        let response = NormalizedResponse::text("hello");
+        assert!(response.tool_calls.is_empty());
+        assert_eq!(response.usage, Usage::default());
+        assert_eq!(response.message.content, "hello");
+    }
+
+    #[test]
+    fn response_round_trips_through_json() {
+        let response = NormalizedResponse {
+            message: Message::assistant("hi there"),
+            tool_calls: vec![ToolCall {
+                id: "call_1".to_string(),
+                function_name: "get_weather".to_string(),
+                arguments: serde_json::json!({ "location": "indy" }),
+            }],
+            usage: Usage {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+                total_tokens: 15,
+            },
+        };
+        let json = serde_json::to_string(&response).unwrap();
+        let decoded: NormalizedResponse = serde_json::from_str(&json).unwrap();
+        assert_eq!(response, decoded);
+    }
+}

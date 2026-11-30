@@ -1,11 +1,7 @@
 # Pin the toolchain used for local development and CI so that builds are
 # reproducible. rustup installs the pinned channel automatically.
-#
-# `components` are the toolchain components required for development. `tools`
-# are rustup tools (e.g. rust-analyzer, clippy) that rustup manages.
+[toolchain]
 channel = "stable"
-
-[components]
 components = [
     "rust-std",
     "cargo",
@@ -13,6 +9,3 @@ components = [
     "rustfmt",
     "clippy",
 ]
-
-[tools]
-tools = []

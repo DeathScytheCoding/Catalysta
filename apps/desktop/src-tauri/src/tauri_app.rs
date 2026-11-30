@@ -1,0 +1,158 @@
+//! Tauri adapter — the thin translation layer between the frontend and the core.
+//!
+//! Per `docs/MASTER-SPEC.md` §3 (ARCH-1–5), this module contains **no business
+//! logic**. It:
+//!
+//! * initializes logging once at startup,
+//! * maps Tauri command arguments into [`Command`] types from `catalysta-core`,
+//! * calls into the core to append a [`Event`] to the persisted event log,
+//! * forwards the emitted event back to the frontend via `app.emit()`,
+//! * exposes the persisted settings and provider profiles through the Tauri
+//!   command boundary.
+//!
+//! All state and logic live in `catalysta-core`; the adapter only converts
+//! argument shapes and forwards events.
+
+use anyhow::Result;
+use std::path::PathBuf;
+use tauri::{generate_handler, AppHandle, Emitter, Manager, Wry};
+
+use catalysta_core::command::Command;
+use catalysta_core::event::Event;
+use catalysta_core::persistence::EventStore;
+use catalysta_core::persistence_sqlite::SqliteEventStore;
+use catalysta_core::settings::{
+    AppSettings, ProviderProfile, SettingsService, SqliteSettingsStore,
+};
+
+/// The event name the adapter emits to the frontend.
+pub const DEMO_EVENT_NAME: &str = "demo-event";
+
+/// Location of the SQLite database file (OD-001).
+///
+/// For the sprint the database lives in the user data directory
+/// (`%APPDATA%/catalysta` on Windows). Refine in a later phase.
+fn database_path(app: &AppHandle<Wry>) -> PathBuf {
+    let mut path = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| PathBuf::from("."));
+    path.push("events.sqlite");
+    path
+}
+
+/// Build the app instance with the event log and command handlers.
+///
+/// The [`SqliteEventStore`] and [`SettingsService`] are stored as app state so
+/// the command handlers can reach them via [`AppHandle::state`].
+pub fn run() {
+    // Initialize logging once. Failures here are non-fatal; logging is best-effort.
+    let _ = catalysta_core::logging::init("info");
+    tracing::info!("catalysta desktop starting");
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .setup(|app| {
+            let db_path = database_path(app.handle());
+            tracing::info!("opening event store at {}", db_path.display());
+
+            let store = SqliteEventStore::open(&db_path).expect("failed to open the event store");
+            app.manage(store);
+
+            // The settings store shares the same database file. Both the event
+            // store (migrations) and the settings store (idempotent schema) run
+            // against the same SQLite file without conflicting.
+            let settings_store =
+                SqliteSettingsStore::open(&db_path).expect("failed to open the settings store");
+            app.manage(SettingsService::new(settings_store));
+            Ok(())
+        })
+        .invoke_handler(generate_handler![
+            record,
+            settings_get_app,
+            settings_save_app,
+            profiles_list,
+            profiles_get,
+            profiles_save,
+            profiles_delete,
+        ])
+        .build(tauri::generate_context!())
+        .expect("failed to build the Tauri app");
+
+    app.run(|_app, _event| {});
+}
+
+/// Demonstrator command handler.
+///
+/// Converts Tauri command arguments into a [`Command`], appends the resulting
+/// event to the persisted event log, and emits the event back to the frontend.
+/// The core owns the logic; this handler only translates shapes.
+#[tauri::command]
+async fn record(app: AppHandle, text: String) -> Result<u64, String> {
+    let store = app.state::<SqliteEventStore>();
+
+    let command = Command::Record { text };
+    let text = command
+        .text()
+        .ok_or_else(|| "record command has no text payload".to_string())?;
+
+    // Do not log the note text: it may contain secrets. Log metadata (event id) only.
+    let event = Event::new("record", serde_json::json!({ "text": text }));
+    let persisted = store.append(&event).map_err(|e| e.to_string())?;
+    tracing::info!("appended event id={}", persisted.id);
+
+    // Emit the event back to the frontend.
+    app.emit(DEMO_EVENT_NAME, &persisted)
+        .map_err(|e| e.to_string())?;
+
+    Ok(persisted.id)
+}
+
+// --- Settings / provider-profile command boundary -------------------------
+//
+// These handlers translate frontend IPC calls into typed [`SettingsService`]
+// operations. The core owns all logic; the adapter only converts argument and
+// return shapes. Profile commands are grouped under a `settings:` namespace so
+// the frontend command names stay discoverable and namespaced.
+
+/// Load the persisted application settings.
+#[tauri::command]
+async fn settings_get_app(app: AppHandle) -> Result<AppSettings, String> {
+    let service = app.state::<SettingsService<SqliteSettingsStore>>();
+    service.load_settings().map_err(|e| e.to_string())
+}
+
+/// Persist the application settings.
+#[tauri::command]
+async fn settings_save_app(app: AppHandle, settings: AppSettings) -> Result<(), String> {
+    let service = app.state::<SettingsService<SqliteSettingsStore>>();
+    service.save_settings(&settings).map_err(|e| e.to_string())
+}
+
+/// List all persisted provider profiles.
+#[tauri::command]
+async fn profiles_list(app: AppHandle) -> Result<Vec<ProviderProfile>, String> {
+    let service = app.state::<SettingsService<SqliteSettingsStore>>();
+    service.list_profiles().map_err(|e| e.to_string())
+}
+
+/// Load a single provider profile by id.
+#[tauri::command]
+async fn profiles_get(app: AppHandle, id: String) -> Result<Option<ProviderProfile>, String> {
+    let service = app.state::<SettingsService<SqliteSettingsStore>>();
+    service.get_profile(&id).map_err(|e| e.to_string())
+}
+
+/// Insert or update a provider profile by id.
+#[tauri::command]
+async fn profiles_save(app: AppHandle, profile: ProviderProfile) -> Result<(), String> {
+    let service = app.state::<SettingsService<SqliteSettingsStore>>();
+    service.save_profile(&profile).map_err(|e| e.to_string())
+}
+
+/// Delete a provider profile by id.
+#[tauri::command]
+async fn profiles_delete(app: AppHandle, id: String) -> Result<(), String> {
+    let service = app.state::<SettingsService<SqliteSettingsStore>>();
+    service.delete_profile(&id).map_err(|e| e.to_string())
+}

@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop.schema.json",
+  "identifier": "main-capability",
+  "description": "Baseline capability for the Catalysta desktop app during Sprint 1.",
+  "permissions": [
+    "core:default",
+    "shell:allow-open"
+  ]
+}
