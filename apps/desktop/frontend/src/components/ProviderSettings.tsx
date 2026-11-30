@@ -228,9 +228,7 @@ function ProfileListView({
           className={`profile-item${profile.id === selectedId ? ' profile-item--selected' : ''}`}
         >
           <div className="profile-item__meta">
-            <span className="profile-item__name">
-              {profile.name || profile.id || '(unnamed)'}
-            </span>
+            <span className="profile-item__name">{profile.name || profile.id || '(unnamed)'}</span>
             <span className="profile-item__url">{profile.baseUrl || 'no URL'}</span>
             <span className="profile-item__model">{profile.model.modelId || 'no model'}</span>
           </div>
@@ -323,8 +321,8 @@ function ProfileEditor({
           />
           <span className="field__hint">
             OpenAI-compatible base URL. The core adds <code>/v1</code> automatically, so enter the
-            host only — for example <code>http://localhost:1234</code> targets <code>/v1/models</code>.
-            Do not include <code>/v1</code> yourself.
+            host only — for example <code>http://localhost:1234</code> targets{' '}
+            <code>/v1/models</code>. Do not include <code>/v1</code> yourself.
           </span>
         </div>
 
