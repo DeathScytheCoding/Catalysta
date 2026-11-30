@@ -35,7 +35,7 @@ function App(): JSX.Element {
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     const unlistenPromise = listen<DemoEvent>(DEMO_EVENT_NAME, (event: Event<DemoEvent>) => {
-      setLog((prev) => [...prev, event.payload]);
+      setLog((prev) => [...prev, event.payload as DemoEvent]);
     });
     unlistenPromise.then((fn) => {
       unlisten = fn;
