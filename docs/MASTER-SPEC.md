@@ -37,6 +37,9 @@ The MVP consists of:
 5. An **orchestrator mode**: an orchestrator conversation delegates work to subagents (plan / code / debug) running on the same model with fresh contexts, and stuck subagents escalate back to the orchestrator instead of failing.
 6. A side-by-side UI for orchestrator, subagent, and editor, with live visualization of agent edits.
 7. Preliminary system prompts for orchestrator, plan, code, and debug modes.
+8. An orchestration architecture (see §7.1): a persistent **Manager Mode** orchestrator whose state is reconstructable from durable data; **isolated worker subagents** that run scoped, same-model tasks; configurable **worker profiles** (Researcher, Architect, Coder, Reviewer); **persistent tasks, subtasks, and todos** with acceptance criteria and basic dependency-aware planning; **sequential execution** with a scheduler architecture built to support later parallelism; **worker-level context budgeting, compaction, and checkpointing**; a **Manager-level context assembly, compaction, and reconstruction** layer; **basic branch identification and structured summaries**; **persistent project knowledge** and **task checkpoints**; **Manager-reviewed subtask completion**; **explicit user approval before task completion and rollover**; **task revision tracking** and recovery after interruptions; and **basic visibility** into tasks, workers, execution queues, and context usage.
+
+The orchestration architecture is decomposed in detail in the proposed architecture reference (§7.1). The MVP scope of that architecture is confirmed below; parallel/automatic execution, advanced scheduling, automatic worker replacement, autonomous branch folding, advanced semantic retrieval, hierarchical memory consolidation, knowledge graphs, and a full interactive Context Inspector are explicitly deferred to post-MVP (§1.4).
 
 ### 1.2 The problem being solved
 
@@ -66,6 +69,8 @@ Specifically, each of the following is a failure:
 - No MCP, LSP, debugger integration, or extension system.
 - No automatic Git staging or committing.
 
+The following orchestration/context-management capabilities are explicitly **deferred to post-MVP** (see §7.1 for the full target architecture): parallel and automatic execution modes; configurable concurrent-worker limits; advanced resource-aware and conflict-aware scheduling; automatic worker replacement and sophisticated recovery; advanced branch inference and autonomous branch folding; advanced semantic retrieval and hierarchical memory consolidation; knowledge graphs and sophisticated contradiction detection; a full interactive Context Inspector (branch visualization, restoration controls, detailed analytics); worker-to-worker collaboration and shared knowledge spaces; distributed or cloud-based execution; advanced orchestration analytics and execution replay; and visual workflow editors / other nonessential interface complexity.
+
 ### 1.5 Design principles
 
 1. **Context is a budget.** Every item in context must justify its tokens.
@@ -93,6 +98,7 @@ Specifically, each of the following is a failure:
 | Settings | Settings framework with Providers, Agents, Context, Permissions, Editor, Workspace, and Diagnostics pages |
 | Context management | Ledger, branches, folding, truncation, last-resort compaction, inspector UI, recall |
 | Orchestrator mode | Delegation, subagent runs, completion tool, loop detection, escalation |
+| Orchestration architecture | Persistent Manager Mode orchestrator; isolated worker subagents with fresh scoped contexts; worker profiles (Researcher, Architect, Coder, Reviewer); persistent tasks/subtasks/todos with acceptance criteria and basic dependency planning; sequential execution with a scheduler built for later parallelism; worker-level context budgeting/compaction/checkpointing; Manager-level context assembly/compaction/reconstruction; basic branch identification and structured summaries; persistent project knowledge and task checkpoints; Manager-reviewed subtask completion; explicit user approval before completion and rollover; task revisions and interruption recovery; basic task/worker/queue/context-usage visibility (see §7.1) |
 | Prompts | Preliminary system prompts for orchestrator, plan, code, debug |
 | Persistence | SQLite ledger, event log, settings, crash recovery |
 | Security baseline | Prompt-injection defenses, path scoping, tool approvals, workspace trust |
@@ -632,6 +638,21 @@ Orchestrator prompt and tools; subagent runs; `complete_task`; loop detector; es
 **Phase 6: Hardening and release**
 Crash-recovery testing; long soak; performance; prompt iteration on reference models; settings polish; documentation; Windows packaging; release gate.
 *Done when:* §6.9 satisfied.
+
+### 7.1 Proposed architecture reference: Orchestration & Context Management
+
+> **Status: Proposed planning reference — reflects intended architecture and MVP boundaries confirmed by the Product Owner. Fully decomposed in [`plans/orchestration-and-context-management-plan.md`](../plans/orchestration-and-context-management-plan.md).**
+
+The roadmap phases above (especially Phase 4 context management and Phase 5 orchestrator) are decomposed in detail by a proposed architecture document that defines the intended end state for long-running agent orchestration and context management. Key ideas:
+
+- **Manager Mode** is a persistent logical orchestrator whose state is reconstructable from durable data rather than a continuously running LLM conversation.
+- **Worker runtime** executes isolated, scoped subtasks via configurable worker profiles (Architect, Researcher, Coder, Reviewer); workers are replaceable and recoverable.
+- **Context management** distinguishes immutable conversation history from dynamically assembled active context, maintains four context layers, and treats branch folding, compaction, and task rollover as three distinct operations (rollover requires explicit user approval).
+- **Persistent memory / knowledge** with provenance and selective consolidation.
+- **Dependency-aware scheduling** with configurable (sequential-by-default) concurrency and provider-capability awareness.
+- **User authority** over overall task completion and rollover; subtask completion is Manager-reviewed.
+
+The Product Owner has confirmed that the bulk of this architecture is intended for the MVP. This reference decomposes and refines existing backlog capabilities — mapping onto backlog PBIs in `DYNAMIC-SCRUM.md` (§5.1), particularly PB-020 through PB-022 (context management), PB-026/PB-027 (orchestrator/subagents), and PB-035 (project knowledge) — and introduces a few new backlog items (task/subtask dependency scheduling, persistent Manager state & context epochs, worker profiles & scoped execution packages, approval & rollover lifecycle, background review jobs). See §1.4 for the updated MVP scope and deferred list.
 
 ---
 

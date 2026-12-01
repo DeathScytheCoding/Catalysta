@@ -125,22 +125,27 @@ The backlog is ordered by a combination of product value, architectural dependen
 | 18 | PB-018 | Implement terminal integration with ConPTY, streaming output, cancellation, and command timeouts | P1 | 8 | Backlog | ED-12–13; AC-ED-5 |
 | 19 | PB-019 | Implement document service, optimistic concurrency, checkpoints, diff visualization, and revert | P0 | 13 | Backlog | ED-6–11; AC-ED-2/3/6 |
 | 20 | PB-020 | Implement context ingestion caps, deduplication, stale/reasoning/retry truncation, and explicit release | P0 | 13 | Backlog | CX-5–5c |
-| 21 | PB-021 | Implement branch lifecycle, segmentation, fold production, validation, and reversible recall | P0 | 13 | Backlog | CX-3–4d |
-| 22 | PB-022 | Implement pressure ladder, last-resort compaction, atomic rollback, and context inspector | P0 | 13 | Backlog | CX-6–12 |
-| 23 | PB-023 | Implement mode manifests and preliminary Orchestrator / Plan / Code / Debug prompts | P1 | 8 | Backlog | SP-1–8 |
-| 24 | PB-024 | Implement direct-mode agent tool loop and safe chat/tool rendering | P0 | 13 | Backlog | TL-*; CH-7; PI-8 |
-| 25 | PB-025 | Implement agent edit visualization, changed-files panel, hunk/file/task revert | P0 | 13 | Backlog | ED-7–9 |
-| 26 | PB-026 | Implement orchestrator delegation, isolated same-model subagent contexts, completion, and run state | P0 | 13 | Backlog | OR-1–8 |
-| 27 | PB-027 | Implement loop/stuck detection, escalation report, bounded resolution, and resume hygiene | P0 | 13 | Backlog | OR-9–14 |
-| 28 | PB-028 | Implement three-pane orchestrator / subagent / editor layout and run controls | P1 | 8 | Backlog | ED-2; OR-14 |
-| 29 | PB-029 | Implement crash recovery, interrupted-run handling, and event/context replay | P0 | 13 | Backlog | ARCH-6; DA-4; AC-RL-1 |
-| 30 | PB-030 | Build synthetic session generator, retention harness, fault injection, and context-tier test suite | P0 | 13 | Backlog | TI-2–7; AC-CX-* |
-| 31 | PB-031 | Build security injection corpus and permission/path-scope regression suite | P0 | 8 | Backlog | PI-10; AC-SF-* |
-| 32 | PB-032 | Run reference-model validation matrix and record measured provider/model profiles | P1 | 8 | Backlog | TI-8–9; D19–20 |
-| 33 | PB-033 | Complete performance, 8-hour soak, Windows packaging, documentation, and release hardening | P0 | 13 | Backlog | NF-*; WIN-5; AC-RL-*; §6.9 |
-| 34 | PB-034 | PWA companion, LAN access, authentication, and remote approvals | P3 | TBD | Deferred | Post-MVP Phase 7 |
-| 35 | PB-035 | Persistent project knowledge, semantic retrieval, and knowledge subagent | P3 | TBD | Deferred | Post-MVP Phases 8–10 |
-| 36 | PB-036 | Anthropic provider, per-subagent model selection, MCP, concurrent subagents, LSP/debugger, and other later extensions | P3 | TBD | Deferred | `MASTER-SPEC.md` §8 |
+| 21 | PB-021 | Implement branch lifecycle, segmentation, structured summaries, and reversible recall | P0 | 13 | Backlog | CX-3–4d; OCM §6, §9.4, §11 |
+| 22 | PB-022 | Implement context budgeting/assembly/compaction, task checkpoints, task revisions, and task/worker/queue/context-usage visibility | P0 | 13 | Backlog | CX-6–12; OCM §9, §14, §15.5 |
+| 23 | PB-037 | Implement structured task, subtask, and todo data model with native task tools, acceptance criteria, and task amendments | P0 | 8 | Backlog | OCM §5, §5.3, §5.4 |
+| 24 | PB-038 | Implement persistent Manager state and context epochs for reconstructable orchestration continuity | P0 | 8 | Backlog | OCM §3.3, §9.7, §15.1 |
+| 25 | PB-039 | Implement dependency-aware task scheduling with a dependency graph and sequential execution | P0 | 8 | Backlog | OCM §7; ARCH-7; PR-9 |
+| 26 | PB-040 | Implement worker profiles, scoped execution packages, and isolated worker execution | P0 | 8 | Backlog | OCM §4, §5.3 |
+| 27 | PB-041 | Implement explicit user approval, task completion review, task rollover, and task revision tracking | P0 | 8 | Backlog | OCM §12, §16 |
+| 28 | PB-023 | Implement mode manifests and preliminary Orchestrator / Plan / Code / Debug prompts | P1 | 8 | Backlog | SP-1–8 |
+| 29 | PB-024 | Implement direct-mode agent tool loop and safe chat/tool rendering | P0 | 13 | Backlog | TL-*; CH-7; PI-8 |
+| 30 | PB-025 | Implement agent edit visualization, changed-files panel, hunk/file/task revert | P0 | 13 | Backlog | ED-7–9 |
+| 31 | PB-026 | Implement orchestrator delegation, worker profiles, scoped execution packages, isolated subagent contexts, Manager-reviewed completion, and run state | P0 | 13 | Backlog | OR-1–8; OCM §4, §5.3 |
+| 32 | PB-027 | Implement loop/stuck detection, escalation report, bounded resolution, task revision tracking, and recovery after interruptions | P0 | 13 | Backlog | OR-9–14; OCM §5.5, §12.5, §16 |
+| 33 | PB-028 | Implement three-pane orchestrator / subagent / editor layout and run controls | P1 | 8 | Backlog | ED-2; OR-14 |
+| 34 | PB-029 | Implement crash recovery, interrupted-run handling, and event/context replay | P0 | 13 | Backlog | ARCH-6; DA-4; AC-RL-1 |
+| 35 | PB-030 | Build synthetic session generator, retention harness, fault injection, and context-tier test suite | P0 | 13 | Backlog | TI-2–7; AC-CX-* |
+| 36 | PB-031 | Build security injection corpus and permission/path-scope regression suite | P0 | 8 | Backlog | PI-10; AC-SF-* |
+| 37 | PB-032 | Run reference-model validation matrix and record measured provider/model profiles | P1 | 8 | Backlog | TI-8–9; D19–20 |
+| 38 | PB-033 | Complete performance, 8-hour soak, Windows packaging, documentation, and release hardening | P0 | 13 | Backlog | NF-*; WIN-5; AC-RL-*; §6.9 |
+| 39 | PB-035 | Implement persistent project knowledge records with provenance and structured task checkpoints | P0 | 8 | Backlog | OCM §10; D16 (narrowed) |
+| 40 | PB-034 | PWA companion, LAN access, authentication, and remote approvals | P3 | TBD | Deferred | Post-MVP Phase 7 |
+| 41 | PB-036 | Anthropic provider, per-subagent model selection, MCP, concurrent subagents, LSP/debugger, and other later extensions | P3 | TBD | Deferred | `MASTER-SPEC.md` §8 |
 
 ### 5.2 Backlog refinement notes
 
@@ -150,6 +155,28 @@ The backlog is ordered by a combination of product value, architectural dependen
 - The preflight guard must exist before the first real model request is sent; do not build a chat path that bypasses it.
 - Do not defer the append-only event log until later. It is required from the first milestone.
 - Do not implement post-MVP backlog items as part of MVP work.
+
+### 5.2a Orchestration & context-management backlog reconciliation (2026-11-30)
+
+| The proposed architecture reference `plans/orchestration-and-context-management-plan.md` (OCM) decomposes the target end state for long-running orchestration and context management (Manager Mode, isolated workers, context epochs, dependency-aware scheduling, persistent memory, task/branch lifecycle, and user approval/rollover). The Product Owner confirmed that most of this is intended for the MVP, with a defined deferred list (parallel/automatic execution, configurable concurrency limits, advanced scheduling, automatic worker replacement, advanced branch inference, advanced semantic retrieval, hierarchical memory consolidation, knowledge graphs, and a full interactive Context Inspector). Note that OCM §6.4/§11 make branch folding itself autonomous (no user approval) and part of MVP (PB-021); only *advanced* branch inference is deferred.
+
+Reconciliation actions taken:
+
+- **Expanded** PB-021 (branch lifecycle → adds structured summaries) and PB-022 (context budgeting/assembly/compaction, checkpoints, task revisions, and task/worker/queue/context-usage visibility).
+- **Added** new MVP PBIs: PB-037 (structured task/subtask/todo data model + native task tools + acceptance criteria + amendments), PB-038 (persistent Manager state + context epochs), PB-039 (dependency-aware scheduling with a dependency graph; sequential execution), PB-040 (worker profiles + scoped execution packages + isolated worker execution), PB-041 (explicit user approval + completion review + task rollover + task revisions).
+- **Expanded** PB-026 (adds worker profiles, scoped execution packages, Manager-reviewed completion), PB-027 (adds task revisions, recovery after interruptions), PB-035 (narrowed to persistent knowledge records + provenance + task checkpoints; semantic retrieval and knowledge subagent stay post-MVP as PB-034).
+- **New ordering:** PB-037 → PB-038 → PB-039 → PB-040 → PB-041 were inserted at backlog positions 23–27. The subsequent PBIs were renumbered accordingly.
+
+**Chronology / dependencies (planning guidance):**
+
+- **Prerequisite:** Sprint 3 (Phase 1) — streaming chat + serialized request queue + ledger + preflight guard — must complete first; the context layer depends on token estimation / preflight (PB-011/PB-012, currently deferred) and the request-pipeline seam (PB-013).
+- **Foundation layer:** PB-037 (task/subtask data) → PB-038 (Manager state / epochs) → PB-039 (dependency-aware scheduler).
+- **Worker layer:** PB-040 (worker profiles + scoped packages) sits on top of the scheduler.
+- **Lifecycle layer:** PB-041 (approval / rollover) and PB-027 (recovery / revisions) sit on top of PB-040.
+- **Context layer:** PB-021, PB-022 run alongside/after the worker layer.
+- **Orchestrator integration:** PB-026 (delegation + subagent execution) consumes the worker + task layers and is the umbrella orchestrator capability.
+- **Knowledge:** PB-035 (persistent knowledge records + checkpoints) is a post-PB-022 capability that benefits from the context layer; semantic retrieval and knowledge subagent remain post-MVP.
+| - **Deferred (post-MVP):** parallel/automatic execution, configurable concurrency limits, advanced conflict-aware scheduling, automatic worker replacement, advanced branch inference, advanced semantic retrieval, hierarchical memory consolidation, knowledge graphs, full Context Inspector.
 
 ## 6. Sprint 1 — Foundation slice
 
@@ -365,6 +392,8 @@ The agent maintaining this document MUST:
 | | 2026-11-29 | Sprint 1 Review held — Accepted/Complete; no blockers; Sprint 2 (Phase 0 continuation) and Sprint 3 / Phase 1 gated on explicit PO authorization. Retrospective recorded. Fixed `MAIN_SPEC.md` → `MASTER-SPEC.md` filename drift across this doc and `plans/`. | Close out Sprint 1 administration per §9 |
 | | 2026-11-29 | Sprint 2 implemented and verified: settings framework + provider profile persistence (PB-006), OpenAI-compatible provider abstraction with connectivity and capability probing (PB-007), deterministic mock endpoint (PB-008), normalized message/response/usage/tool types (PB-009), and the tabbed ProviderSettings UI wired into the app. 57 Rust tests pass; frontend typecheck/lint/test/build green. Updated PBI statuses to Done, added Sprint 2 section and checkpoint. | Deliver the Sprint 2 Phase 0 continuation and reconcile Scrum status per §9 |
 | | 2026-11-30 | Sprint 2 reconciliation: confirmed Sprint 2 Done and committed (HEAD `8e1b733`), corrected the inaccurate "uncommitted/staged at 7803eb5" claim; test count 56→57 (added `fail_models_flag_is_handled_without_panicking`); milestone statuses M0/M1 Done, rest gated; recorded the provider-trait architecture gap as a known limitation + open Phase 1 follow-up (K-012), not a Sprint 2 defect. | Reconcile planning docs with verified committed state per §9 |
+| | 2026-11-30 | Reconciled backlog with the proposed Orchestration & Context Management architecture reference (`plans/orchestration-and-context-management-plan.md`). Product Owner confirmed most of this architecture is MVP. Expanded PB-021, PB-022, PB-026, PB-027, PB-035; added new MVP PBIs PB-037 (task/subtask data model + native tools), PB-038 (persistent Manager state + context epochs), PB-039 (dependency-aware scheduling; sequential execution), PB-040 (worker profiles + scoped execution packages), PB-041 (user approval + completion review + task rollover + revisions); renumbered subsequent PBIs. Added §5.2a reconciliation notes and chronology/dependency guidance. Updated `MASTER-SPEC.md` §7.1 overview and MVP scope (§1.1, §1.4, §2.1). | Reconcile backlog and spec with the new orchestration/context direction per §9 |
+| | 2026-11-30 | Corrected the deferred/post-MVP list in §5.2a. "Autonomous branch folding" (which the deferred list labeled post-MVP in two places) contradicted the Orchestration & Context Management plan: OCM §6.4 and §11 make folding autonomous (no user approval) and §18 places transactional folding in the MVP "Branch management" implementation group, with PB-021 delivering it. Changed the deferred item to "advanced branch inference," which is the genuinely deferred capability, and added a clarifying note. | Reconcile backlog with the OCM source of truth per §9 |
 
 ---
 
