@@ -13,6 +13,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { type Event, listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import ProviderSettings from './components/ProviderSettings';
+import Chat from './components/Chat';
 
 const DEMO_EVENT_NAME = 'demo-event';
 
@@ -24,7 +25,7 @@ interface DemoEvent {
   createdAt: number;
 }
 
-type Tab = 'demo' | 'settings';
+type Tab = 'demo' | 'settings' | 'chat';
 
 function App(): JSX.Element {
   const [tab, setTab] = useState<Tab>('demo');
@@ -79,6 +80,15 @@ function App(): JSX.Element {
         >
           Provider settings
         </button>
+        <button
+          type="button"
+          className={tab === 'chat' ? 'tab tab--active' : 'tab'}
+          onClick={() => setTab('chat')}
+          aria-selected={tab === 'chat'}
+          role="tab"
+        >
+          Chat
+        </button>
       </nav>
 
       {tab === 'demo' ? (
@@ -110,6 +120,8 @@ function App(): JSX.Element {
             ))}
           </ol>
         </>
+      ) : tab === 'chat' ? (
+        <Chat />
       ) : (
         <ProviderSettings />
       )}

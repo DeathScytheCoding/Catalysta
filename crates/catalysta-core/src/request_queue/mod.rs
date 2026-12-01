@@ -24,20 +24,15 @@ use std::time::Duration;
 /// Higher priority requests are served before lower-priority ones that arrive
 /// later. The documented policy (ARCH-7) ranks foreground turns above
 /// preflight-required turns above background work.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Priority {
     /// A foreground turn the user is waiting on. Highest priority.
+    #[default]
     Foreground,
     /// A request that may require preflight checks before it can be sent.
     PreflightRequired,
     /// A background request that can wait. Lowest priority.
     Background,
-}
-
-impl Default for Priority {
-    fn default() -> Self {
-        Priority::Foreground
-    }
 }
 
 /// A unique, monotonic id for a queued entry.
@@ -90,11 +85,7 @@ impl CancellationHandle {
 
     /// Whether cancellation has been requested.
     pub fn is_cancelled(&self) -> bool {
-        *self
-            .inner
-            .0
-            .lock()
-            .expect("queue cancel lock poisoned")
+        *self.inner.0.lock().expect("queue cancel lock poisoned")
     }
 
     /// Block until cancellation is requested, or the timeout elapses.
@@ -191,7 +182,11 @@ impl RequestQueue {
             .lock()
             .expect("queue entries lock poisoned")
             .len();
-        waiting + *self.in_flight.lock().expect("queue in-flight lock poisoned")
+        waiting
+            + *self
+                .in_flight
+                .lock()
+                .expect("queue in-flight lock poisoned")
     }
 
     /// Whether the queue is empty.
@@ -254,8 +249,7 @@ impl RequestQueue {
             *self
                 .in_flight_entry
                 .lock()
-                .expect("queue in-flight-entry lock poisoned")
-            = Some(entry);
+                .expect("queue in-flight-entry lock poisoned") = Some(entry);
         }
         *slot = 1;
         Ok(())
@@ -275,15 +269,15 @@ impl RequestQueue {
                 .expect("queue entries lock poisoned")
                 .push_front(entry);
         }
-        *self.in_flight.lock().expect("queue in-flight lock poisoned") = 0;
+        *self
+            .in_flight
+            .lock()
+            .expect("queue in-flight lock poisoned") = 0;
     }
 
     /// Remove and return the highest-priority waiting entry, if any.
     fn pop_highest_priority(&self) -> Option<QueueEntry> {
-        let mut entries = self
-            .entries
-            .lock()
-            .expect("queue entries lock poisoned");
+        let mut entries = self.entries.lock().expect("queue entries lock poisoned");
         let index = entries
             .iter()
             .enumerate()
@@ -378,9 +372,7 @@ mod tests {
     fn cancellation_handle_blocks_until_cancelled() {
         let handle = CancellationHandle::new();
         let waiter = handle.clone();
-        let child = std::thread::spawn(move || {
-            waiter.wait_for_cancel(Duration::from_millis(20))
-        });
+        let child = std::thread::spawn(move || waiter.wait_for_cancel(Duration::from_millis(20)));
         std::thread::sleep(Duration::from_millis(20));
         handle.cancel();
         assert!(child.join().unwrap());
@@ -390,5 +382,40 @@ mod tests {
     fn cancellation_handle_timeout_returns_false() {
         let handle = CancellationHandle::new();
         assert!(!handle.wait_for_cancel(Duration::from_millis(10)));
+    }
+
+    #[test]
+    fn begin_in_flight_promotes_highest_priority_waiting_entry() {
+        // A Background entry enqueues first, then a Foreground entry. The queue
+        // must promote the higher-priority Foreground entry into the in-flight
+        // slot even though it arrived later.
+        let queue = RequestQueue::new(10);
+        let (background, _) = queue.enqueue(Priority::Background, "old").unwrap();
+        let (foreground, _) = queue.enqueue(Priority::Foreground, "new").unwrap();
+
+        queue.begin_in_flight().unwrap();
+        let in_flight = queue
+            .in_flight_entry
+            .lock()
+            .expect("queue in-flight-entry lock poisoned")
+            .clone()
+            .expect("an entry should be in flight");
+
+        assert_eq!(in_flight.id, foreground.id);
+        // The still-waiting Background entry remains in the queue. `len()` counts
+        // both the waiting entry and the single in-flight entry, so it is two.
+        assert_eq!(queue.len(), 2);
+        assert_eq!(
+            queue
+                .entries
+                .lock()
+                .expect("queue entries lock poisoned")
+                .front()
+                .expect("Background entry should still be queued")
+                .id,
+            background.id
+        );
+
+        queue.end_in_flight();
     }
 }

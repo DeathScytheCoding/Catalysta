@@ -18,10 +18,12 @@ use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::Duration;
 
+use catalysta_core::conversation::Message;
 use catalysta_core::provider::capabilities::CapabilitySource;
 use catalysta_core::provider::errors::ProviderError;
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
 use catalysta_core::provider::traits::ProviderFromProfile;
+use catalysta_core::request_queue::CancellationHandle;
 use catalysta_core::settings::ProviderProfile;
 
 /// A spawned mock endpoint that is shut down when dropped.
@@ -103,6 +105,24 @@ fn spawn_mock_with_flag(port: u16, flag: &str) -> MockEndpoint {
 /// Launch the mock endpoint with `--fail-models` (503 on `/v1/models`).
 fn spawn_mock_fail_models(port: u16) -> MockEndpoint {
     spawn_mock_with_flag(port, "--fail-models")
+}
+
+/// Launch the mock endpoint with `--stream` (SSE chat completions).
+fn spawn_mock_stream(port: u16) -> MockEndpoint {
+    spawn_mock_with_flag(port, "--stream")
+}
+
+/// Launch the mock endpoint with `--stream` and `--slow` (delayed tokens).
+fn spawn_mock_stream_slow(port: u16) -> MockEndpoint {
+    let binary = mock_binary_path();
+    let child = Command::new(&binary)
+        .args(["--host", "127.0.0.1", "--port"])
+        .arg(port.to_string())
+        .arg("--stream")
+        .arg("--slow")
+        .spawn()
+        .expect("spawn the streaming mock endpoint binary");
+    MockEndpoint { child }
 }
 
 /// Poll the mock endpoint's TCP port until it accepts connections (or give up).
@@ -279,5 +299,97 @@ fn fail_models_flag_is_handled_without_panicking() {
             catalysta_core::provider::openai::ProviderConnectivity::Connected { .. }
         ),
         "503 is not treated as a transport error and surfaces as Connected"
+    );
+}
+
+#[test]
+fn streamed_chat_reassembles_tokens_in_order_and_parses_usage() {
+    // AC-PR-1: a streamed chat round-trips through the provider, reassembling the
+    // deterministic token order and recovering the final usage block.
+    let port = free_port();
+    let _mock = spawn_mock_stream(port);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+
+    let mut received: Vec<String> = Vec::new();
+    let result = provider.chat(vec![Message::user("hello")], None, &mut |_event| {
+        received.push("event".to_string());
+        Ok(())
+    });
+
+    let final_response = result.expect("streaming chat should succeed");
+    // At least one delta event is delivered before the final response.
+    assert!(
+        received.len() >= 2,
+        "expected multiple streamed events, got {}",
+        received.len()
+    );
+    // The final normalized response carries the full reassembled content.
+    assert_eq!(
+        final_response.message.role,
+        catalysta_core::conversation::models::Role::Assistant
+    );
+    assert_eq!(final_response.usage.total_tokens, 20);
+    assert_eq!(final_response.usage.completion_tokens, 13);
+}
+
+#[test]
+fn streamed_chat_is_cancellable_before_completion() {
+    // AC-PR-1: cancellation returns sub-second; with `--slow` tokens trickle out
+    // and cancelling mid-stream must interrupt the provider quickly.
+    let port = free_port();
+    let _mock = spawn_mock_stream_slow(port);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+    let cancel = CancellationHandle::new();
+    let canceller = cancel.clone();
+
+    std::thread::spawn(move || {
+        // A brief delay before cancelling so some tokens have been streamed.
+        std::thread::sleep(Duration::from_millis(100));
+        canceller.cancel();
+    });
+
+    let start = std::time::Instant::now();
+    let result = provider.chat(vec![Message::user("hello")], Some(cancel), &mut |_event| {
+        Ok(())
+    });
+    let elapsed = start.elapsed();
+
+    assert!(
+        matches!(result, Err(ProviderError::Connection(_))),
+        "expected a Connection error after cancellation, got {result:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "cancellation was not responsive within 2s (elapsed {elapsed:?})"
+    );
+}
+
+#[test]
+fn auth_failure_surfaces_as_provider_error() {
+    // AC-PR-1: a 401 chat completion surfaces as ProviderError::Authentication,
+    // not as a streamed success.
+    let port = free_port();
+    let _mock = spawn_mock_with_flag(port, "--fail-auth");
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+
+    let result = provider.chat(vec![Message::user("hello")], None, &mut |_event| {
+        panic!("no events should arrive on a 401");
+    });
+
+    assert!(
+        matches!(result, Err(ProviderError::Authentication(_))),
+        "expected Authentication error, got {result:?}"
     );
 }

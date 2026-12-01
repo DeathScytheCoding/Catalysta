@@ -7,7 +7,7 @@
 | Product | Catalysta (working name; confirm branding separately) |
 | Source of truth | `MASTER-SPEC.md` — v2.0, 2026-11-28 |
 | Document role | Living Scrum planning and execution record; subordinate to `MASTER-SPEC.md` |
-| | Current state | Pre-MVP / Sprint 1 **Authorized 2026-11-28; implementation complete; Sprint Review held 2026-11-29 — Accepted/Complete.** Sprint 2 (Phase 0 continuation) **implemented and verified 2026-11-29** (57 Rust tests pass; frontend typecheck/lint/test/build green). Sprint 3 / Phase 1 (Model layer, ledger, preflight guard) remains gated on explicit PO authorization. |
+| | Current state | Pre-MVP / Sprint 1 **Authorized 2026-11-28; implementation complete; Sprint Review held 2026-11-29 — Accepted/Complete.** Sprint 2 (Phase 0 continuation) **implemented and verified 2026-11-29** (57 Rust tests pass; frontend typecheck/lint/test/build green). Sprint 3 / Phase 1 (Model layer) **implemented and verified 2026-12-01** (82 Rust tests pass; frontend typecheck/lint/test/build green). Ledger, preflight guard, tool loop, and orchestrator phases remain gated on explicit PO authorization (stubbed for Sprint 4). |
 | Product Owner | User |
 | Scrum Master | To be assigned / agent may facilitate Scrum practices |
 | Developers | User and coding agent(s), as assigned |
@@ -114,11 +114,11 @@ The backlog is ordered by a combination of product value, architectural dependen
 | 7 | PB-007 | Implement provider abstraction and OpenAI-compatible endpoint connectivity / ping | P0 | 8 | Done | PR-1–3; Phase 0 |
 | 8 | PB-008 | Build deterministic OpenAI-compatible mock endpoint for provider and context tests | P0 | 8 | Done | TI-1 |
 | 9 | PB-009 | Implement normalized internal message, response, usage, and tool-call data model | P0 | 8 | Done | PR-3; TL-1 |
-| 10 | PB-010 | Implement streaming OpenAI-compatible chat transport, cancellation, error mapping, and retries | P0 | 13 | Backlog | PR-1; PR-8; AC-PR-1 |
+| 10 | PB-010 | Implement streaming OpenAI-compatible chat transport, cancellation, error mapping, and retries | P0 | 13 | Done | PR-1; PR-8; AC-PR-1 |
 | 11 | PB-011 | Implement immutable context ledger and computed working-context view | P0 | 13 | Backlog | CX-1–3; DA-1 |
 | 12 | PB-012 | Implement token estimation, output/reasoning reservation, calibration model, and request preflight guard | P0 | 13 | Backlog | CX-6; CX-8; PR-12; AC-CX-1 |
-| 13 | PB-013 | Implement serialized request queue and priority policy for foreground / summarization / folding requests | P0 | 8 | Backlog | ARCH-7; PR-9 |
-| 14 | PB-014 | Build basic chat UI with streaming output, context meter, cancellation, and persisted conversation resume | P0 | 13 | Backlog | CH-1; CH-3; CH-4; CH-6 |
+| 13 | PB-013 | Implement serialized request queue and priority policy for foreground / summarization / folding requests | P0 | 8 | Done | ARCH-7; PR-9 |
+| 14 | PB-014 | Build basic chat UI with streaming output, context meter, cancellation, and persisted conversation resume | P0 | 13 | Done | CH-1; CH-3; CH-4; CH-6 |
 | 15 | PB-015 | Implement tool registry, built-in workspace tools, structured results, output caps, and tool execution lifecycle | P0 | 13 | Backlog | TL-1–6; CX-5a |
 | 16 | PB-016 | Implement permission policy engine, approval UI, workspace trust, protected paths, and path confinement | P0 | 13 | Backlog | PM-1–8; PI-2–6; AC-SF-* |
 | 17 | PB-017 | Deliver manual-mode workspace: project open, file tree, CodeMirror editor, tabs, save, search, and file watching | P0 | 13 | Backlog | ED-1; ED-3–5; WIN-1–2 |
@@ -253,6 +253,7 @@ Update this section during each working day / agent session. Keep entries concis
 | 2026-11-28 | PB-001 workspace + Tauri 2 shell scaffolded; `main.rs` module wiring fixed. | PB-002 command/event contract + Tauri adapter. | None. | High |
 | 2026-11-28 | PB-002/PB-003 core command/event contract, append-only sequence-numbered event, SQLite persistence complete. PB-005 logging wired. Tauri adapter compiled against Tauri 2.13 API (`generate_context!` needs `build.rs` + `tauri-build`; `path_resolver`→`path`; `app.run(cb)`; removed deprecated `title`/`windowSettings`). | Frontend command→event demo wiring. | None. | High |
 | 2026-11-28 | Full Rust workspace builds; 16 core tests pass; clippy `-D warnings` clean; `cargo fmt` clean. Frontend `typecheck`/`lint`/`format:check`/`build` pass; 2 App tests pass. | Sprint Review + doc reconciliation. | None. | Confirmed |
+| 2026-12-01 | Sprint 3 implemented and verified: SSE streaming + mock retry/slow flags (PB-010), serialized request queue with priority + cancellation (PB-013), Tauri streaming/cancellation/resume command + event boundary, and the basic chat UI (streaming output, context meter, cancellation, resume) (PB-014). 82 Rust tests pass (63 core unit + 11 provider-contract integration + 8 mock unit); frontend typecheck/lint/test/build green. Fixed chat event-payload snake_case mismatch and the Chat.tsx load-effect re-wipe. | Update Scrum backlog, decisions, known issues, and project context to close out Sprint 3. | None. | Confirmed |
 
 ### 6.6 Sprint Review
 
@@ -359,7 +360,7 @@ Use these as roadmap checkpoints, not as fixed-date commitments.
 | Milestone | Scope | Exit condition | Status |
 |---|---|---|---|
 | M0 — Foundation | Workspace, Tauri shell, command/event API, SQLite/event log, settings, logging, provider ping | App launches, persists settings/events, reaches configured endpoint | Done (Sprint 1) |
-| M1 — Model layer + preflight | OpenAI-compatible provider, streaming, normalization, ledger, token estimation, preflight guard, request queue, mock endpoint, basic chat | Streaming chat works against mock and LM Studio; AC-PR-1 and simple-session AC-CX-1 pass | Done (Sprint 2) |
+| M1 — Model layer + preflight | OpenAI-compatible provider, streaming, normalization, ledger, token estimation, preflight guard, request queue, mock endpoint, basic chat | Streaming chat works against mock and LM Studio; AC-PR-1 and simple-session AC-CX-1 pass | Done (Sprint 3): streaming transport, request queue, mock, and basic chat UI delivered 2026-12-01; ledger, token estimation, and preflight guard remain deferred to Sprint 4. |
 | M2 — Editor/workspace | CodeMirror, file tree, tabs, save, watcher, search, terminal, document service, diff, checkpoints, manual mode | AC-ED-1, AC-ED-4, AC-ED-5 pass | Not started (gated) |
 | M3 — Tool loop + direct modes | Built-in tools, permissions, approvals, path scoping, workspace trust, injection defenses, Plan/Code/Debug prompts, edit visualization | Scenario B and applicable security/editor criteria pass | Not started (gated) |
 | M4 — Proactive context management | Branches, folding, validation, truncation, pressure ladder, compaction, recall/release, inspector, soak/retention/fault tests | All AC-CX-* pass; Scenario C passes | Not started (gated) |
@@ -394,6 +395,7 @@ The agent maintaining this document MUST:
 | | 2026-11-30 | Sprint 2 reconciliation: confirmed Sprint 2 Done and committed (HEAD `8e1b733`), corrected the inaccurate "uncommitted/staged at 7803eb5" claim; test count 56→57 (added `fail_models_flag_is_handled_without_panicking`); milestone statuses M0/M1 Done, rest gated; recorded the provider-trait architecture gap as a known limitation + open Phase 1 follow-up (K-012), not a Sprint 2 defect. | Reconcile planning docs with verified committed state per §9 |
 | | 2026-11-30 | Reconciled backlog with the proposed Orchestration & Context Management architecture reference (`plans/orchestration-and-context-management-plan.md`). Product Owner confirmed most of this architecture is MVP. Expanded PB-021, PB-022, PB-026, PB-027, PB-035; added new MVP PBIs PB-037 (task/subtask data model + native tools), PB-038 (persistent Manager state + context epochs), PB-039 (dependency-aware scheduling; sequential execution), PB-040 (worker profiles + scoped execution packages), PB-041 (user approval + completion review + task rollover + revisions); renumbered subsequent PBIs. Added §5.2a reconciliation notes and chronology/dependency guidance. Updated `MASTER-SPEC.md` §7.1 overview and MVP scope (§1.1, §1.4, §2.1). | Reconcile backlog and spec with the new orchestration/context direction per §9 |
 | | 2026-11-30 | Corrected the deferred/post-MVP list in §5.2a. "Autonomous branch folding" (which the deferred list labeled post-MVP in two places) contradicted the Orchestration & Context Management plan: OCM §6.4 and §11 make folding autonomous (no user approval) and §18 places transactional folding in the MVP "Branch management" implementation group, with PB-021 delivering it. Changed the deferred item to "advanced branch inference," which is the genuinely deferred capability, and added a clarifying note. | Reconcile backlog with the OCM source of truth per §9 |
+| | 2026-12-01 | Sprint 3 implemented and verified: streaming OpenAI-compatible chat transport + cancellation/error-mapping/retries (PB-010), serialized request queue with priority policy and cancellation (PB-013), the Tauri streaming/cancellation/resume command + event boundary, and the basic chat UI (streaming output, context meter, cancellation, persisted resume) (PB-014). 82 Rust tests pass (63 core unit + 11 provider-contract integration + 8 mock unit); frontend typecheck/lint/test/build green. Updated PB-010/PB-013/PB-014 to Done and recorded the daily checkpoint. | Deliver the Sprint 3 Phase 1 streaming-chat increment and reconcile Scrum status per §9 |
 
 ---
 

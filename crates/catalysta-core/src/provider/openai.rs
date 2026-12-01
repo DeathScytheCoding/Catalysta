@@ -185,9 +185,7 @@ impl OpenAiCompatibleProvider {
                 Ok(response) => {
                     let status = response.status();
                     if status.is_success() {
-                        return self
-                            .consume_stream(response, cancel, on_event)
-                            .await;
+                        return self.consume_stream(response, cancel, on_event).await;
                     }
                     let retry_after = retry_after_header(&response);
                     if should_retry_status(status) && attempt < MAX_RETRIES {
@@ -249,7 +247,7 @@ impl OpenAiCompatibleProvider {
                         ProviderError::Connection(format!("failed to read stream chunk: {e}"))
                     })?;
                     parser.feed(&bytes);
-                    while let Some(event) = parser.next() {
+                    while let Some(event) = parser.pop_next() {
                         match event {
                             SseEvent::Done => return Ok(state.finalize()),
                             SseEvent::Data(payload) => {
@@ -372,6 +370,10 @@ struct ChatChunk {
     /// Whether the chunk ends the stream.
     #[serde(default)]
     finish_reason: Option<String>,
+    /// Usage statistics, reported on the final chunk by most OpenAI-compatible
+    /// endpoints. Optional because not every endpoint reports usage per chunk.
+    #[serde(default)]
+    usage: Option<ChatUsage>,
 }
 
 /// The incremental content of a streamed chunk.
@@ -382,6 +384,28 @@ struct ChatDelta {
     content: Option<String>,
 }
 
+/// The `usage` block reported on a streamed chunk.
+#[derive(Debug, Default, Deserialize)]
+struct ChatUsage {
+    #[serde(default)]
+    prompt_tokens: u32,
+    #[serde(default)]
+    completion_tokens: u32,
+    #[serde(default)]
+    total_tokens: u32,
+}
+
+impl ChatUsage {
+    /// Normalize into the shared [`crate::conversation::Usage`] type.
+    fn into_normalized(self) -> crate::conversation::Usage {
+        crate::conversation::Usage {
+            prompt_tokens: self.prompt_tokens,
+            completion_tokens: self.completion_tokens,
+            total_tokens: self.total_tokens,
+        }
+    }
+}
+
 /// Accumulated state while consuming a streamed chat completion.
 #[derive(Debug, Default)]
 struct ChatStreamState {
@@ -389,25 +413,38 @@ struct ChatStreamState {
     content: String,
     /// Whether the stream emitted the `[DONE]` sentinel.
     ended: bool,
+    /// The most recent `usage` block seen on the stream.
+    usage: Option<crate::conversation::Usage>,
 }
 
 impl ChatStreamState {
     /// The fully-accumulated response, whether or not the stream ended cleanly.
     fn finalize(&self) -> NormalizedResponse {
-        NormalizedResponse::text(self.content.clone())
+        let mut response = NormalizedResponse::text(self.content.clone());
+        if let Some(usage) = self.usage.clone() {
+            response.usage = usage;
+        }
+        response
     }
 }
 
 /// Parse a single SSE `data:` payload into a normalized [`NormalizedResponse`].
 ///
-/// Returns an error if the payload is not a valid chat-completion chunk.
-fn parse_chunk(payload: &str, state: &mut ChatStreamState) -> Result<NormalizedResponse, ProviderError> {
+/// Accumulates incremental content and the latest `usage` block into `state`,
+/// and returns the current normalized snapshot. Returns an error if the payload
+/// is not a valid chat-completion chunk.
+fn parse_chunk(
+    payload: &str,
+    state: &mut ChatStreamState,
+) -> Result<NormalizedResponse, ProviderError> {
     let chunk: ChatChunk = match serde_json::from_str(payload) {
         Ok(chunk) => chunk,
-        Err(e) => return Err(ProviderError::Other {
-            status_code: None,
-            message: format!("failed to parse chat chunk: {e}"),
-        }),
+        Err(e) => {
+            return Err(ProviderError::Other {
+                status_code: None,
+                message: format!("failed to parse chat chunk: {e}"),
+            })
+        }
     };
     if let Some(content) = chunk.delta.content {
         state.content.push_str(&content);
@@ -415,7 +452,14 @@ fn parse_chunk(payload: &str, state: &mut ChatStreamState) -> Result<NormalizedR
     if chunk.finish_reason.as_deref() == Some("stop") {
         state.ended = true;
     }
-    Ok(NormalizedResponse::text(state.content.clone()))
+    if let Some(usage) = chunk.usage {
+        state.usage = Some(usage.into_normalized());
+    }
+    Ok(NormalizedResponse {
+        message: Message::assistant(state.content.clone()),
+        tool_calls: Vec::new(),
+        usage: state.usage.clone().unwrap_or_default(),
+    })
 }
 
 /// Whether a non-2xx status should be retried.

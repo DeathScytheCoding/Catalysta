@@ -24,9 +24,9 @@ pub mod logging;
 pub mod persistence;
 pub mod persistence_sqlite;
 pub mod provider;
+pub mod request_queue;
 pub mod settings;
 pub mod streaming;
-pub mod request_queue;
 
 pub use command::Command;
 pub use conversation::{Message, NormalizedResponse};

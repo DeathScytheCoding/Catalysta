@@ -81,6 +81,23 @@ pub fn model_detail_body(id: &str) -> String {
 /// The `context_window` value returned for a mock chat completion.
 pub const MOCK_COMPLETION_CONTEXT_WINDOW: u32 = MOCK_CONTEXT_WINDOW;
 
+/// A single streamed delta used by [`chat_completion_stream_body`].
+const STREAM_WORDS: &[&str] = &[
+    "This",
+    "is",
+    "a",
+    "deterministic",
+    "mock",
+    "streamed",
+    "completion",
+    "for",
+    "testing",
+    ".",
+];
+
+/// The `data: [DONE]` sentinel line, matching the SSE transport contract.
+pub const STREAM_DONE_LINE: &str = "data: [DONE]\n";
+
 /// Build a deterministic OpenAI-compatible chat-completion response body.
 ///
 /// The response includes a normal assistant message and a `usage` block so that
@@ -108,6 +125,59 @@ pub fn chat_completion_body(prompt_tokens: u32, completion_tokens: u32) -> Strin
         },
     });
     serde_json::to_string(&body).expect("mock chat completion serializes")
+}
+
+/// Build a deterministic, OpenAI-compatible streamed chat-completion body.
+///
+/// The body is a Server-Sent Events payload: one `data:` line per token, each
+/// carrying a minimal `choices[].delta.content` chunk, followed by a final
+/// `data: [DONE]` line. This mirrors the wire contract the streaming provider
+/// consumes, so contract tests can assert on per-token ordering and the
+/// `[DONE]` sentinel.
+///
+/// The final chunk carries the `usage` block and a `finish_reason` so the
+/// provider's usage parsing and reasoning separation can be exercised from a
+/// single deterministic source.
+pub fn chat_completion_stream_body() -> String {
+    let mut out = String::new();
+    for word in STREAM_WORDS {
+        let chunk = serde_json::json!({
+            "id": "chatcmpl-mock",
+            "object": "chat.completion.chunk",
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": { "content": word },
+                    "finish_reason": null,
+                }
+            ],
+        });
+        out.push_str("data: ");
+        out.push_str(&chunk.to_string());
+        out.push('\n');
+    }
+    // The final chunk carries the finish reason and usage statistics.
+    let final_chunk = serde_json::json!({
+        "id": "chatcmpl-mock",
+        "object": "chat.completion.chunk",
+        "choices": [
+            {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": 7,
+            "completion_tokens": 13,
+            "total_tokens": 20,
+        },
+    });
+    out.push_str("data: ");
+    out.push_str(&final_chunk.to_string());
+    out.push('\n');
+    out.push_str(STREAM_DONE_LINE);
+    out
 }
 
 #[cfg(test)]
@@ -145,5 +215,56 @@ mod tests {
         assert!(body.contains("\"id\":\"llama-3\""));
         assert!(body.contains("\"object\":\"model\""));
         assert!(!body.contains("\"data\""));
+    }
+
+    #[test]
+    fn stream_body_emits_one_data_line_per_word() {
+        let body = chat_completion_stream_body();
+        let data_lines: Vec<&str> = body
+            .lines()
+            .filter(|line| line.starts_with("data: ") && !line.contains("[DONE]"))
+            .collect();
+        assert_eq!(
+            data_lines.len(),
+            STREAM_WORDS.len() + 1,
+            "tokens plus the usage chunk"
+        );
+    }
+
+    #[test]
+    fn stream_body_ends_with_done_sentinel() {
+        let body = chat_completion_stream_body();
+        assert!(body.ends_with(STREAM_DONE_LINE));
+    }
+
+    #[test]
+    fn stream_body_reassembles_expected_text() {
+        let body = chat_completion_stream_body();
+        let words: Vec<String> = body
+            .lines()
+            .filter(|line| line.starts_with("data: ") && !line.contains("[DONE]"))
+            .map(|line| line["data: ".len()..].to_string())
+            .collect();
+        // The first N lines are per-token content chunks; each delta carries one word.
+        let joined: String = words
+            .iter()
+            .take(STREAM_WORDS.len())
+            .map(|json| {
+                let value: serde_json::Value = serde_json::from_str(json).unwrap();
+                value["choices"][0]["delta"]["content"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(joined, STREAM_WORDS.concat());
+    }
+
+    #[test]
+    fn stream_body_final_chunk_carries_usage() {
+        let body = chat_completion_stream_body();
+        assert!(body.contains("\"prompt_tokens\":7"));
+        assert!(body.contains("\"completion_tokens\":13"));
+        assert!(body.contains("\"total_tokens\":20"));
     }
 }

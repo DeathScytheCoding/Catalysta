@@ -133,3 +133,78 @@ export function validateProfile(profile: ProviderProfile): string {
   }
   return '';
 }
+
+// --- Chat boundary (S3-09 / S3-10) -------------------------------------------
+//
+// The chat command emits streamed responses as Tauri *events*, not command
+// returns. Per the ARCH boundary, the frontend never talks to the provider
+// directly; it invokes `chat`/`chat_cancel` and subscribes to the events the
+// core emits.
+//
+// Wire-format note: command *arguments and returns* are camelCased by Tauri 2,
+// but event *payloads* are sent verbatim. `chat-event` therefore carries the
+// core's snake_case `NormalizedResponse` (see
+// `crates/catalysta-core/src/conversation/models.rs`), while `chat_resume`'s
+// `Event[]` return is camelCased.
+
+/** A normalized message as it crosses the chat boundary (snake_case role). */
+export interface ChatMessage {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+}
+
+/** snake_case usage block inside a `chat-event` / `chat-complete` payload. */
+export interface ChatUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+}
+
+/** Payload of the streamed `chat-event` (verbatim NormalizedResponse). */
+export interface ChatEventPayload {
+  message: ChatMessage;
+  toolCalls: unknown[];
+  usage: ChatUsage;
+}
+
+/** Payload of the terminal `chat-complete` event. */
+export interface ChatCompletePayload {
+  entryId: number;
+  usage: ChatUsage;
+}
+
+/** Payload of the terminal `chat-error` event. */
+export interface ChatErrorPayload {
+  entryId: number;
+  error: string;
+}
+
+/** A persisted conversation event returned by `chat_resume` (camelCase). */
+export interface ChatEvent {
+  id: number;
+  kind: string;
+  payload: Record<string, unknown>;
+  createdAt: number;
+}
+
+const CHAT = 'chat';
+const CHAT_CANCEL = 'chat_cancel';
+const CHAT_RESUME = 'chat_resume';
+
+/**
+ * Start a streamed chat through the serialized request pipeline. Returns the
+ * assigned queue entry id so the frontend can cancel it.
+ */
+export async function startChat(profileId: string, messages: ChatMessage[]): Promise<number> {
+  return invoke<number>(CHAT, { profileId, messages });
+}
+
+/** Cancel a queued or in-flight chat request by its queue entry id. */
+export async function cancelChat(entryId: number): Promise<void> {
+  await invoke<void>(CHAT_CANCEL, { entryId });
+}
+
+/** Resume a conversation by returning all persisted events. */
+export async function resumeChat(): Promise<ChatEvent[]> {
+  return getSettings<ChatEvent[]>(CHAT_RESUME, {});
+}

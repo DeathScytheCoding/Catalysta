@@ -121,10 +121,8 @@ impl SseParser {
     /// Returns `None` when the buffered line is incomplete and more input is
     /// needed.
     fn parse_line(&mut self) -> Option<SseEvent> {
-        let line = match self.current_line.strip_suffix('\n') {
-            Some(stripped) => stripped.to_string(),
-            None => return None,
-        };
+        let stripped = self.current_line.strip_suffix('\n')?;
+        let line = stripped.to_string();
         self.current_line.clear();
 
         let payload = line
@@ -146,8 +144,8 @@ impl SseParser {
         Some(SseEvent::Data(payload))
     }
 
-    /// Return the next buffered event, or `None` once the queue is drained.
-    pub fn next(&mut self) -> Option<SseEvent> {
+    /// Pop the next buffered event, or `None` once the queue is drained.
+    pub fn pop_next(&mut self) -> Option<SseEvent> {
         if self.done && self.pending.is_empty() {
             return None;
         }
@@ -163,7 +161,7 @@ mod tests {
     fn drain(parser: &mut SseParser, bytes: &[u8]) -> Vec<SseEvent> {
         parser.feed(bytes);
         let mut events = Vec::new();
-        while let Some(event) = parser.next() {
+        while let Some(event) = parser.pop_next() {
             events.push(event);
         }
         events
@@ -173,10 +171,7 @@ mod tests {
     fn parses_single_data_line() {
         let mut parser = SseParser::new();
         let events = drain(&mut parser, b"data: {\"ok\":true}\n");
-        assert_eq!(
-            events,
-            vec![SseEvent::Data("{\"ok\":true}".to_string())]
-        );
+        assert_eq!(events, vec![SseEvent::Data("{\"ok\":true}".to_string())]);
     }
 
     #[test]
@@ -206,20 +201,17 @@ mod tests {
         let mut parser = SseParser::new();
         // First feed: an incomplete line split mid-token.
         parser.feed(b"data: {\"tok");
-        assert!(parser.next().is_none(), "incomplete line must buffer");
+        assert!(parser.pop_next().is_none(), "incomplete line must buffer");
         // Second feed completes the line.
         let events = drain(&mut parser, b"en\"}\n");
-        assert_eq!(
-            events,
-            vec![SseEvent::Data(r#"{"token"}"#.to_string())]
-        );
+        assert_eq!(events, vec![SseEvent::Data(r#"{"token"}"#.to_string())]);
     }
 
     #[test]
     fn retains_partial_line_for_later_feed() {
         let mut parser = SseParser::new();
         parser.feed(b"data: par");
-        assert!(parser.next().is_none());
+        assert!(parser.pop_next().is_none());
         let events = drain(&mut parser, b"tial\n");
         assert_eq!(events, vec![SseEvent::Data("partial".to_string())]);
     }
@@ -242,8 +234,8 @@ mod tests {
     fn does_not_emit_done_twice() {
         let mut parser = SseParser::new();
         parser.feed(b"data: [DONE]\n");
-        assert_eq!(parser.next(), Some(SseEvent::Done));
-        assert_eq!(parser.next(), None);
+        assert_eq!(parser.pop_next(), Some(SseEvent::Done));
+        assert_eq!(parser.pop_next(), None);
     }
 
     #[test]
@@ -252,7 +244,10 @@ mod tests {
         let events = drain(&mut parser, b"data: a\ndata: b\n");
         assert_eq!(
             events,
-            vec![SseEvent::Data("a".to_string()), SseEvent::Data("b".to_string())]
+            vec![
+                SseEvent::Data("a".to_string()),
+                SseEvent::Data("b".to_string())
+            ]
         );
     }
 }

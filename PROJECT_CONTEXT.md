@@ -1,6 +1,6 @@
 # Catalysta — Project Context
 
-> Last updated: 2026-11-30 22:46 UTC / 2026-11-30 17:46 America/Indianapolis (UTC-5).
+> Last updated: 2026-12-01 02:28 UTC / 2026-12-01 21:28 America/Indianapolis (UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
 > exact build/test commands, and what hurt while working here.
 
@@ -25,24 +25,28 @@ preflight guard) — those are deferred.
 
 ## Sprint 3 Progress (this session)
 
-Plan: [`plans/sprint-3.md`](plans/sprint-3.md). S3-05 complete; tests pass.
+Plan: [`plans/sprint-3.md`](plans/sprint-3.md). All S3 tasks complete; full workspace green.
 
 - [x] S3-02 Confirm reqwest `stream` works under pinned rust-version 1.80; decide async.
 - [x] S3-03 SSE streaming parser + unit tests (`crates/catalysta-core/src/streaming/mod.rs`).
 - [x] S3-04 Fix K-012: chat-completion entry point + error-surfacing on `Provider` trait;
-      non-2xx errors surface (K-012 closed).
+       non-2xx errors surface (K-012 closed).
 - [x] S3-05 OpenAI-compatible streaming chat client: error mapping, retries, cancellation,
-      usage, reasoning separation (`crates/catalysta-core/src/provider/openai.rs`).
-- [ ] S3-06 Retry/cancellation tests; extend mock endpoint with SSE streaming.
-- [ ] S3-07 Provider streaming contract tests against mock (AC-PR-1).
-- [ ] S3-08 Serialized request queue (priority policy, serialization, cancellation handle).
-- [ ] S3-09 Tauri streaming/cancellation/resume command + event boundary.
-- [ ] S3-10 Basic chat UI (streaming output, context meter, cancellation, resume).
-- [ ] S3-11 Docs update (`docs/DECISIONS.md`, `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md`, this file).
+       usage, reasoning separation (`crates/catalysta-core/src/provider/openai.rs`).
+- [x] S3-06 Retry/cancellation tests; extend mock endpoint with SSE streaming.
+- [x] S3-07 Provider streaming contract tests against mock (AC-PR-1).
+- [x] S3-08 Serialized request queue (priority policy, serialization, cancellation handle).
+- [x] S3-09 Tauri streaming/cancellation/resume command + event boundary
+      (`apps/desktop/src-tauri/src/chat.rs`).
+- [x] S3-10 Basic chat UI (streaming output, context meter, cancellation, resume)
+      (`apps/desktop/frontend/src/components/Chat.tsx`).
+- [x] S3-11 Docs update (`docs/DECISIONS.md`, `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md`, this file).
 
-**Verified:** `cargo build -p catalysta-core` clean; `cargo test -p catalysta-core` = **70
-tests pass** (62 unit + 8 contract). Test count rose from 62 → 70 this session (S3-05 added
-none, but the earlier S3-04 baseline was 62; confirm before asserting a specific number).
+**Verified (2026-12-01):** `cargo fmt --check` clean; `cargo clippy --workspace --all-targets -- -D warnings`
+clean (pre-existing `tokio-util` unused-dependency warning only); `cargo test --workspace` = **82 tests pass**
+(63 catalysta-core unit + 11 provider-contract integration + 8 catalysta-mock unit); frontend
+`typecheck`/`lint`/`format:check`/`test`/`build` all green (12 frontend tests: 2 App + 4 Chat + 6 ProviderSettings).
+Previously reported "70 tests"; the count grew as S3-06/07 added retry/cancellation and provider-contract tests.
 
 **Left in a clean state:** no stubs, no skipped tests, no disabled features from this session.
 
@@ -55,6 +59,13 @@ none, but the earlier S3-04 baseline was 62; confirm before asserting a specific
 - **`RequestBuilder` is not `Clone`** — a fresh request is built each retry attempt.
 - **`futures_util::stream::StreamExt`** added as a direct dep (not `reqwest::futures`, which
   doesn't exist) to scope `.next()` on the `bytes_stream()`. Added to `crates/catalysta-core/Cargo.toml`.
+- **`RequestQueue` is the single serialized chat pipeline (ARCH-7).** `chat.rs` `chat` reserves a
+  slot in the queue, runs the streaming loop in a `spawn_blocking` task, and persists the completed
+  assistant turn as an `Event` on success so `chat_resume` can reconstruct the conversation.
+- **Chat UI load effect must be frozen (`useEffect(..., [])`).** The initial Chat.tsx had
+  `useEffect(..., [status])`, which re-ran `load()` (resetting messages to persisted events) on every
+  status change and wiped the live conversation mid-stream. Added a `statusRef` mirror so the frozen
+  listener callbacks read the live status; the effect deps are now `[]`.
 
 ## Dead Ends (don't retry)
 
@@ -92,6 +103,18 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 - **The frontend has NO default stylesheet** — `ProviderSettings.css` is the only one.
 - **`tokio-util` unused-dependency warning** — pre-existing, unrelated to Sprint 3. Leave it
   unless a later task makes it relevant (don't remove just to get a clean build).
+- **Chat event payloads are snake_case, NOT camelCase.** Tauri camelCases command *arguments and
+  returns*, but event *payloads* are sent verbatim. `chat-event`/`chat-complete` therefore carry the
+  core's snake_case `NormalizedResponse`/`Usage` (`prompt_tokens`, `completion_tokens`,
+  `total_tokens`), so `ChatUsage` in `settings.ts` must declare snake_case fields. Using camelCase
+  (`promptTokens`) made `payload.usage` undefined at runtime and broke the context meter.
+- **`chat_resume`'s `Event[]` IS camelCase.** Unlike event payloads, `chat_resume` is a command
+  *return*, so its `Event` fields are camelCased (`createdAt`, etc.). The frontend `reconstructMessages`
+  reads `payload.role`/`payload.content` from the generic `Event.payload` (raw JSON), which is unaffected.
+- **Chat.tsx load effect must be frozen with `useEffect(..., [])`.** The initial version used
+  `[status]` deps, re-running `load()` on every status change (resetting messages to persisted events)
+  and wiping the live conversation. The listener callbacks read `statusRef.current` (a ref mirror)
+  instead of a stale closure.
 
 ## Environment & Setup Notes
 
@@ -101,18 +124,14 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Next agent action: continue Sprint 3 in strict dependency order.** Read `plans/sprint-3.md`
-in full, then `MASTER-SPEC.md` Phase 1 §7 and `DYNAMIC-SCRUM.md` §7.
+**Next agent action: Sprint 3 is complete.** The full workspace is green (`fmt --check`, `clippy -D
+warnings`, `cargo test --workspace` = 82 tests; frontend typecheck/lint/format/test/build green).
+The next authorized work is **Sprint 4 / Phase 1 ledger + preflight** (PB-011/PB-012, deferred) or
+any PO-directed PBI. Confirm the sprint goal before starting.
 
-1. **S3-06** — Add retry/cancellation tests; extend `crates/catalysta-mock` to emit SSE
-   streaming chat completions. Verify against the running mock.
-2. **S3-07** — Provider streaming contract tests against mock (AC-PR-1): full round-trip of a
-   streamed chat, cancellation mid-stream, error mapping.
-3. **S3-08** — Serialized request queue (priority policy, serialization, cancellation handle)
-   in `crates/catalysta-core/src/request_queue/`.
-4. **S3-09** — Tauri streaming/cancellation/resume command + event boundary.
-5. **S3-10** — Basic chat UI (streaming output, context meter, cancellation, resume).
-6. **S3-11** — Docs: `docs/DECISIONS.md`, `docs/KNOWN_ISSUES.md`, `docs/DYNAMIC-SCRUM.md`.
+**Do NOT:** build a chat path that bypasses the request queue or the future preflight guard;
+implement the ledger/preflight/tool loop in this sprint (add dated stubs for Sprint 4);
+stage/commit/push unless asked.
 
 **Do NOT:** build a chat path that bypasses the request queue or the future preflight guard;
 implement the ledger/preflight/tool loop in this sprint (add dated stubs for Sprint 4);
@@ -123,8 +142,13 @@ stage/commit/push unless asked.
 
 ## Git Status (dirty)
 
-Working tree is DIRTY with uncommitted Sprint 3 changes: `Cargo.lock`, `Cargo.toml`,
-`crates/catalysta-core/Cargo.toml`, `crates/catalysta-core/src/lib.rs`,
-`crates/catalysta-core/src/provider/openai.rs`, `crates/catalysta-core/src/provider/traits.rs`
-(modified), plus new `crates/catalysta-core/src/request_queue/` and `crates/catalysta-core/src/streaming/`
-(untracked). Per project rules, do not commit/stage/push unless asked.
+Working tree is DIRTY with uncommitted Sprint 3 changes (all complete, none committed). Modified:
+`Cargo.lock`, `Cargo.toml`, `crates/catalysta-core/Cargo.toml`, `crates/catalysta-core/src/lib.rs`,
+`crates/catalysta-core/src/provider/openai.rs`, `crates/catalysta-core/src/provider/traits.rs`,
+`crates/catalysta-core/src/request_queue/mod.rs`, `crates/catalysta-core/src/streaming/mod.rs`,
+`crates/catalysta-core/tests/provider_contract.rs`, `crates/catalysta-mock/src/lib.rs`,
+`crates/catalysta-mock/src/main.rs`, `apps/desktop/src-tauri/src/main.rs`,
+`apps/desktop/src-tauri/src/tauri_app.rs`, `apps/desktop/frontend/src/App.tsx`,
+`apps/desktop/frontend/src/settings.ts`. New (untracked): `apps/desktop/src-tauri/src/chat.rs`
+(S3-09 command boundary), `apps/desktop/frontend/src/components/Chat.tsx` (+ `.css`, `.test.tsx`)
+(S3-10 UI). Per project rules, do not commit/stage/push unless asked.

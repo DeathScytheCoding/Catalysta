@@ -16,10 +16,10 @@
 //! never in the frontend or Tauri adapter. The [`Provider::chat`] method
 //! consumes the stream, normalizes it, and reports progress through a callback
 //! so the Tauri adapter can emit live events while the stream is still running.
+use crate::conversation::{Message, NormalizedResponse};
 use crate::provider::capabilities::ModelCapabilities;
 use crate::provider::errors::ProviderError;
 use crate::provider::openai::{ModelInfo, ProviderConnectivity};
-use crate::conversation::{Message, NormalizedResponse};
 use crate::request_queue::CancellationHandle;
 
 /// A model provider abstraction.

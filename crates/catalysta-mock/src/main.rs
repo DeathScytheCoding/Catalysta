@@ -18,14 +18,22 @@
 //!   exercise endpoint-error handling.
 //! * `--fail-auth` / `MOCK_FAIL_AUTH=1` — return `401` on `/v1/chat/completions`
 //!   to exercise authentication-failure handling.
-
+//! * `--stream` / `MOCK_STREAM=1` — serve `/v1/chat/completions` as a
+//!   Server-Sent Events stream (honoring `stream: true` in the request body).
+//! * `--slow` / `MOCK_SLOW=1` — with `--stream`, add a small delay between
+//!   streamed tokens so contract tests can observe incremental arrival.
+//!
 use std::env;
+use std::io::Write;
 use std::str::FromStr;
+use std::time::Duration;
 
 use tiny_http::{Method, Request, Response, Server, StatusCode};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use catalysta_mock::{chat_completion_body, model_detail_body, model_list_body};
+use catalysta_mock::{
+    chat_completion_body, chat_completion_stream_body, model_detail_body, model_list_body,
+};
 
 /// The URL prefix the mock endpoint answers under.
 const MODELS_PATH: &str = "/v1/models";
@@ -36,7 +44,12 @@ struct Args {
     port: u16,
     fail_models: bool,
     fail_auth: bool,
+    stream: bool,
+    slow: bool,
 }
+
+/// Delay between streamed tokens when `--slow` is enabled.
+const SLOW_TOKEN_DELAY: Duration = Duration::from_millis(20);
 
 /// Parse CLI flags, falling back to environment variables and defaults.
 fn parse_args() -> Args {
@@ -45,6 +58,8 @@ fn parse_args() -> Args {
         port: 9099,
         fail_models: false,
         fail_auth: false,
+        stream: false,
+        slow: false,
     };
 
     let mut iter = env::args().skip(1);
@@ -70,8 +85,10 @@ fn parse_args() -> Args {
             }
             "--fail-models" => args.fail_models = true,
             "--fail-auth" => args.fail_auth = true,
+            "--stream" => args.stream = true,
+            "--slow" => args.slow = true,
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--stream] [--slow]");
                 std::process::exit(0);
             }
             other => {
@@ -97,6 +114,12 @@ fn parse_args() -> Args {
     }
     if is_truthy(env::var("MOCK_FAIL_AUTH").ok()) {
         args.fail_auth = true;
+    }
+    if is_truthy(env::var("MOCK_STREAM").ok()) {
+        args.stream = true;
+    }
+    if is_truthy(env::var("MOCK_SLOW").ok()) {
+        args.slow = true;
     }
 
     args
@@ -184,8 +207,47 @@ fn handle_get(req: Request, args: &Args) {
     }
 }
 
+/// Detect whether a chat-completion request body asks for a streamed response.
+fn request_wants_stream(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| value.get("stream").and_then(|stream| stream.as_bool()))
+        .unwrap_or(false)
+}
+
+/// Stream a deterministic OpenAI-compatible SSE chat completion to the socket.
+///
+/// Writes the SSE preamble (status line, headers, `Content-Type: text/event-stream`)
+/// followed by one `data:` line per token, then the `[DONE]` sentinel. Each token
+/// is flushed; when `slow` is set a short delay is inserted between tokens so that
+/// contract tests can observe incremental arrival.
+fn stream_chat_completion(mut writer: Box<dyn Write + Send>, slow: bool) {
+    let preamble = "HTTP/1.1 200 OK\r\n\
+        Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n\
+        Cache-Control: no-cache\r\n\
+        Connection: keep-alive\r\n\
+        Content-Type: text/event-stream\r\n\r\n";
+    if writer.write_all(preamble.as_bytes()).is_err() {
+        return;
+    }
+
+    let body = chat_completion_stream_body();
+    for line in body.lines() {
+        if writer.write_all(line.as_bytes()).is_err() {
+            return;
+        }
+        if writer.write_all(b"\r\n").is_err() {
+            return;
+        }
+        let _ = writer.flush();
+        if slow {
+            std::thread::sleep(SLOW_TOKEN_DELAY);
+        }
+    }
+}
+
 /// Route a POST request to the correct handler based on its path.
-fn handle_post(req: Request, args: &Args) {
+fn handle_post(mut req: Request, args: &Args) {
     let url = req.url().to_string();
     let path = url.split('?').next().unwrap_or(&url);
 
@@ -201,6 +263,21 @@ fn handle_post(req: Request, args: &Args) {
             })
             .to_string();
             let _ = req.respond(auth_error(body));
+        } else if args.stream {
+            // Drain the request body so the socket is clean, then inspect the
+            // `stream` flag before deciding how to respond.
+            let mut body = String::new();
+            let _ = req.as_reader().read_to_string(&mut body);
+
+            if request_wants_stream(&body) {
+                tracing::debug!("serving streamed chat completion");
+                let writer = req.into_writer();
+                stream_chat_completion(writer, args.slow);
+            } else {
+                tracing::debug!("serving non-streaming chat completion");
+                let body = chat_completion_body(7, 13);
+                let _ = req.respond(json_response(body, StatusCode(200)));
+            }
         } else {
             tracing::debug!("serving chat completion");
             let body = chat_completion_body(7, 13);
@@ -244,6 +321,12 @@ fn main() {
     }
     if args.fail_auth {
         println!("  (MOCK_FAIL_AUTH: /v1/chat/completions returns 401)");
+    }
+    if args.stream {
+        println!("  (MOCK_STREAM: chat completions stream SSE when request asks)");
+    }
+    if args.slow {
+        println!("  (MOCK_SLOW: delay between streamed tokens)");
     }
 
     for req in server.incoming_requests() {
