@@ -22,10 +22,14 @@
 //!   Server-Sent Events stream (honoring `stream: true` in the request body).
 //! * `--slow` / `MOCK_SLOW=1` — with `--stream`, add a small delay between
 //!   streamed tokens so contract tests can observe incremental arrival.
+//! * `--fail-once` / `MOCK_FAIL_ONCE=1` — with `--stream`, fail the first
+//!   chat-completion attempt with a retryable status (503) and serve the stream
+//!   on the next attempt. Exercises the provider's retry loop.
 //!
 use std::env;
 use std::io::Write;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use tiny_http::{Method, Request, Response, Server, StatusCode};
@@ -39,11 +43,17 @@ use catalysta_mock::{
 const MODELS_PATH: &str = "/v1/models";
 const CHAT_PATH: &str = "/v1/chat/completions";
 
+/// The number of chat-completion requests seen so far in this process.
+static REQUEST_COUNT: AtomicU32 = AtomicU32::new(0);
+
 struct Args {
     host: String,
     port: u16,
     fail_models: bool,
     fail_auth: bool,
+    /// Fail the first chat-completion attempt with a retryable status, then
+    /// succeed on the next attempt. Exercises the provider's retry loop.
+    fail_once: bool,
     stream: bool,
     slow: bool,
 }
@@ -58,6 +68,7 @@ fn parse_args() -> Args {
         port: 9099,
         fail_models: false,
         fail_auth: false,
+        fail_once: false,
         stream: false,
         slow: false,
     };
@@ -85,10 +96,11 @@ fn parse_args() -> Args {
             }
             "--fail-models" => args.fail_models = true,
             "--fail-auth" => args.fail_auth = true,
+            "--fail-once" => args.fail_once = true,
             "--stream" => args.stream = true,
             "--slow" => args.slow = true,
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--stream] [--slow]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--stream] [--slow]");
                 std::process::exit(0);
             }
             other => {
@@ -114,6 +126,9 @@ fn parse_args() -> Args {
     }
     if is_truthy(env::var("MOCK_FAIL_AUTH").ok()) {
         args.fail_auth = true;
+    }
+    if is_truthy(env::var("MOCK_FAIL_ONCE").ok()) {
+        args.fail_once = true;
     }
     if is_truthy(env::var("MOCK_STREAM").ok()) {
         args.stream = true;
@@ -269,7 +284,33 @@ fn handle_post(mut req: Request, args: &Args) {
             let mut body = String::new();
             let _ = req.as_reader().read_to_string(&mut body);
 
-            if request_wants_stream(&body) {
+            // `--fail-once` fails the first attempt with a retryable status and
+            // serves the stream on the next attempt. The mock process is
+            // short-lived per test, so a request counter tracks whether this is
+            // the first chat-completion request.
+            if args.fail_once {
+                let attempt = REQUEST_COUNT.load(Ordering::SeqCst);
+                REQUEST_COUNT.store(attempt + 1, Ordering::SeqCst);
+                if attempt == 0 {
+                    tracing::warn!("serving 503 for first chat completion (MOCK_FAIL_ONCE)");
+                    let body = serde_json::json!({
+                        "error": {
+                            "message": "transient upstream failure",
+                            "type": "transient_error",
+                        },
+                    })
+                    .to_string();
+                    let _ = req.respond(endpoint_error(body));
+                } else if request_wants_stream(&body) {
+                    tracing::debug!("serving streamed chat completion after retry");
+                    let writer = req.into_writer();
+                    stream_chat_completion(writer, args.slow);
+                } else {
+                    tracing::debug!("serving non-streaming chat completion after retry");
+                    let body = chat_completion_body(7, 13);
+                    let _ = req.respond(json_response(body, StatusCode(200)));
+                }
+            } else if request_wants_stream(&body) {
                 tracing::debug!("serving streamed chat completion");
                 let writer = req.into_writer();
                 stream_chat_completion(writer, args.slow);
@@ -321,6 +362,9 @@ fn main() {
     }
     if args.fail_auth {
         println!("  (MOCK_FAIL_AUTH: /v1/chat/completions returns 401)");
+    }
+    if args.fail_once {
+        println!("  (MOCK_FAIL_ONCE: first chat completion returns 503, then streams)");
     }
     if args.stream {
         println!("  (MOCK_STREAM: chat completions stream SSE when request asks)");

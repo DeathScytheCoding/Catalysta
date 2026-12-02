@@ -92,6 +92,35 @@
   }
 }
 
+.chat__message--queued {
+  border: 1px dashed #b0b0b0;
+  border-radius: 4px;
+  padding: 8px 12px;
+  background: #fafafa;
+}
+
+.chat__message--queued .chat__message__role {
+  color: #976a00;
+}
+
+.chat__message--queued .chat__message__content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.9rem;
+  color: #666;
+}
+
+.button--queued {
+  padding: 4px 10px;
+  font-size: 0.8rem;
+  cursor: pointer;
+  border: 1px solid #b0b0b0;
+  border-radius: 4px;
+  background: #fff;
+}
+
 .chat__context {
   display: flex;
   flex-direction: column;

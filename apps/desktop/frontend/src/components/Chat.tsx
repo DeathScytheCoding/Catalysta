@@ -10,10 +10,17 @@
 //     pipeline (ARCH-7) and returns a queue entry id.
 //   * `listen("chat-event", ...)` receives streamed `NormalizedResponse`
 //     payloads with full accumulated content after each token batch.
-//   * `listen("chat-complete", ...)` / `listen("chat-error", ...)` tell the UI
-//     when the stream ends so it can finalize the last assistant message.
+//   * `listen("chat-complete", ...)` / `listen("chat-error", ...)` /
+//     `listen("chat-cancelled", ...)` tell the UI when the stream ends so it can
+//     finalize the last assistant message.
 //   * `cancelChat(entryId)` flags the in-flight request so the stream stops.
 //   * `resumeChat()` returns persisted events the UI reconstructs from.
+//
+// Steering (S3-07): the request pipeline is strictly serialized, so a message
+// submitted while a turn is streaming is enqueued and runs at the next boundary
+// once the in-flight turn stops. The UI therefore still lets the user submit a
+// new message while streaming (the queued box is a UI affordance), and only the
+// terminal events are gated to the entry id that produced them.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type Event, listen } from '@tauri-apps/api/event';
 import './Chat.css';
@@ -37,7 +44,7 @@ export interface Profile {
   model: { modelId: string; contextWindow: number | null };
 }
 
-type ChatStatus = 'idle' | 'streaming' | 'error';
+type ChatStatus = 'idle' | 'streaming' | 'error' | 'cancelled';
 
 /** Rebuild a conversation from persisted `kind === "assistant"` events. */
 function reconstructMessages(events: PersistedChatEvent[]): ChatMessage[] {
@@ -69,9 +76,12 @@ function Chat(): JSX.Element {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
-
-  // The queue entry id of the in-flight chat, so Cancel can target it.
-  const entryIdRef = useRef<number | null>(null);
+  // The queue entry id of the in-flight chat, so terminal events can be gated to
+  // it and queued/steering messages stay visible.
+  const activeEntryIdRef = useRef<number | null>(null);
+  // A queued (steered) message the user typed while streaming; sent once the
+  // in-flight turn ends.
+  const queuedMessageRef = useRef<string | null>(null);
 
   // Mirror of `status` so the frozen listener callbacks below read the live
   // value instead of the one captured on the first render.
@@ -83,6 +93,7 @@ function Chat(): JSX.Element {
     let unlistenChat: (() => void) | undefined;
     let unlistenComplete: (() => void) | undefined;
     let unlistenError: (() => void) | undefined;
+    let unlistenCancelled: (() => void) | undefined;
 
     const load = async () => {
       setError('');
@@ -121,25 +132,49 @@ function Chat(): JSX.Element {
 
     // Terminal: stream finished successfully.
     const onComplete = (event: Event<ChatCompletePayload>) => {
-      setUsage(event.payload.usage);
-      entryIdRef.current = null;
+      const payload = event.payload;
+      // Only finalize the turn that actually finished; ignore stale events left
+      // over from a previous turn that was steered past.
+      if (payload.entryId !== activeEntryIdRef.current) {
+        return;
+      }
+      setUsage(payload.usage);
+      activeEntryIdRef.current = null;
       if (statusRef.current === 'streaming') {
         setStatus('idle');
       }
       setStatusMsg('');
     };
 
-    // Terminal: stream failed or was cancelled.
+    // Terminal: stream failed.
     const onError = (event: Event<ChatErrorPayload>) => {
-      entryIdRef.current = null;
+      const payload = event.payload;
+      if (payload.entryId !== activeEntryIdRef.current) {
+        return;
+      }
+      activeEntryIdRef.current = null;
       setStatus('error');
       setStatusMsg('');
-      setError(event.payload.error || 'Streaming failed.');
+      setError(payload.error || 'Streaming failed.');
+    };
+
+    // Terminal: stream was cancelled. Distinct from failure so the UI shows a
+    // neutral "Cancelled." message instead of an error state.
+    const onCancelled = (event: Event<{ entryId: number }>) => {
+      const payload = event.payload;
+      if (payload.entryId !== activeEntryIdRef.current) {
+        return;
+      }
+      activeEntryIdRef.current = null;
+      setStatus('cancelled');
+      setStatusMsg('Cancelled.');
+      setError('');
     };
 
     const chatPromise = listen<ChatEventPayload>('chat-event', onChat);
     const completePromise = listen<ChatCompletePayload>('chat-complete', onComplete);
     const errorPromise = listen<ChatErrorPayload>('chat-error', onError);
+    const cancelledPromise = listen<{ entryId: number }>('chat-cancelled', onCancelled);
     chatPromise.then((fn) => {
       unlistenChat = fn;
     });
@@ -149,11 +184,15 @@ function Chat(): JSX.Element {
     errorPromise.then((fn) => {
       unlistenError = fn;
     });
+    cancelledPromise.then((fn) => {
+      unlistenCancelled = fn;
+    });
 
     return () => {
       void chatPromise;
       void completePromise;
       void errorPromise;
+      void cancelledPromise;
       if (unlistenChat) {
         void unlistenChat();
       }
@@ -163,20 +202,35 @@ function Chat(): JSX.Element {
       if (unlistenError) {
         void unlistenError();
       }
+      if (unlistenCancelled) {
+        void unlistenCancelled();
+      }
     };
   }, []);
 
   const onSubmit = useCallback(async () => {
     const trimmed = input.trim();
-    if (trimmed === '' || status === 'streaming') {
+    if (trimmed === '') {
       return;
     }
+
     const profileId = selectedProfileId || profiles[0]?.id;
     if (!profileId) {
       setError('Select a provider profile first.');
       return;
     }
     setError('');
+
+    // Steer-by-default: if a turn is already streaming, queue the user's message
+    // so it runs at the next boundary once the in-flight turn stops. The core's
+    // serialized pipeline guarantees the queued chat runs right after steering.
+    if (statusRef.current === 'streaming') {
+      queuedMessageRef.current = trimmed;
+      setInput('');
+      setStatusMsg('Queued. The next turn will send it.');
+      return;
+    }
+
     setStatus('streaming');
     setStatusMsg('Streaming…');
     setInput('');
@@ -187,21 +241,51 @@ function Chat(): JSX.Element {
 
     try {
       const entryId = await startChat(profileId, history);
-      entryIdRef.current = entryId;
+      activeEntryIdRef.current = entryId;
     } catch (err) {
-      entryIdRef.current = null;
+      activeEntryIdRef.current = null;
       setStatus('error');
       setStatusMsg('');
       setError(String(err instanceof Error ? err.message : err));
     }
-  }, [input, status, selectedProfileId, profiles, messages]);
+  }, [input, profiles, messages]);
+
+  const onSendQueued = useCallback(async () => {
+    const queued = queuedMessageRef.current;
+    queuedMessageRef.current = null;
+    if (!queued) {
+      return;
+    }
+    // The in-flight turn has ended; start a fresh turn with the queued text.
+    setStatus('streaming');
+    setStatusMsg('Streaming…');
+    const profileId = selectedProfileId || profiles[0]?.id;
+    if (!profileId) {
+      setError('Select a provider profile first.');
+      return;
+    }
+    setError('');
+
+    const userMessage: ChatMessage = { role: 'user', content: queued };
+    const history = [...messages, userMessage];
+    setMessages(history);
+
+    try {
+      const entryId = await startChat(profileId, history);
+      activeEntryIdRef.current = entryId;
+    } catch (err) {
+      activeEntryIdRef.current = null;
+      setStatus('error');
+      setStatusMsg('');
+      setError(String(err instanceof Error ? err.message : err));
+    }
+  }, [messages, profiles, selectedProfileId]);
 
   const onCancel = useCallback(async () => {
-    const entryId = entryIdRef.current;
-    entryIdRef.current = null;
+    const entryId = activeEntryIdRef.current;
+    activeEntryIdRef.current = null;
     if (entryId !== null) {
-      setStatus('idle');
-      setStatusMsg('Cancelled.');
+      setStatusMsg('Cancelling…');
       try {
         await cancelChat(entryId);
       } catch (err) {
@@ -264,6 +348,22 @@ function Chat(): JSX.Element {
         {status === 'streaming' && (
           <li className="chat__message chat__message--assistant chat__message--streaming">
             <span className="chat__cursor">▍</span>
+          </li>
+        )}
+        {queuedMessageRef.current !== null && (
+          <li className="chat__message chat__message--queued" aria-live="polite">
+            <div className="chat__message__role">Queued</div>
+            <div className="chat__message__content">
+              {queuedMessageRef.current}
+              <button
+                type="button"
+                className="button button--queued"
+                onClick={onSendQueued}
+                aria-label="Send queued message now"
+              >
+                Send now
+              </button>
+            </div>
           </li>
         )}
       </ol>

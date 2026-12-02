@@ -163,7 +163,7 @@ export interface ChatUsage {
 /** Payload of the streamed `chat-event` (verbatim NormalizedResponse). */
 export interface ChatEventPayload {
   message: ChatMessage;
-  toolCalls: unknown[];
+  tool_calls: unknown[];
   usage: ChatUsage;
 }
 

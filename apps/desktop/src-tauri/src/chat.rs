@@ -30,8 +30,14 @@ pub const CHAT_EVENT_NAME: &str = "chat-event";
 /// The terminal event name emitted once a streamed chat completes successfully.
 pub const CHAT_COMPLETE_NAME: &str = "chat-complete";
 
-/// The terminal event name emitted when a streamed chat fails or is cancelled.
+/// The terminal event name emitted when a streamed chat fails.
 pub const CHAT_ERROR_NAME: &str = "chat-error";
+
+/// The terminal event name emitted when a streamed chat is cancelled.
+///
+/// Distinct from [`CHAT_ERROR_NAME`] so the frontend can show a neutral
+/// "Cancelled." message instead of an error state.
+pub const CHAT_CANCELLED_NAME: &str = "chat-cancelled";
 
 /// Send a chat completion through the serialized request pipeline and stream the
 /// result back to the frontend.
@@ -40,6 +46,13 @@ pub const CHAT_ERROR_NAME: &str = "chat-error";
 /// [`RequestQueue`] (ARCH-7), runs streaming chat on the provider side inside a
 /// blocking task, and emits each [`NormalizedResponse`] as a [`CHAT_EVENT_NAME`]
 /// event. Returns the assigned queue entry id so the frontend can cancel it.
+///
+/// The pipeline is strictly serialized (ARCH-7): only one chat runs at a time.
+/// When a chat is enqueued while another is in flight, this task waits until the
+/// current turn ends and then runs the queued chat at the next boundary. Because
+/// the streaming loop treats cancellation as a stop signal, enqueuing a chat
+/// after steering the in-flight one causes the queued chat to run immediately at
+/// the next boundary — steering by default.
 #[tauri::command]
 pub async fn chat(
     app: AppHandle,
@@ -74,11 +87,21 @@ pub async fn chat(
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Take the in-flight slot so requests run one at a time in priority order.
+        //
+        // When another chat is already in flight this waits until that turn ends
+        // and then promotes this waiting entry into the slot. Because the running
+        // turn stops as soon as it is cancelled, a chat enqueued after steering
+        // the in-flight turn runs at the next boundary — steering by default.
         {
             let queue = app.state::<RequestQueue>();
-            if queue.begin_in_flight().is_err() {
-                // A request is already in flight; nothing to run.
-                return;
+            loop {
+                match queue.begin_in_flight() {
+                    Ok(()) => break,
+                    Err(_) => {
+                        // A request is already in flight; wait for it to end.
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                }
             }
         }
 
@@ -124,11 +147,26 @@ pub async fn chat(
                 tracing::info!("chat completed for entry {entry_id}");
             }
             Err(e) => {
-                let payload = json!({ "entryId": entry_id, "error": e.to_string() });
-                if let Err(err) = handle.emit(CHAT_ERROR_NAME, &payload) {
-                    tracing::error!("failed to emit {CHAT_ERROR_NAME}: {err}");
+                // A cancelled turn is not a failure; surface it distinctly so the
+                // frontend can show a neutral message instead of an error.
+                let cancelled = matches!(
+                    e,
+                    catalysta_core::provider::errors::ProviderError::Connection(ref msg)
+                        if msg.contains("cancelled")
+                );
+                if cancelled {
+                    let payload = json!({ "entryId": entry_id });
+                    if let Err(err) = handle.emit(CHAT_CANCELLED_NAME, &payload) {
+                        tracing::error!("failed to emit {CHAT_CANCELLED_NAME}: {err}");
+                    }
+                    tracing::info!("chat cancelled for entry {entry_id}");
+                } else {
+                    let payload = json!({ "entryId": entry_id, "error": e.to_string() });
+                    if let Err(err) = handle.emit(CHAT_ERROR_NAME, &payload) {
+                        tracing::error!("failed to emit {CHAT_ERROR_NAME}: {err}");
+                    }
+                    tracing::warn!("chat failed for entry {entry_id}: {e}");
                 }
-                tracing::warn!("chat failed for entry {entry_id}: {e}");
             }
         }
     });

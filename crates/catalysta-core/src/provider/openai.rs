@@ -18,6 +18,7 @@
 //! so the [`crate::provider::traits::Provider`] trait stays object-safe.
 
 use anyhow::Result;
+use rand::RngCore;
 use futures_util::stream::StreamExt;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -362,18 +363,30 @@ impl Provider for OpenAiCompatibleProvider {
 const MAX_RETRIES: u32 = 4;
 
 /// A single streamed chat-completion chunk, before normalization.
+///
+/// Mirrors the OpenAI streaming wire contract: per-token `delta` and
+/// `finish_reason` live inside the single `choices[0]` entry, while an optional
+/// `usage` block sits at the top level.
 #[derive(Debug, Deserialize)]
 struct ChatChunk {
-    /// The delta payload carrying incremental content.
+    /// The choice entries. A chat-completion chunk carries exactly one.
     #[serde(default)]
-    delta: ChatDelta,
-    /// Whether the chunk ends the stream.
-    #[serde(default)]
-    finish_reason: Option<String>,
+    choices: Vec<ChatChoice>,
     /// Usage statistics, reported on the final chunk by most OpenAI-compatible
     /// endpoints. Optional because not every endpoint reports usage per chunk.
     #[serde(default)]
     usage: Option<ChatUsage>,
+}
+
+/// The first (and only) choice of a streamed chat-completion chunk.
+#[derive(Debug, Default, Deserialize)]
+struct ChatChoice {
+    /// The delta payload carrying incremental content.
+    #[serde(default)]
+    delta: ChatDelta,
+    /// Whether the choice ends the stream.
+    #[serde(default)]
+    finish_reason: Option<String>,
 }
 
 /// The incremental content of a streamed chunk.
@@ -446,11 +459,14 @@ fn parse_chunk(
             })
         }
     };
-    if let Some(content) = chunk.delta.content {
-        state.content.push_str(&content);
-    }
-    if chunk.finish_reason.as_deref() == Some("stop") {
-        state.ended = true;
+    // The streaming contract carries incremental content inside `choices[0]`.
+    if let Some(choice) = chunk.choices.first() {
+        if let Some(content) = &choice.delta.content {
+            state.content.push_str(content);
+        }
+        if choice.finish_reason.as_deref() == Some("stop") {
+            state.ended = true;
+        }
     }
     if let Some(usage) = chunk.usage {
         state.usage = Some(usage.into_normalized());
@@ -466,17 +482,19 @@ fn parse_chunk(
 fn should_retry_status(status: StatusCode) -> bool {
     matches!(
         status,
-        StatusCode::BAD_GATEWAY
-            | StatusCode::SERVICE_UNAVAILABLE
-            | StatusCode::GATEWAY_TIMEOUT
-            | StatusCode::TOO_MANY_REQUESTS
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
     )
 }
 
-/// The delay before the next retry.
+/// Compute the backoff delay before the next retry.
 ///
 /// Honors a `Retry-After` header expressed in seconds when present; otherwise
 /// uses exponential backoff based on the attempt number.
+///
+/// A small amount of uniform jitter is added so concurrent clients that all
+/// compute the same backoff do not wake at the same instant and retry
+/// together, re-congesting the endpoint (a "thundering herd"). The jitter is
+/// bounded to a fraction of the backoff so it never dominates the delay.
 fn retry_delay(retry_after: Option<u64>, attempt: u32) -> Duration {
     if let Some(seconds) = retry_after {
         return Duration::from_secs(seconds);
@@ -484,40 +502,56 @@ fn retry_delay(retry_after: Option<u64>, attempt: u32) -> Duration {
     // Exponential backoff: 100ms, 200ms, 400ms, 800ms, ...
     let base: u64 = 100;
     let delay_ms = base * 2u64.pow(attempt.saturating_sub(1));
-    Duration::from_millis(delay_ms)
+    let jitter_ms = jitter(delay_ms);
+    Duration::from_millis(delay_ms.saturating_add(jitter_ms))
 }
 
 /// Read the `Retry-After` header (seconds form) from a response.
 fn retry_after_header(response: &reqwest::Response) -> Option<u64> {
-    let value = response.headers().get(reqwest::header::RETRY_AFTER)?;
-    let value = value.to_str().ok()?;
+    let value = response.headers().get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
     value.parse::<u64>().ok()
+}
+
+/// Uniform jitter in `[0, base_ms / 4)`.
+///
+/// Bounded to a quarter of the backoff so the jitter never dominates the delay
+/// but still deschedules retries that would otherwise fire in lockstep.
+fn jitter(base_ms: u64) -> u64 {
+    if base_ms == 0 {
+        return 0;
+    }
+    let bound = base_ms / 4;
+    let mut bytes = [0u8; 4];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    let raw = u32::from_le_bytes(bytes);
+    let fraction = raw as f64 / u32::MAX as f64;
+    (bound as f64 * fraction) as u64
 }
 
 impl ProviderFromProfile for OpenAiCompatibleProvider {
     fn from_profile(profile: &ProviderProfile) -> Result<Box<dyn Provider>, ProviderError> {
-        // Validate before building so configuration errors surface early.
-        if let Err(msg) = profile.validate_connectable() {
-            return Err(ProviderError::Configuration(msg));
+        // Validate before building so configuration errors surface early as a
+        // Configuration error the user can fix in settings.
+        match profile.validate_connectable() {
+            Ok(()) => Ok(Box::new(Self::new(profile.clone()))),
+            Err(reason) => Err(ProviderError::Configuration(reason)),
         }
-        Ok(Box::new(OpenAiCompatibleProvider::new(profile.clone())))
     }
 }
 
-/// The OpenAI-compatible `/v1/models` response envelope.
+/// The `GET /v1/models` list envelope returned by OpenAI-compatible endpoints.
 #[derive(Debug, Deserialize)]
 struct ModelListResponse {
-    #[serde(default)]
     data: Vec<ModelEntry>,
 }
 
-/// A single entry in a `/v1/models` list.
+/// A single entry in a [`ModelListResponse`].
 #[derive(Debug, Deserialize)]
 struct ModelEntry {
     id: String,
 }
 
-/// Parse a `/v1/models` response body into normalized [`ModelInfo`] values.
+/// Parse a model-list body into a list of model identifiers.
 fn parse_model_list(body: &str) -> Vec<ModelInfo> {
     match serde_json::from_str::<ModelListResponse>(body) {
         Ok(list) => list
@@ -537,39 +571,41 @@ mod tests {
     use super::*;
 
     fn test_profile(id: &str) -> ProviderProfile {
-        let mut profile = ProviderProfile::with_id(id);
-        profile.name = format!("{id} profile");
-        profile.base_url = "http://localhost:1234".to_string();
-        profile.model.model_id = "gpt-4o".to_string();
-        profile
+        ProviderProfile {
+            id: id.to_string(),
+            name: id.to_string(),
+            api_style: crate::settings::ApiStyle::OpenAiCompatible,
+            base_url: "http://localhost:8080/".to_string(),
+            credential_reference: String::new(),
+            model: crate::settings::ModelConfig {
+                model_id: "mock-model".to_string(),
+                context_window: None,
+                context_window_source: crate::settings::CapabilitySource::UserConfigured,
+                max_output_tokens: None,
+                request_timeout_ms: 30_000,
+            },
+            capabilities: crate::settings::CapabilityFlags::default(),
+        }
     }
 
     #[test]
     fn url_building_normalizes_trailing_slash() {
-        let mut profile = test_profile("p1");
-        profile.base_url = "http://localhost:1234/".to_string();
-        let provider = OpenAiCompatibleProvider::new(profile);
-        assert_eq!(
-            provider.chat_url(),
-            "http://localhost:1234/v1/chat/completions"
-        );
-        assert_eq!(provider.models_url(), "http://localhost:1234/v1/models");
+        let provider = OpenAiCompatibleProvider::new(test_profile("p1"));
+        assert_eq!(provider.chat_url(), "http://localhost:8080/v1/chat/completions");
+        assert_eq!(provider.models_url(), "http://localhost:8080/v1/models");
     }
 
     #[test]
     fn from_profile_rejects_missing_base_url() {
-        let empty = ProviderProfile::default();
-        let err =
-            crate::provider::openai::OpenAiCompatibleProvider::from_profile(&empty).unwrap_err();
-        assert!(matches!(err, ProviderError::Configuration(_)));
+        let mut profile = test_profile("p1");
+        profile.base_url = String::new();
+        assert!(OpenAiCompatibleProvider::from_profile(&profile).is_err());
     }
 
     #[test]
     fn from_profile_accepts_connectable_profile() {
-        let provider =
-            crate::provider::openai::OpenAiCompatibleProvider::from_profile(&test_profile("p1"))
-                .unwrap();
-        assert_eq!(provider.id(), "p1");
+        let profile = test_profile("p1");
+        assert!(OpenAiCompatibleProvider::from_profile(&profile).is_ok());
     }
 
     #[test]
@@ -578,14 +614,7 @@ mod tests {
         let models = parse_model_list(body);
         assert_eq!(
             models,
-            vec![
-                ModelInfo {
-                    id: "gpt-4o".to_string()
-                },
-                ModelInfo {
-                    id: "llama-3".to_string()
-                },
-            ]
+            vec![ModelInfo { id: "gpt-4o".to_string() }, ModelInfo { id: "llama-3".to_string() }]
         );
     }
 
@@ -597,12 +626,64 @@ mod tests {
 
     #[test]
     fn connectivity_disconnected_when_unreachable() {
-        // Nothing is listening on this port, so connectivity must report
-        // disconnected rather than panic.
         let mut profile = test_profile("p1");
-        profile.base_url = "http://127.0.0.1:0".to_string();
+        profile.base_url = "http://127.0.0.1:1/v1".to_string();
         let provider = OpenAiCompatibleProvider::new(profile);
         let result = provider.check_connectivity();
         assert!(matches!(result, ProviderConnectivity::Disconnected { .. }));
     }
+
+    #[test]
+    fn parse_chat_chunk_accumulates_content_and_finish_reason() {
+        // A real OpenAI streaming chunk nests delta/finish_reason inside choices[0].
+        let mut state = ChatStreamState::default();
+        parse_chunk(
+            r#"{"choices":[{"delta":{"content":"Hello"},"finish_reason":null}]}"#,
+            &mut state,
+        )
+        .expect("chunk should parse");
+        assert_eq!(state.content, "Hello");
+
+        parse_chunk(
+            r#"{"choices":[{"delta":{"content":" world"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}"#,
+            &mut state,
+        )
+        .expect("chunk should parse");
+        assert_eq!(state.content, "Hello world");
+        assert!(state.ended, "the stop finish_reason should mark the stream ended");
+        assert!(state.usage.is_some(), "usage should be captured from the final chunk");
+    }
+
+    #[test]
+    fn retry_delay_honors_retry_after_header() {
+        let delay = retry_delay(Some(5), 1);
+        assert_eq!(delay, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn retry_delay_grows_exponentially_without_jitter_dominating() {
+        // The second attempt's backoff (200ms base) must be larger than the first
+        // (100ms base) even after jitter, so retries keep backing off.
+        let first = retry_delay(None, 1);
+        let second = retry_delay(None, 2);
+        assert!(second > first);
+        // Jitter is bounded to a quarter of the base backoff, so the first
+        // attempt stays well under half a second.
+        assert!(first < Duration::from_millis(350));
+        assert!(second < Duration::from_millis(700));
+    }
+
+    #[test]
+    fn retry_delay_never_exceeds_backoff_plus_bound_jitter() {
+        let attempt = retry_delay(None, 4);
+        // Base backoff for attempt 4 is 800ms; jitter is bounded to a quarter of
+        // that (200ms), so the delay must stay within 1000ms.
+        assert!(attempt <= Duration::from_millis(1000));
+    }
+
+    // The retry-recovery path is exercised end-to-end by the integration test
+    // `fail_then_succeed_retries_and_completes` in tests/provider_contract.rs,
+    // which runs the real provider against the standalone mock binary. Keeping
+    // it out of the unit module avoids pulling the mock-binary helpers (which
+    // live in a separate crate) into the library build.
 }

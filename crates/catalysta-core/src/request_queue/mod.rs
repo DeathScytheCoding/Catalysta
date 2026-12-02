@@ -255,24 +255,49 @@ impl RequestQueue {
         Ok(())
     }
 
-    /// Release the in-flight slot, requeueing the entry to the front so its
-    /// priority is honored on the next run.
+    /// Release the in-flight slot, dropping the finished entry.
+    ///
+    /// The entry that was running is done: it must not be returned to the
+    /// waiting list. Returning it (for example with `push_front`) would leave it
+    /// counted in [`RequestQueue::len`] and cause the next
+    /// [`RequestQueue::begin_in_flight`] to promote it again, re-running a chat
+    /// that already completed.
     pub fn end_in_flight(&self) {
+        self.in_flight_entry
+            .lock()
+            .expect("queue in-flight-entry lock poisoned")
+            .take();
+        *self
+            .in_flight
+            .lock()
+            .expect("queue in-flight lock poisoned")
+            = 0;
+    }
+
+    /// Cancel the entry currently in flight, if any, so a waiting request is
+    /// promoted at the next boundary (a "steer").
+    ///
+    /// Returns whether an in-flight entry was cancelled. Returns `false` when
+    /// nothing is in flight. The cancelled turn's streaming loop stops and its
+    /// [`RequestQueue::end_in_flight`] releases the slot so the waiting request
+    /// can run.
+    pub fn steer(&self) -> bool {
+        let in_flight = *self
+            .in_flight
+            .lock()
+            .expect("queue in-flight lock poisoned");
+        if in_flight == 0 {
+            return false;
+        }
         if let Some(entry) = self
             .in_flight_entry
             .lock()
             .expect("queue in-flight-entry lock poisoned")
-            .take()
+            .as_ref()
         {
-            self.entries
-                .lock()
-                .expect("queue entries lock poisoned")
-                .push_front(entry);
+            entry.cancel.cancel();
         }
-        *self
-            .in_flight
-            .lock()
-            .expect("queue in-flight lock poisoned") = 0;
+        true
     }
 
     /// Remove and return the highest-priority waiting entry, if any.
@@ -372,8 +397,11 @@ mod tests {
     fn cancellation_handle_blocks_until_cancelled() {
         let handle = CancellationHandle::new();
         let waiter = handle.clone();
-        let child = std::thread::spawn(move || waiter.wait_for_cancel(Duration::from_millis(20)));
-        std::thread::sleep(Duration::from_millis(20));
+        // The waiter's timeout is generous so it cannot expire first; the main
+        // thread cancels well before that, so the child must wake and observe the
+        // cancellation rather than timing out.
+        let child = std::thread::spawn(move || waiter.wait_for_cancel(Duration::from_millis(500)));
+        std::thread::sleep(Duration::from_millis(50));
         handle.cancel();
         assert!(child.join().unwrap());
     }
@@ -417,5 +445,91 @@ mod tests {
         );
 
         queue.end_in_flight();
+    }
+
+    #[test]
+    fn end_in_flight_drops_finished_entry_instead_of_requeuing() {
+        // A completed entry must not be returned to the waiting list. After
+        // `end_in_flight` the queue is empty and a later `begin_in_flight` with
+        // no waiting entry must not promote the finished one.
+        let queue = RequestQueue::new(10);
+        let (entry, _) = queue.enqueue(Priority::Foreground, "done").unwrap();
+        queue.begin_in_flight().unwrap();
+        assert_eq!(queue.len(), 1);
+        queue.end_in_flight();
+        assert_eq!(queue.len(), 0);
+        assert!(queue.is_empty());
+        assert!(
+            queue
+                .in_flight_entry
+                .lock()
+                .expect("queue in-flight-entry lock poisoned")
+                .is_none(),
+            "the finished entry must not remain in the in-flight slot"
+        );
+        // A subsequent begin_in_flight with nothing waiting must not resurrect it.
+        queue.begin_in_flight().unwrap();
+        assert!(
+            queue
+                .in_flight_entry
+                .lock()
+                .expect("queue in-flight-entry lock poisoned")
+                .is_none(),
+            "no waiting entry should be promoted"
+        );
+        queue.end_in_flight();
+        let _ = entry.id;
+    }
+
+    #[test]
+    fn steer_flags_the_in_flight_entry_and_allows_waiting_entry_to_run() {
+        // A Background entry is in flight; a Foreground entry arrives later and
+        // waits. Steering the in-flight entry flags it so its loop stops, and the
+        // waiting entry runs at the next boundary.
+        //
+        // The low-priority entry must be in flight first; `begin_in_flight` always
+        // promotes the highest-priority waiting entry, so a Foreground entry cannot
+        // be left waiting behind a Background one unless the Background entry was
+        // already running when the Foreground entry arrived.
+        let queue = RequestQueue::new(10);
+        let (background, _) = queue.enqueue(Priority::Background, "running").unwrap();
+
+        queue.begin_in_flight().unwrap();
+        let in_flight = queue
+            .in_flight_entry
+            .lock()
+            .expect("queue in-flight-entry lock poisoned")
+            .clone()
+            .expect("an entry should be in flight");
+        assert_eq!(in_flight.id, background.id);
+
+        // The higher-priority Foreground entry arrives after the Background entry is
+        // already in flight, so it must wait.
+        let (foreground, _) = queue.enqueue(Priority::Foreground, "steering").unwrap();
+        assert_eq!(queue.len(), 2, "the waiting entry is still queued");
+
+        assert!(queue.steer());
+        assert!(
+            background.cancel.is_cancelled(),
+            "steer must flag the running entry"
+        );
+
+        // Releasing the slot promotes the waiting Foreground entry next.
+        queue.end_in_flight();
+        queue.begin_in_flight().unwrap();
+        let promoted = queue
+            .in_flight_entry
+            .lock()
+            .expect("queue in-flight-entry lock poisoned")
+            .clone()
+            .expect("the waiting entry should be promoted");
+        assert_eq!(promoted.id, foreground.id);
+        queue.end_in_flight();
+    }
+
+    #[test]
+    fn steer_returns_false_when_nothing_is_in_flight() {
+        let queue = RequestQueue::new(10);
+        assert!(!queue.steer());
     }
 }

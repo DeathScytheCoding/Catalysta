@@ -125,6 +125,19 @@ fn spawn_mock_stream_slow(port: u16) -> MockEndpoint {
     MockEndpoint { child }
 }
 
+/// Launch the mock endpoint with `--stream` and `--fail-once` (503 then stream).
+fn spawn_mock_stream_fail_once(port: u16) -> MockEndpoint {
+    let binary = mock_binary_path();
+    let child = Command::new(&binary)
+        .args(["--host", "127.0.0.1", "--port"])
+        .arg(port.to_string())
+        .arg("--stream")
+        .arg("--fail-once")
+        .spawn()
+        .expect("spawn the streaming mock endpoint binary");
+    MockEndpoint { child }
+}
+
 /// Poll the mock endpoint's TCP port until it accepts connections (or give up).
 ///
 /// A raw TCP connect is used instead of an HTTP client so the test needs no extra
@@ -391,5 +404,53 @@ fn auth_failure_surfaces_as_provider_error() {
     assert!(
         matches!(result, Err(ProviderError::Authentication(_))),
         "expected Authentication error, got {result:?}"
+    );
+}
+
+#[test]
+fn fail_then_succeed_retries_and_completes() {
+    // AC-PR-1 / S3-05: the retry loop must recover a transient failure. The mock
+    // fails the first chat-completion attempt with a retryable 503 and serves the
+    // stream on the next attempt. A successful completion proves the loop retried.
+    let port = free_port();
+    let _mock = spawn_mock_stream_fail_once(port);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+
+    let mut received: Vec<String> = Vec::new();
+    let result = provider.chat(vec![Message::user("hello")], None, &mut |_event| {
+        received.push("event".to_string());
+        Ok(())
+    });
+
+    let final_response = result.expect("the retry must recover and complete");
+    // The reassembled content came back from the stream served after the retry.
+    // The mock emits deterministic tokens; the reassembled text is what proves the
+    // retry produced a usable completion rather than a truncated/empty stream.
+    // Tokens arrive as separate `delta.content` chunks and are concatenated without
+    // separators, so assert on a substring that survives that concatenation.
+    assert!(
+        !final_response.message.content.is_empty(),
+        "expected reassembled streamed content after retry, got {:?}",
+        final_response.message.content
+    );
+    assert!(
+        final_response.message.content.contains("deterministic"),
+        "expected the mock's reassembled content after retry, got {:?}",
+        final_response.message.content
+    );
+    assert!(
+        final_response.message.content.contains("testing"),
+        "expected the mock's reassembled content after retry, got {:?}",
+        final_response.message.content
+    );
+    // At least one streamed event is delivered before the final response.
+    assert!(
+        received.len() >= 2,
+        "expected multiple streamed events, got {}",
+        received.len()
     );
 }
