@@ -18,8 +18,8 @@
 //! so the [`crate::provider::traits::Provider`] trait stays object-safe.
 
 use anyhow::Result;
-use rand::RngCore;
 use futures_util::stream::StreamExt;
+use rand::RngCore;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -228,6 +228,19 @@ impl OpenAiCompatibleProvider {
         cancel: Option<CancellationHandle>,
         on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
     ) -> Result<NormalizedResponse, ProviderError> {
+        // Diagnostic: record how the endpoint actually answered so a non-SSE or
+        // error body can be distinguished from a malformed SSE line.
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .map(|value| value.to_str().unwrap_or_default())
+            .unwrap_or_default();
+        tracing::debug!(
+            status = %status,
+            content_type = %content_type,
+            "consuming chat stream"
+        );
         let mut stream = response.bytes_stream();
         let mut parser = SseParser::new();
         let mut state = ChatStreamState::default();
@@ -453,10 +466,17 @@ fn parse_chunk(
     let chunk: ChatChunk = match serde_json::from_str(payload) {
         Ok(chunk) => chunk,
         Err(e) => {
+            // Diagnostic: expose the offending payload so a non-JSON line (SSE
+            // comment/heartbeat, `event:`/`id:` field, or a non-SSE error body)
+            // can be distinguished from a genuinely malformed chunk.
+            tracing::debug!(
+                payload = %format!("{payload:?}"),
+                "failed to parse chat chunk: {e}"
+            );
             return Err(ProviderError::Other {
                 status_code: None,
                 message: format!("failed to parse chat chunk: {e}"),
-            })
+            });
         }
     };
     // The streaming contract carries incremental content inside `choices[0]`.
@@ -482,7 +502,10 @@ fn parse_chunk(
 fn should_retry_status(status: StatusCode) -> bool {
     matches!(
         status,
-        StatusCode::TOO_MANY_REQUESTS | StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
+        StatusCode::TOO_MANY_REQUESTS
+            | StatusCode::BAD_GATEWAY
+            | StatusCode::SERVICE_UNAVAILABLE
+            | StatusCode::GATEWAY_TIMEOUT
     )
 }
 
@@ -508,7 +531,11 @@ fn retry_delay(retry_after: Option<u64>, attempt: u32) -> Duration {
 
 /// Read the `Retry-After` header (seconds form) from a response.
 fn retry_after_header(response: &reqwest::Response) -> Option<u64> {
-    let value = response.headers().get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
+    let value = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?;
     value.parse::<u64>().ok()
 }
 
@@ -591,7 +618,10 @@ mod tests {
     #[test]
     fn url_building_normalizes_trailing_slash() {
         let provider = OpenAiCompatibleProvider::new(test_profile("p1"));
-        assert_eq!(provider.chat_url(), "http://localhost:8080/v1/chat/completions");
+        assert_eq!(
+            provider.chat_url(),
+            "http://localhost:8080/v1/chat/completions"
+        );
         assert_eq!(provider.models_url(), "http://localhost:8080/v1/models");
     }
 
@@ -614,7 +644,14 @@ mod tests {
         let models = parse_model_list(body);
         assert_eq!(
             models,
-            vec![ModelInfo { id: "gpt-4o".to_string() }, ModelInfo { id: "llama-3".to_string() }]
+            vec![
+                ModelInfo {
+                    id: "gpt-4o".to_string()
+                },
+                ModelInfo {
+                    id: "llama-3".to_string()
+                }
+            ]
         );
     }
 
@@ -650,8 +687,14 @@ mod tests {
         )
         .expect("chunk should parse");
         assert_eq!(state.content, "Hello world");
-        assert!(state.ended, "the stop finish_reason should mark the stream ended");
-        assert!(state.usage.is_some(), "usage should be captured from the final chunk");
+        assert!(
+            state.ended,
+            "the stop finish_reason should mark the stream ended"
+        );
+        assert!(
+            state.usage.is_some(),
+            "usage should be captured from the final chunk"
+        );
     }
 
     #[test]

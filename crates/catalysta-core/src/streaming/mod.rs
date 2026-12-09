@@ -125,11 +125,17 @@ impl SseParser {
         let line = stripped.to_string();
         self.current_line.clear();
 
-        let payload = line
-            .strip_prefix("data:")
-            .unwrap_or(&line)
-            .trim()
-            .to_string();
+        // A comment / keep-alive line begins with `:` and carries no event; the
+        // client ignores it entirely (SSE spec). These are commonly sent as
+        // heartbeats by LLM endpoints and must not be parsed as data.
+        if line.starts_with(':') {
+            return None;
+        }
+
+        // Only `data:` fields carry a payload. The SSE spec defines `event:`,
+        // `id:`, and `retry:` control fields as well; unknown fields (and any
+        // line without a recognized field name) are ignored.
+        let payload = line.strip_prefix("data:")?.trim().to_string();
 
         if payload == DONE_SENTINEL {
             return Some(SseEvent::Done);
@@ -228,6 +234,35 @@ mod tests {
         let mut parser = SseParser::new();
         let events = drain(&mut parser, b"\ndata: kept\n");
         assert_eq!(events, vec![SseEvent::Data("kept".to_string())]);
+    }
+
+    #[test]
+    fn ignores_comment_keep_alive_lines() {
+        let mut parser = SseParser::new();
+        // A leading comment, a mid-stream comment, and a trailing comment must
+        // all be ignored; only the real data line survives.
+        let events = drain(&mut parser, b": keep-alive\ndata: hello\n: heartbeat\n");
+        assert_eq!(events, vec![SseEvent::Data("hello".to_string())]);
+    }
+
+    #[test]
+    fn ignores_non_data_field_lines() {
+        let mut parser = SseParser::new();
+        // `event:`, `id:`, and `retry:` are valid SSE control fields but carry
+        // no payload for this consumer; they must be skipped.
+        let events = drain(
+            &mut parser,
+            b"event: message\nid: 42\nretry: 5000\ndata: kept\n",
+        );
+        assert_eq!(events, vec![SseEvent::Data("kept".to_string())]);
+    }
+
+    #[test]
+    fn ignores_comment_with_no_value() {
+        let mut parser = SseParser::new();
+        // A bare `:` line is still a comment and carries no event.
+        let events = drain(&mut parser, b":\ndata: after\n");
+        assert_eq!(events, vec![SseEvent::Data("after".to_string())]);
     }
 
     #[test]

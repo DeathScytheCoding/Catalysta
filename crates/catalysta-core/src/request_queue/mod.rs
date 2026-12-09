@@ -270,8 +270,7 @@ impl RequestQueue {
         *self
             .in_flight
             .lock()
-            .expect("queue in-flight lock poisoned")
-            = 0;
+            .expect("queue in-flight lock poisoned") = 0;
     }
 
     /// Cancel the entry currently in flight, if any, so a waiting request is
