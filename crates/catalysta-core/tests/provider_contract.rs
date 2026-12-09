@@ -350,6 +350,29 @@ fn streamed_chat_reassembles_tokens_in_order_and_parses_usage() {
 }
 
 #[test]
+fn streamed_chat_ignores_sse_comments_and_non_data_fields() {
+    // K-017: the mock interleaves `:` comments and `event:`/`id:`/`retry:` fields
+    // with the data lines, as real endpoints do. They must not corrupt the stream.
+    let port = free_port();
+    let _mock = spawn_mock_stream(port);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+
+    let response = provider
+        .chat(vec![Message::user("hello")], None, &mut |_event| Ok(()))
+        .expect("comment and field lines must be ignored, not parsed as data");
+
+    assert_eq!(
+        response.message.content,
+        catalysta_mock::STREAM_WORDS.concat()
+    );
+    assert_eq!(response.usage.total_tokens, 20);
+}
+
+#[test]
 fn streamed_chat_is_cancellable_before_completion() {
     // AC-PR-1: cancellation returns sub-second; with `--slow` tokens trickle out
     // and cancelling mid-stream must interrupt the provider quickly.

@@ -82,7 +82,7 @@ pub fn model_detail_body(id: &str) -> String {
 pub const MOCK_COMPLETION_CONTEXT_WINDOW: u32 = MOCK_CONTEXT_WINDOW;
 
 /// A single streamed delta used by [`chat_completion_stream_body`].
-const STREAM_WORDS: &[&str] = &[
+pub const STREAM_WORDS: &[&str] = &[
     "This",
     "is",
     "a",
@@ -138,9 +138,36 @@ pub fn chat_completion_body(prompt_tokens: u32, completion_tokens: u32) -> Strin
 /// The final chunk carries the `usage` block and a `finish_reason` so the
 /// provider's usage parsing and reasoning separation can be exercised from a
 /// single deterministic source.
+///
+/// Real endpoints interleave non-data SSE lines with the payload, so the body
+/// also carries a leading comment, a `retry:` field, per-chunk `event:`/`id:`
+/// fields, and a mid-stream comment heartbeat (K-017). A conforming consumer
+/// must ignore all of them.
 pub fn chat_completion_stream_body() -> String {
     let mut out = String::new();
-    for word in STREAM_WORDS {
+    out.push_str(
+        ": keep-alive
+",
+    );
+    out.push_str(
+        "retry: 5000
+",
+    );
+    for (index, word) in STREAM_WORDS.iter().enumerate() {
+        if index == STREAM_WORDS.len() / 2 {
+            out.push_str(
+                ": heartbeat
+",
+            );
+        }
+        out.push_str(
+            "event: message
+",
+        );
+        out.push_str(&format!(
+            "id: {index}
+"
+        ));
         let chunk = serde_json::json!({
             "id": "chatcmpl-mock",
             "object": "chat.completion.chunk",
@@ -229,6 +256,18 @@ mod tests {
             STREAM_WORDS.len() + 1,
             "tokens plus the usage chunk"
         );
+    }
+
+    #[test]
+    fn stream_body_includes_comment_and_field_lines() {
+        let body = chat_completion_stream_body();
+        assert!(body.lines().any(|line| line.starts_with(':')));
+        for field in ["event: ", "id: ", "retry: "] {
+            assert!(
+                body.lines().any(|line| line.starts_with(field)),
+                "missing {field:?} lines"
+            );
+        }
     }
 
     #[test]
