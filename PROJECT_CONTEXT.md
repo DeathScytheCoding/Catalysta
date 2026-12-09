@@ -29,8 +29,9 @@ scrum-style Backlog/Sprint/Task views over project memory.
 
 **Phase 0 = Foundation** (Sprint 1 + Sprint 2) is Done and committed.
 
-**Phase 1 = streaming chat** (Sprint 3) is implemented and committed on `feature/sprint-3`
-(`0e76406`); it is not on `main` yet (`main` is at the Sprint 1 merge, `a2ee2a1`). The ledger, token estimation, and preflight
+**Phase 1 = streaming chat** (Sprint 3) is implemented and committed on `feature/sprint-3`. Close-out
+work finished 2026-12-09 (S3-12–S3-15, S3-17) and is in [PR 4](https://github.com/DeathScytheCoding/Catalysta/pull/4)
+to `main`; it is not merged yet. S3-16 (live smoke AC-PR-2) is still open. The ledger, token estimation, and preflight
 guard that the old plan counted as Phase 1 are now **Phase 2 / Sprint 4**.
 
 **Sprint 4 is planned but NOT authorized and NOT started** (`CLAUDE.md`: do not start Sprint 4 work;
@@ -126,6 +127,10 @@ Previously reported "70 tests"; the count grew as S3-06/07 added retry/cancellat
 
 ## Pitfalls & Workarounds
 
+**Toolchain is pinned to `1.100.1` (msvc host)** in `rust-toolchain.toml`; rustup installs it on first
+use, and plain `cargo` from Git Bash worked on 2026-12-09. Bump the pin deliberately, then re-run
+`cargo fmt` and clippy.
+
 **Rust gnu toolchain breaks `cargo test` on Windows (permanent):** the `stable-...-gnu`
 toolchain's `dlltool.exe` fails with `CreateProcess` and its bundled `gcc.exe` can't compile C,
 so `windows-sys`/`getrandom`/`parking_lot_core` build scripts fail.
@@ -157,6 +162,10 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
   core's snake_case `NormalizedResponse`/`Usage` (`prompt_tokens`, `completion_tokens`,
   `total_tokens`), so `ChatUsage` in `settings.ts` must declare snake_case fields. Using camelCase
   (`promptTokens`) made `payload.usage` undefined at runtime and broke the context meter.
+- **Resume restores `user` and `assistant` events.** `chat` persists the new user turn before queueing
+  and the completed assistant turn after streaming; `reconstructMessages` reads both kinds.
+- **A locked `target/debug/incremental/` dir can fail `cargo test`** with "Access is denied (os error 5)"
+  on Windows; retrying after the lock clears worked.
 - **`chat_resume`'s `Event[]` IS camelCase.** Unlike event payloads, `chat_resume` is a command
   *return*, so its `Event` fields are camelCased (`createdAt`, etc.). The frontend `reconstructMessages`
   reads `payload.role`/`payload.content` from the generic `Event.payload` (raw JSON), which is unaffected.
@@ -173,12 +182,17 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Next agent action: Sprint 3 close-out** (`docs/DYNAMIC-SCRUM.md` §7a.1, tasks S3-12–S3-18), when the
-PO authorizes it. Sprint 3 was reopened on 2026-12-09: it was never merged to `main` (no PR exists for
-`feature/sprint-3`), and a gate re-run found `cargo fmt --check` and `clippy` failing (K-018) although all
-93 Rust tests pass. Close-out covers the uncommitted SSE fix, formatting plus a pinned toolchain, mock SSE
-fidelity (K-017), persisting user messages (K-015 minimal fix), the live smoke test AC-PR-2, and a PR to
-`main`. **Sprint 4 comes after the close-out** and still needs explicit authorization.
+**Sprint 3 close-out is done except two items** (`docs/DYNAMIC-SCRUM.md` §7a.1):
+- **S3-16:** run and record the live smoke test AC-PR-2 (chat, tool-call round trip, cancel) on a real
+  server. No server was reachable on 2026-12-09 (nothing on `127.0.0.1:1234`), so it was not run.
+- **S3-18:** merge PR 4 (`feature/sprint-3` → `main`; the PO merges), then retarget PR 3 to `main`.
+
+Done 2026-12-09: SSE parser fix committed (comments and `event:`/`id:`/`retry:` ignored, stream
+diagnostics at `debug!`); `cargo fmt` applied and `rust-toolchain.toml` pinned to `1.100.1` (K-018);
+mock now emits comment/field lines and a contract test streams them (K-017); user messages persisted
+as `user` events and resume restores both roles in order via `conversation::history` (K-015 minimal
+fix). Gates: fmt and clippy clean, 97 Rust tests, frontend typecheck/lint/format/test (13)/build green.
+**Sprint 4 comes after the close-out** and still needs explicit authorization.
 
 **PO decisions recorded 2026-12-09 (D-026):** only project memory waits for EXP-1; EXP-1 analysis is
 paired, Arm D is required, the baseline is the better of A and D, and the decision-rule gaps are closed;
@@ -196,18 +210,7 @@ real API key before K-009 is resolved; stage/commit/push unless asked.
 **Re-launch the app to inspect:** from `apps/desktop/src-tauri/`, run
 `node ..\..\frontend\node_modules\@tauri-apps\cli\tauri.js dev` (cargo on PATH); open the chat UI.
 
-## Git Status (dirty)
+## Git Status
 
-Branch `docs/rescope-context-first` (PR 3), based on `feature/sprint-3` (`0e76406`). The rescope is
-committed as `00125c1`. Uncommitted:
-
-- **Not part of the rescope, left untouched:** `crates/catalysta-core/src/provider/openai.rs` and
-  `crates/catalysta-core/src/streaming/mod.rs`. Appears to be SSE hardening plus diagnostics: the SSE
-  parser now ignores `:` comment/keep-alive lines and non-`data:` fields (`event:`, `id:`, `retry:`)
-  and has three new unit tests; `openai.rs` adds two `tracing::warn!` diagnostics (response status and
-  content type on every stream open, and the offending payload on a chunk-parse failure). The project
-  docs do not record what live-endpoint failure motivated it. The new tests have not been run in this
-  session, and the per-stream `warn!` looks like temporary debugging noise that should be demoted or
-  removed before committing.
-- **Untracked:** `CLAUDE.md` (project instructions).
-- **Plan review and PO decision docs (2026-12-09):** committed to `docs/rescope-context-first` (PR 3).
+Branch `feature/sprint-3`, clean and pushed, with PR 4 open to `main`. PR 3 (the rescope docs) was
+merged into `feature/sprint-3` and still needs retargeting once PR 4 merges. `CLAUDE.md` is committed.
