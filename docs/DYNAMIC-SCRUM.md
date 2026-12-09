@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | Product | Catalysta (working name; confirm branding separately) |
-| Source of truth | `MASTER-SPEC.md` — v3.0 (context-first MVP re-scope), 2026-12-09 |
+| Source of truth | `MASTER-SPEC.md` — v3.1 (context-first MVP re-scope plus plan-review corrections), 2026-12-09 |
 | Document role | Living Scrum planning and execution record; subordinate to `MASTER-SPEC.md` |
-| Current state | Pre-MVP. Sprints 1–3 Done (Sprint 3 / Phase 1 streaming chat and request queue delivered 2026-12-01; the 82-Rust-test and frontend-gate results recorded then are not re-verified here). **Re-scoped 2026-12-09 (spec v3.0, Decisions D-019):** the MVP is now chat with tool calling, an embedded IDE surface, Git tools, context folding/truncation (the differentiator), and project memory. Orchestration/subagents, the full knowledge base, and mobile/remote supervision are **Deferred**, not deleted. Sprint 4 (ledger, preflight guard, keyring) is planned but remains **gated on explicit Product Owner authorization; no Sprint 4 work has started.** An early validation experiment (EXP-1, end of Sprint 7) gates Sprints 8+. |
+| Current state | Pre-MVP. Sprints 1–2 Done. Sprint 3 (Phase 1 streaming chat and request queue, delivered 2026-12-01) is **reopened for close-out** (§7a.1): it is not merged to `main`, and on 2026-12-09 its tests passed but `fmt --check` and `clippy` failed. **Re-scoped 2026-12-09 (spec v3.0, Decisions D-019):** the MVP is now chat with tool calling, an embedded IDE surface, Git tools, context folding/truncation (the differentiator), and project memory. Orchestration/subagents, the full knowledge base, and mobile/remote supervision are **Deferred**, not deleted. Sprint 4 (ledger, preflight guard, keyring) is planned but remains **gated on explicit Product Owner authorization; no Sprint 4 work has started.** An early validation experiment (EXP-1, end of Sprint 7) gates Sprints 8+. **Plan review 2026-12-09 (D-025):** pre-gate work re-sequenced so the EXP-1 harness and Arm R pilot start in Sprints 5–6; PB-022 and PB-024 split; Sprint 4 scope now includes moving chat state into the core. **PO decisions 2026-12-09 (D-026):** only project memory waits for EXP-1; EXP-1 analysis paired, Arm D required, rule gaps closed; path confinement in PB-015; one decision log. Still open: Q-016 (what EXP-1 tests) and Q-009 (second model), plus the older Q-004, Q-006–Q-008. |
 | Product Owner | User |
 | Scrum Master | To be assigned / agent may facilitate Scrum practices |
 | Developers | User and coding agent(s), as assigned |
@@ -60,7 +60,7 @@ This document uses Scrum terminology, with a practical lightweight process for a
 5. Do not mark a PBI Done merely because code was written. Its acceptance criteria, tests, documentation, and integration requirements must be met.
 6. Keep estimates honest. Re-estimate when discovery materially changes the work; do not manipulate estimates to make progress appear better.
 7. The agent must inspect the repository, existing documentation, and current Git state before implementation. Do not assume the repository is empty or overwrite existing work.
-8. Agents may inspect Git status, diffs, and history but MUST NOT stage or commit changes. The user controls staging and commits.
+8. Agents may inspect Git status, diffs, and history. They stage, commit, or push only when the user asks, never directly to `main`; changes reach `main` only through a pull request (`CLAUDE.md`).
 9. Ask the Product Owner only when a decision materially affects product scope, user experience, security, or an unresolved specification question. Otherwise choose the simplest compliant option, record the assumption, and continue.
 10. All implementation work must preserve the architecture boundaries in `MASTER-SPEC.md` §3. In particular, the Rust core owns application state and agent/tool loops; the frontend is a view; every model request must use the common request pipeline and preflight guard.
 
@@ -88,7 +88,7 @@ A PBI is Done only when all applicable conditions are true:
 - Security, permissions, path scoping, and provenance requirements are respected where applicable.
 - User-facing behavior and failure states are understandable.
 - Relevant documentation and this Scrum document are updated.
-- The change is integrated into the working branch / project state, but **not staged or committed by an agent**.
+- The change is integrated into the working branch, and reaches `main` only through a pull request; an agent commits only when the user asks.
 - The Product Owner can inspect or demonstrate the result.
 
 For cross-cutting infrastructure, also verify that interfaces remain testable independently of the UI and that state changes are represented by persisted, ordered events where required.
@@ -103,62 +103,65 @@ The backlog is ordered by a combination of product value, architectural dependen
 
 ### 5.1 Ordered Product Backlog
 
-> **Re-sequenced 2026-12-09** around the context ledger, folding, the EXP-1 validation experiment, project memory, then IDE/Git (`MASTER-SPEC.md` §7). The `Target` column is indicative; Sprints 8+ are re-planned after the EXP-1 gate. Estimates for retained PBIs are unchanged except where marked *re-scoped*; all estimates remain provisional.
+> **Re-sequenced 2026-12-09** around the context ledger, folding, the EXP-1 validation experiment, project memory, then IDE/Git (`MASTER-SPEC.md` §7). The `Target` column is indicative; Sprints 8+ are re-planned after the EXP-1 gate, which since D-026 blocks only project memory. Estimates for retained PBIs are unchanged except where marked *re-scoped*; all estimates remain provisional.
 
 | Order | ID | Epic / Product Backlog Item | Priority | Estimate | Status | Target | Requirement traceability |
 |---:|---|---|---|---:|---|---|---|
-| 1 | PB-001 | Establish repository/workspace structure and a buildable Windows-first Tauri + React/TypeScript + Rust application shell | P0 | 5 | Done | S1 | Phase 0; ARCH-1–5; D2 |
+| 1 | PB-001 | Establish repository/workspace structure and a buildable Windows-first Tauri + React/TypeScript + Rust application shell | P0 | 5 | Done | S1 | Phase 0; ARCH-1–5; PD-02 |
 | 2 | PB-002 | Define the UI-agnostic Rust core command/event contract and Tauri IPC adapter boundary | P0 | 8 | Done | S1 | ARCH-1–5 |
 | 3 | PB-003 | Implement append-only, sequence-numbered, persisted event log from the first milestone | P0 | 8 | Done | S1 | ARCH-3; DA-3 |
-| 4 | PB-004 | Add SQLite persistence foundation, WAL configuration, migrations, and persistence trait | P0 | 8 | Done | S1 | DA-1; D12 |
+| 4 | PB-004 | Add SQLite persistence foundation, WAL configuration, migrations, and persistence trait | P0 | 8 | Done | S1 | DA-1; PD-12 |
 | 5 | PB-005 | Add structured logging, diagnostics foundation, and secret-redaction conventions | P0 | 3 | Done | S1 | NF-4; DA-5 |
 | 6 | PB-006 | Add persisted application settings framework and initial settings model | P0 | 5 | Done | S2 | Phase 0; §4.10 |
 | 7 | PB-007 | Implement provider abstraction and OpenAI-compatible endpoint connectivity / ping | P0 | 8 | Done | S2 | PR-1–3; Phase 0 |
 | 8 | PB-008 | Build deterministic OpenAI-compatible mock endpoint for provider and context tests | P0 | 8 | Done | S2 | TI-1 |
 | 9 | PB-009 | Implement normalized internal message, response, usage, and tool-call data model | P0 | 8 | Done | S2 | PR-3; TL-1 |
 | 10 | PB-010 | Implement streaming OpenAI-compatible chat transport, cancellation, error mapping, and retries | P0 | 13 | Done | S3 | PR-1; PR-8; AC-PR-1 |
-| 11 | PB-011 | Implement immutable context ledger and computed working-context view | P0 | 13 | Backlog | S4 | CX-1–3; DA-1 |
-| 12 | PB-012 | Implement token estimation, output/reasoning reservation, calibration model, and request preflight guard | P0 | 13 | Backlog | S4 | CX-6; CX-8; PR-12; AC-CX-1 |
+| 11 | PB-011 | Implement immutable context ledger and computed working-context view. *Includes (plan review 2026-12-09):* move conversation state from the frontend into the core, persist user messages (today only assistant turns are saved, K-015), route the existing Sprint 3 chat path through the ledger, and define how the ledger relates to the event log. Estimate to be revisited at Sprint 4 planning | P0 | 13 | Backlog | S4 | CX-1–3; DA-1; ARCH-2; CH-4 |
+| 12 | PB-012 | Implement token estimation, output/reasoning reservation, calibration model, and request preflight guard (single invariant `estimate ≤ InputBudget`); request streamed usage (`stream_options.include_usage`) and handle servers that send none (K-016) | P0 | 13 | Backlog | S4 | CX-6; CX-8; PR-10; PR-12; AC-CX-1 |
 | 13 | PB-013 | Implement serialized request queue and priority policy for foreground / summarization / folding requests | P0 | 8 | Done | S3 | ARCH-7; PR-9 |
-| 14 | PB-014 | Build basic chat UI with streaming output, context meter, cancellation, and persisted conversation resume | P0 | 13 | Done | S3 | CH-1; CH-3; CH-4; CH-6 |
+| 14 | PB-014 | Build basic chat UI with streaming output, context meter, cancellation, and persisted conversation resume. *Note (2026-12-09):* resume restores assistant turns only; user messages are not persisted (K-015, fixed under PB-011) | P0 | 13 | Done | S3 | CH-1; CH-3; CH-4; CH-6 |
 | 15 | PB-042 | **New.** Integrate the OS credential store (`keyring`) for provider API keys; resolves K-009. Prerequisite before any real API key is used | P0 | 3 | Backlog | S4 | DA-5; §3.4; D-015; K-009 |
-| 16 | PB-015 | Implement tool registry, built-in workspace tools (read/search/edit/run), structured results, output caps, and tool execution lifecycle | P0 | 13 | Backlog | S5 | TL-1–6; CX-5a |
-| 17 | PB-024 | Implement direct-mode agent tool loop and safe chat/tool rendering (headless loop first; EXP-1 depends on it) | P0 | 13 | Backlog | S5 | TL-*; CH-7; PI-8 |
-| 18 | PB-020 | Implement context ingestion caps, deduplication, stale/reasoning/retry truncation, and explicit release | P0 | 13 | Backlog | S6 | CX-5–5c |
-| 19 | PB-021 | Implement branch lifecycle, harness segmentation, validated structured summaries, folding, and reversible recall. *Re-scoped:* no Manager review and no subagent/escalation branch sources | P0 | 13 | Backlog | S6 | CX-3–4e; OCM §6.2, §9.4, §11 |
-| 20 | PB-022 | Implement pressure ladder, budgeting and context assembly, last-resort compaction with rollback, and the basic context inspector. *Re-scoped (was 13):* task checkpoints, task revisions, and task/worker/queue visibility removed | P0 | 8 | Backlog | S7 | CX-6–7; CX-11–12; OCM §9 |
-| 21 | PB-043 | **New.** Build the EXP-1 headless harness: disposable-repo runner, arms A–C (D, R SHOULD), metrics M1–M10, mock-endpoint dry run | P0 | 8 | Backlog | S7 | §6.10; TI-10 |
-| 22 | PB-044 | **New.** Run EXP-1 on the reference models, analyze against `AC-EX-*`, write `docs/experiments/exp-1-results.md`, and log the gate decision | P0 | 5 | Backlog | S7 | §6.10; D26 |
-| | | **EXP-1 GATE: Sprints 8+ are re-planned from its decision (GO-FULL / GO-TRUNCATION-FIRST / ITERATE / NO-GO)** | | | | | |
-| 23 | PB-035 | Implement the project memory store: typed entries, status vocabularies, links, provenance, append-only revisions, SQLite schema with forward migrations, and the scrum-compatible schema fixture. *Re-scoped* from "persistent knowledge records + task checkpoints" | P0 | 8 | Backlog | S8 | MEM-1–6, MEM-10, MEM-12–15; AC-MEM-1–3, 5–6 |
-| 24 | PB-045 | **New.** Implement memory tools, prompt conventions, context digest, and fold-to-memory promotion | P0 | 8 | Backlog | S8 | MEM-7–9; CX-4e; PI-11; AC-MEM-4 |
-| 25 | PB-016 | Implement permission policy engine, approval UI, workspace trust, protected paths, and path confinement. *Reduced:* the reviewer-subagent auto-approve mode is deferred | P0 | 13 | Backlog | S8 | PM-1–8; PI-2–6; AC-SF-* |
-| 26 | PB-046 | **New.** Build the Project Memory panel: list/filter, detail with links and provenance, edit (revision), create, archive | P1 | 5 | Backlog | S9 | MEM-11 |
-| 27 | PB-017 | Deliver manual-mode workspace on an embedded editor component: CodeMirror spike first, then project open, file explorer, tabs, save, search, and file watching | P0 | 13 | Backlog | S9 | ED-1; ED-3–5; WIN-1–2; §3.5 |
-| 28 | PB-018 | Implement terminal integration with ConPTY, streaming output, cancellation, and command timeouts | P1 | 8 | Backlog | S9 | ED-12–13; AC-ED-5 |
-| 29 | PB-019 | Implement document service, optimistic concurrency, checkpoints, diff view, and file/task revert | P0 | 13 | Backlog | S10 | ED-6, ED-9–10; AC-ED-2/3/6 |
-| 30 | PB-047 | **New.** Implement the `GitService` trait and git CLI backend: status, diff, stage/unstage, commit, branch list/create/switch; read-only model tools | P0 | 8 | Backlog | S10 | GIT-1–2, GIT-4–6; AC-GIT-1–4 |
-| 31 | PB-048 | **New.** Build the Git panel: grouped changes, diff view, commit box, branch switcher | P1 | 5 | Backlog | S10 | GIT-3 |
-| 32 | PB-025 | Implement changed-files panel and agent edit visualization. *Re-scoped (was 13):* per-hunk revert, follow-agent, and review-before-apply are SHOULD | P1 | 8 | Backlog | S11 | ED-7–8, ED-11 |
-| 33 | PB-023 | Implement mode manifests and preliminary Plan / Code / Debug prompts. *Re-scoped (was 8):* Orchestrator prompt deferred | P1 | 5 | Backlog | S11 | SP-1–8 |
-| 34 | PB-029 | Implement crash recovery, interrupted-run handling, and event/context/memory replay | P0 | 13 | Backlog | S11 | ARCH-6; DA-4; AC-RL-1 |
-| 35 | PB-030 | Build synthetic session generator, retention harness, fault injection, and context-tier test suite | P0 | 13 | Backlog | S12 | TI-2–7; AC-CX-* |
-| 36 | PB-031 | Build security injection corpus (including Git and memory payloads) and permission/path-scope regression suite | P0 | 8 | Backlog | S12 | PI-10; AC-SF-* |
-| 37 | PB-032 | Run reference-model validation matrix and record measured provider/model profiles | P1 | 8 | Backlog | S12 | TI-8–9; D19–20 |
-| 38 | PB-033 | Complete performance, 8-hour soak, Windows packaging, documentation, and release hardening | P0 | 13 | Backlog | S13 | NF-*; WIN-5; AC-RL-*; §6.9 |
-| 39 | PB-026 | Implement orchestrator delegation, worker profiles, scoped execution packages, isolated subagent contexts, Manager-reviewed completion, and run state | P3 | 13 | Deferred | Post-MVP | OR-1–8; OCM §4, §5.3 |
-| 40 | PB-027 | Implement loop/stuck detection, escalation report, bounded resolution, task revision tracking, and recovery after interruptions | P3 | 13 | Deferred | Post-MVP | OR-9–14; OCM §5.5, §12.5, §16 |
-| 41 | PB-028 | Implement three-pane orchestrator / subagent / editor layout and run controls | P3 | 8 | Deferred | Post-MVP | OR-14; §8.1 |
-| 42 | PB-037 | Implement structured task, subtask, and todo data model with native task tools, acceptance criteria, and task amendments | P3 | 8 | Deferred | Post-MVP | OCM §5, §5.3, §5.4 |
-| 43 | PB-038 | Implement persistent Manager state and context epochs for reconstructable orchestration continuity | P3 | 8 | Deferred | Post-MVP | OCM §3.3, §9.7, §15.1 |
-| 44 | PB-039 | Implement dependency-aware task scheduling with a dependency graph and sequential execution | P3 | 8 | Deferred | Post-MVP | OCM §7; ARCH-7; PR-9 |
-| 45 | PB-040 | Implement worker profiles, scoped execution packages, and isolated worker execution | P3 | 8 | Deferred | Post-MVP | OCM §4, §5.3 |
-| 46 | PB-041 | Implement explicit user approval, task completion review, task rollover, and task revision tracking | P3 | 8 | Deferred | Post-MVP | OCM §12, §16 |
-| 47 | PB-049 | **New placeholder.** Full persistent knowledge base: semantic/hybrid search, source indexing, historical conversation retrieval, consolidation | P3 | TBD | Deferred | Post-MVP | `MASTER-SPEC.md` §8.3 Phases 8–10; OCM §10 |
-| 48 | PB-050 | **New placeholder.** Multi-agent orchestration umbrella (Manager mode, workers, scheduler, escalation); reinstating it needs a Decisions Log entry | P3 | TBD | Deferred | Post-MVP | `MASTER-SPEC.md` §8.1; OCM |
-| 49 | PB-051 | **New placeholder.** Scrum-style Backlog / Sprint / Task views over project memory (planned v2 layer) | P3 | TBD | Deferred | v2 | `MASTER-SPEC.md` §8.2; MEM-13 |
-| 50 | PB-034 | PWA companion, LAN access, authentication, and remote approvals (mobile / remote agent supervision) | P3 | TBD | Deferred | Post-MVP | Post-MVP Phase 7 |
-| 51 | PB-036 | Anthropic provider, per-subagent model selection, MCP, concurrent subagents, LSP/debugger, and other later extensions | P3 | TBD | Deferred | Post-MVP | `MASTER-SPEC.md` §8 |
+| 16 | PB-015 | Implement tool registry, built-in workspace tools (read/search/edit/run), structured results, output caps, and tool execution lifecycle. *Includes (D-026):* path canonicalization and confinement to the workspace root (`PI-6`, moved from PB-016); re-estimate at Sprint 5 planning | P0 | 13 | Backlog | S5 | TL-1–6; CX-5a; PI-6 |
+| 17 | PB-024 | Implement the direct-mode agent tool loop, headless (the EXP-1 runner depends on it), with per-run autonomy limits. *Re-scoped (was 13):* chat tool-call rendering split out to PB-053 | P0 | 8 | Backlog | S5 | TL-*; PM-7 |
+| 18 | PB-043 | **New.** Build the EXP-1 headless harness: disposable-repo runner, metrics M1–M10, mock-endpoint dry run. Arms are added as their features land (R first, then A, B, C; D SHOULD). *Moved earlier (was S7)* so the Arm R pilot can start | P0 | 8 | Backlog | S5 | §6.10; TI-10 |
+| 19 | PB-020 | Implement context ingestion caps, deduplication, stale/reasoning/retry truncation, and explicit release | P0 | 13 | Backlog | S6 | CX-5–5c |
+| 20 | PB-022 | Implement pressure ladder, budgeting and context assembly, and last-resort compaction with rollback. *Re-scoped (was 8; 13 before the rescope):* the inspector UI is split out to PB-052. *Moved earlier (was S7):* Arm A needs compaction | P0 | 5 | Backlog | S6 | CX-6–7; CX-11; OCM §9 |
+| 21 | PB-054 | **New.** EXP-1 pilot: Arm R runs to keep only tasks the model can solve, measure wall-clock cost per run, and freeze the repository, commit, and task set | P0 | 3 | Backlog | S6 | §6.10; Q-004; R-009 |
+| 22 | PB-021 | Implement branch lifecycle, harness segmentation, validated structured summaries, folding, and reversible recall. *Re-scoped:* no Manager review and no subagent/escalation branch sources | P0 | 13 | Backlog | S7 | CX-3–4e; OCM §6.2, §9.4, §11 |
+| 23 | PB-044 | **New.** Run EXP-1 on the reference models, analyze against `AC-EX-*`, write `docs/experiments/exp-1-results.md`, and log the gate decision | P0 | 5 | Backlog | S7 | §6.10; D-022 |
+| | | **EXP-1 GATE (GO-FULL / GO-TRUNCATION-FIRST / ITERATE / NO-GO): only project memory (PB-035, PB-045, PB-046) waits for it (D-026). Everything below may proceed while the experiment runs** | | | | | |
+| 24 | PB-035 | Implement the project memory store: typed entries, status vocabularies, links, provenance, append-only revisions, SQLite schema with forward migrations, and the scrum-compatible schema fixture. *Re-scoped* from "persistent knowledge records + task checkpoints" | P0 | 8 | Backlog | S8 | MEM-1–6, MEM-10, MEM-12–15; AC-MEM-1–3, 5–6 |
+| 25 | PB-045 | **New.** Implement memory tools, prompt conventions, context digest, and fold-to-memory promotion | P0 | 8 | Backlog | S8 | MEM-7–9; CX-4e; PI-11; AC-MEM-4 |
+| 26 | PB-016 | Implement permission policy engine, approval UI, workspace trust, protected paths, and path confinement. *Reduced:* the reviewer-subagent auto-approve mode is deferred. Path canonicalization and workspace confinement moved to PB-015 (D-026); protected paths stay here | P0 | 13 | Backlog | S8 | PM-1–8; PI-2–6; AC-SF-* |
+| 27 | PB-053 | **New (split from PB-024).** Chat tool-call display and safe rendering: collapsible tool calls and results, sanitized markdown, no remote resources, Unicode tricks flagged | P0 | 5 | Backlog | S8 | CH-1; CH-7; PI-8; AC-SF-4 |
+| 28 | PB-046 | **New.** Build the Project Memory panel: list/filter, detail with links and provenance, edit (revision), create, archive | P1 | 5 | Backlog | S9 | MEM-11 |
+| 29 | PB-017 | Deliver manual-mode workspace on an embedded editor component: CodeMirror spike first, then project open, file explorer, tabs, save, search, and file watching | P0 | 13 | Backlog | S9 | ED-1; ED-3–5; WIN-1–2; §3.5 |
+| 30 | PB-018 | Implement terminal integration with ConPTY, streaming output, cancellation, and command timeouts | P1 | 8 | Backlog | S9 | ED-12–13; AC-ED-5 |
+| 31 | PB-052 | **New (split from PB-022).** Basic context inspector UI: usage bar by category, item list with states and token counts, operations timeline, pin/fold/drop/recall controls | P1 | 3 | Backlog | S9 | CX-12; CH-6 |
+| 32 | PB-019 | Implement document service, optimistic concurrency, checkpoints, diff view, and file/task revert | P0 | 13 | Backlog | S10 | ED-6, ED-9–10; AC-ED-2/3/6 |
+| 33 | PB-047 | **New.** Implement the `GitService` trait and git CLI backend: status, diff, stage/unstage, commit, branch list/create/switch; read-only model tools | P0 | 8 | Backlog | S10 | GIT-1–2, GIT-4–6; AC-GIT-1–4 |
+| 34 | PB-048 | **New.** Build the Git panel: grouped changes, diff view, commit box, branch switcher | P1 | 5 | Backlog | S10 | GIT-3 |
+| 35 | PB-025 | Implement changed-files panel and agent edit visualization. *Re-scoped (was 13):* per-hunk revert, follow-agent, and review-before-apply are SHOULD | P1 | 8 | Backlog | S11 | ED-7–8, ED-11 |
+| 36 | PB-023 | Implement mode manifests and preliminary Plan / Code / Debug prompts. *Re-scoped (was 8):* Orchestrator prompt deferred | P1 | 5 | Backlog | S11 | SP-1–8 |
+| 37 | PB-029 | Implement crash recovery, interrupted-run handling, and event/context/memory replay | P0 | 13 | Backlog | S11 | ARCH-6; DA-4; AC-RL-1 |
+| 38 | PB-030 | Build synthetic session generator, retention harness, fault injection, and context-tier test suite | P0 | 13 | Backlog | S12 | TI-2–7; AC-CX-* |
+| 39 | PB-031 | Build security injection corpus (including Git and memory payloads) and permission/path-scope regression suite | P0 | 8 | Backlog | S12 | PI-10; AC-SF-* |
+| 40 | PB-032 | Run reference-model validation matrix and record measured provider/model profiles, including the project-memory checks (dead-end re-exploration, decision recall after restart; SHOULD, D-026) | P1 | 8 | Backlog | S12 | TI-8–9; PD-19–PD-20 |
+| 41 | PB-033 | Complete performance, 8-hour soak, Windows packaging, documentation, and release hardening | P0 | 13 | Backlog | S13 | NF-*; WIN-5; AC-RL-*; §6.9 |
+| 42 | PB-026 | Implement orchestrator delegation, worker profiles, scoped execution packages, isolated subagent contexts, Manager-reviewed completion, and run state | P3 | 13 | Deferred | Post-MVP | OR-1–8; OCM §4, §5.3 |
+| 43 | PB-027 | Implement loop/stuck detection, escalation report, bounded resolution, task revision tracking, and recovery after interruptions | P3 | 13 | Deferred | Post-MVP | OR-9–14; OCM §5.5, §12.5, §16 |
+| 44 | PB-028 | Implement three-pane orchestrator / subagent / editor layout and run controls | P3 | 8 | Deferred | Post-MVP | OR-14; §8.1 |
+| 45 | PB-037 | Implement structured task, subtask, and todo data model with native task tools, acceptance criteria, and task amendments | P3 | 8 | Deferred | Post-MVP | OCM §5, §5.3, §5.4 |
+| 46 | PB-038 | Implement persistent Manager state and context epochs for reconstructable orchestration continuity | P3 | 8 | Deferred | Post-MVP | OCM §3.3, §9.7, §15.1 |
+| 47 | PB-039 | Implement dependency-aware task scheduling with a dependency graph and sequential execution | P3 | 8 | Deferred | Post-MVP | OCM §7; ARCH-7; PR-9 |
+| 48 | PB-040 | Implement worker profiles, scoped execution packages, and isolated worker execution | P3 | 8 | Deferred | Post-MVP | OCM §4, §5.3 |
+| 49 | PB-041 | Implement explicit user approval, task completion review, task rollover, and task revision tracking | P3 | 8 | Deferred | Post-MVP | OCM §12, §16 |
+| 50 | PB-049 | **New placeholder.** Full persistent knowledge base: semantic/hybrid search, source indexing, historical conversation retrieval, consolidation | P3 | TBD | Deferred | Post-MVP | `MASTER-SPEC.md` §8.3 Phases 8–10; OCM §10 |
+| 51 | PB-050 | **New placeholder.** Multi-agent orchestration umbrella (Manager mode, workers, scheduler, escalation); reinstating it needs a Decisions Log entry | P3 | TBD | Deferred | Post-MVP | `MASTER-SPEC.md` §8.1; OCM |
+| 52 | PB-051 | **New placeholder.** Scrum-style Backlog / Sprint / Task views over project memory (planned v2 layer) | P3 | TBD | Deferred | v2 | `MASTER-SPEC.md` §8.2; MEM-13 |
+| 53 | PB-034 | PWA companion, LAN access, authentication, and remote approvals (mobile / remote agent supervision) | P3 | TBD | Deferred | Post-MVP | Post-MVP Phase 7 |
+| 54 | PB-036 | Anthropic provider, per-subagent model selection, MCP, concurrent subagents, LSP/debugger, and other later extensions | P3 | TBD | Deferred | Post-MVP | `MASTER-SPEC.md` §8 |
 
 ### 5.2 Backlog refinement notes
 
@@ -169,13 +172,13 @@ The backlog is ordered by a combination of product value, architectural dependen
 - Do not defer the append-only event log until later. It is required from the first milestone.
 - Do not implement post-MVP backlog items as part of MVP work.
 - `Deferred` items stay in the backlog with their traceability; reinstating one requires a Decisions Log entry and a spec update. The only orchestration pieces the MVP keeps are those folding needs: the branch lifecycle and mechanical summary validation (PB-021) and per-run autonomy limits (PB-015/PB-024).
-- Sprints 8+ are gated by the EXP-1 decision (`MASTER-SPEC.md` §6.10). Do not start them before `docs/experiments/exp-1-results.md` exists and the decision is in `docs/DECISIONS.md`.
+- Only project memory (PB-035, PB-045, PB-046) is gated by the EXP-1 decision (D-026; `MASTER-SPEC.md` §6.10). Do not start it before `docs/experiments/exp-1-results.md` exists and the decision is in `docs/DECISIONS.md`. Other post-gate items may start while the experiment runs.
 
 ### 5.2a Orchestration & context-management backlog reconciliation (2026-11-30)
 
 > **Superseded 2026-12-09 by §5.2b.** Kept as a dated record. The PB-037–PB-041 items and the expansions of PB-026/PB-027 described here are now **Deferred**.
 
-| The proposed architecture reference `plans/orchestration-and-context-management-plan.md` (OCM) decomposes the target end state for long-running orchestration and context management (Manager Mode, isolated workers, context epochs, dependency-aware scheduling, persistent memory, task/branch lifecycle, and user approval/rollover). The Product Owner confirmed that most of this is intended for the MVP, with a defined deferred list (parallel/automatic execution, configurable concurrency limits, advanced scheduling, automatic worker replacement, advanced branch inference, advanced semantic retrieval, hierarchical memory consolidation, knowledge graphs, and a full interactive Context Inspector). Note that OCM §6.4/§11 make branch folding itself autonomous (no user approval) and part of MVP (PB-021); only *advanced* branch inference is deferred.
+The proposed architecture reference `plans/orchestration-and-context-management-plan.md` (OCM) decomposes the target end state for long-running orchestration and context management (Manager Mode, isolated workers, context epochs, dependency-aware scheduling, persistent memory, task/branch lifecycle, and user approval/rollover). The Product Owner confirmed that most of this is intended for the MVP, with a defined deferred list (parallel/automatic execution, configurable concurrency limits, advanced scheduling, automatic worker replacement, advanced branch inference, advanced semantic retrieval, hierarchical memory consolidation, knowledge graphs, and a full interactive Context Inspector). Note that OCM §6.4/§11 make branch folding itself autonomous (no user approval) and part of MVP (PB-021); only *advanced* branch inference is deferred.
 
 Reconciliation actions taken:
 
@@ -193,7 +196,7 @@ Reconciliation actions taken:
 - **Context layer:** PB-021, PB-022 run alongside/after the worker layer.
 - **Orchestrator integration:** PB-026 (delegation + subagent execution) consumes the worker + task layers and is the umbrella orchestrator capability.
 - **Knowledge:** PB-035 (persistent knowledge records + checkpoints) is a post-PB-022 capability that benefits from the context layer; semantic retrieval and knowledge subagent remain post-MVP.
-| - **Deferred (post-MVP):** parallel/automatic execution, configurable concurrency limits, advanced conflict-aware scheduling, automatic worker replacement, advanced branch inference, advanced semantic retrieval, hierarchical memory consolidation, knowledge graphs, full Context Inspector.
+- **Deferred (post-MVP):** parallel/automatic execution, configurable concurrency limits, advanced conflict-aware scheduling, automatic worker replacement, advanced branch inference, advanced semantic retrieval, hierarchical memory consolidation, knowledge graphs, full Context Inspector.
 
 ### 5.2b Rescope reconciliation (2026-12-09)
 
@@ -228,24 +231,41 @@ The Product Owner rescoped the MVP (spec v3.0, `docs/DECISIONS.md` D-019). Dispo
 - Memory (PB-035, PB-045) depends on the tool registry and the fold summary structure; the policy engine (PB-016) lands with it.
 - IDE (PB-017–PB-019) and Git (PB-047, PB-048) are independent of folding but are gated by the experiment decision; see open question Q-005.
 
+*Superseded in part by §5.2c:* compaction (PB-022) now lands in Sprint 6 and folding (PB-021) in Sprint 7; the harness (PB-043) lands in Sprint 5.
+
+### 5.2c Plan review re-sequencing (2026-12-09, D-025)
+
+Model time, not development time, is the critical path to the gate: Sprints 1–3 each finished in about a day (2026-11-28, 11-29, 12-01), while EXP-1 needs 72+ long agent runs on one local model server (rough ceiling about 1.8 h per run, `MASTER-SPEC.md` §6.10 Cost). Changes:
+
+| PBI(s) | Change |
+|---|---|
+| PB-011, PB-012 | Scope made explicit: move conversation state from the frontend into the core, persist user messages (K-015), route the Sprint 3 chat path through ledger and guard, define ledger vs event log, request streamed usage (K-016). Estimates kept, flagged for re-estimation at Sprint 4 planning |
+| PB-024 | Split: headless loop stays (13 → 8, S5); chat tool-call rendering and safe rendering become PB-053 (5, S8). The experiment is headless |
+| PB-022 | Split: pressure ladder, assembly, and compaction stay (8 → 5) and move S7 → S6 because Arm A needs compaction; the inspector UI becomes PB-052 (3, S9) |
+| PB-043 | Moved S7 → S5 so the Arm R pilot can run before truncation and folding exist |
+| PB-054 | New (3, S6): the Arm R pilot selects tasks, measures cost per run, and freezes the subject repository and tasks |
+| PB-021 | Moved S6 → S7 |
+
+Net effect: +3 points (PB-054). Arm R and the pilot run while truncation, compaction, and folding are built, so the scored runs can start as soon as folding lands.
+
 ### 5.3 Sprint roadmap (indicative, from Sprint 4)
 
-Sprints are 2 weeks (Q-001). Sprints 4–7 are the committed shape; 8+ are re-planned after the EXP-1 gate. Observed velocity was 29 points (Sprint 2) and 34 points (Sprint 3), taken from the estimates in this document.
+Sprint length (Q-001) is nominally 2 weeks, but Sprints 1–3 each finished in about a day, so sprints here are scope batches, not calendar commitments. Sprints 4–7 are the committed shape; 8+ are re-planned after the EXP-1 gate. Observed velocity was 29 points (Sprint 2) and 34 points (Sprint 3), taken from the estimates in this document.
 
 | Sprint | Goal | PBIs | Points | Notes |
 |---|---|---|---:|---|
-| 4 | **Context core I:** the ledger and preflight guard exist before any further request path is added; credentials stored safely | PB-011, PB-012, PB-042 | 29 | **Gated on explicit PO authorization; not started** (`CLAUDE.md`) |
-| 5 | **Tool loop:** registry, built-in tools, direct-mode loop with output caps | PB-015, PB-024 | 26 | Headless loop first |
-| 6 | **Truncation and folding** | PB-020, PB-021 | 26 | Mock-endpoint tests at all tiers |
-| 7 | **Compaction, harness, and the experiment** | PB-022, PB-043, PB-044 | 21 | Exit: EXP-1 result and gate decision recorded |
-| 8 | Project memory and policy engine | PB-035, PB-045, PB-016 | 29 | After gate |
-| 9 | IDE I: editor spike, explorer, terminal, memory panel | PB-046, PB-017, PB-018 | 26 | After gate |
-| 10 | IDE II and Git | PB-019, PB-047, PB-048 | 26 | After gate |
-| 11 | Agent edits, modes, crash recovery | PB-025, PB-023, PB-029 | 26 | After gate |
-| 12 | Verification | PB-030, PB-031, PB-032 | 29 | After gate |
-| 13 | Release hardening | PB-033 | 13 | After gate |
+| 4 | **Context core I:** the ledger and preflight guard exist before any further request path is added; chat state moves into the core; credentials stored safely | PB-011, PB-012, PB-042 | 29 | **Gated on explicit PO authorization; not started** (`CLAUDE.md`) |
+| 5 | **Tool loop and harness:** registry, built-in tools, headless loop with output caps; EXP-1 runner with Arm R | PB-015, PB-024, PB-043 | 29 | Path confinement lands here (D-026); the loop stays headless until PB-016 |
+| 6 | **Truncation, compaction, pilot** | PB-020, PB-022, PB-054 | 21 | Arms A and B become runnable; the pilot runs on the model server in parallel |
+| 7 | **Folding and the experiment** | PB-021, PB-044 | 18 | Arm C runnable; scored runs are compute-bound. Exit: EXP-1 result and gate decision recorded |
+| 8 | Project memory, policy engine, safe chat rendering | PB-035, PB-045, PB-016, PB-053 | 34 | PB-035/PB-045 wait for the gate; PB-016/PB-053 do not. At the observed maximum velocity |
+| 9 | IDE I: editor spike, explorer, terminal, memory panel, context inspector | PB-046, PB-017, PB-018, PB-052 | 29 | PB-046 waits for the gate; the rest do not |
+| 10 | IDE II and Git | PB-019, PB-047, PB-048 | 26 | Not gated |
+| 11 | Agent edits, modes, crash recovery | PB-025, PB-023, PB-029 | 26 | Not gated |
+| 12 | Verification | PB-030, PB-031, PB-032 | 29 | Not gated |
+| 13 | Release hardening | PB-033 | 13 | Not gated; context scope follows the EXP-1 decision |
 
-Total 251 provisional points over 10 sprints (about 20 weeks at the current cadence if velocity holds, which is unproven). Under GO-TRUNCATION-FIRST, PB-021 shrinks and polish items are trimmed; under NO-GO, Sprints 8+ are cancelled.
+Total 254 provisional points over 10 sprints. Under GO-TRUNCATION-FIRST, PB-021 shrinks and polish items are trimmed; under NO-GO, project memory is not built and context work stops at the safety guarantees. Ungated items may be pulled forward into Sprint 7 while the scored runs execute (D-026).
 
 ## 6. Sprint 1 — Foundation slice
 
@@ -367,19 +387,19 @@ in `PROJECT_CONTEXT.md` as a landmine.
 
 ### Sprint metadata
 
-Field | Value |
+| Field | Value |
 |---|---|
-Sprint | 2 |
-Proposed duration | 2 weeks |
-State | **Done — implemented and verified 2026-11-29 (57 Rust tests pass; frontend typecheck/lint/test/build green). Accepted.** |
-Sprint Goal | Complete Phase 0: persisted application settings, an OpenAI-compatible provider abstraction, endpoint connectivity, capability probing, normalized model data contracts, and a deterministic mock endpoint; add the initial provider settings UI. |
-Sprint scope | Phase 0 continuation of the Sprint 1 foundation |
-Selected PBIs | PB-006, PB-007, PB-008, PB-009 |
-Capacity | TBD after repository inspection and availability check |
+| Sprint | 2 |
+| Proposed duration | 2 weeks |
+| State | **Done — implemented and verified 2026-11-29 (57 Rust tests pass; frontend typecheck/lint/test/build green). Accepted.** |
+| Sprint Goal | Complete Phase 0: persisted application settings, an OpenAI-compatible provider abstraction, endpoint connectivity, capability probing, normalized model data contracts, and a deterministic mock endpoint; add the initial provider settings UI. |
+| Sprint scope | Phase 0 continuation of the Sprint 1 foundation |
+| Selected PBIs | PB-006, PB-007, PB-008, PB-009 |
+| Capacity | TBD after repository inspection and availability check |
 
 ### 7.1 Sprint Backlog
 
-ID | Task | PBI | Expected outcome / acceptance evidence | Status |
+| ID | Task | PBI | Expected outcome / acceptance evidence | Status |
 |---|---|---|---|---|
 | S2-01 | Inspect Sprint 1 implementation, current repository state, settings schema, database migrations, and existing command/event contracts | All | Assessment confirms reuse of the existing SQLite/WAL foundation; migration requirements identified; no existing work overwritten | Done |
 | S2-01a | Confirm the async dependency surface and toolchain fit | PB-006–009 | `reqwest`/`tokio` resolved under the pinned toolchain; no `rust-version`/`edition` bump required | Done |
@@ -408,7 +428,31 @@ ID | Task | PBI | Expected outcome / acceptance evidence | Status |
 - **What did not work / impediments:** Credential-store (`keyring`) integration was deferred per `DA-5`/spec; the settings UI is unstyled (consistent with the Sprint 1 demo).
 - **Improvement actions for Sprint 3:** Keep Phase 1 / Sprint 3 gated behind explicit PO authorization; finalize credential handling; consider UI styling polish.
 
-## 7. Risks, dependencies, and open decisions
+## 7a. Sprint 3 — Streaming chat and request queue (summary)
+
+Added 2026-12-09; the detailed plan is [`plans/sprint-3.md`](../plans/sprint-3.md) and the session record is in `PROJECT_CONTEXT.md`.
+
+| Field | Value |
+|---|---|
+| Sprint | 3 (Phase 1) |
+| State | **Reopened 2026-12-09 for close-out.** Implemented and verified 2026-12-01 (82 Rust tests; frontend green), committed on `feature/sprint-3` (`0e76406`), but never merged: no pull request exists for it, and PR 3 targets `feature/sprint-3`, not `main`. Re-run 2026-12-09 (msvc, rustc 1.100.1, with the uncommitted SSE change in the tree): **93 Rust tests pass**; `cargo fmt --check` **fails** (`request_queue/mod.rs`, `provider/openai.rs`); `clippy -D warnings` **fails** (one `question_mark` lint in the uncommitted `streaming/mod.rs` change). Frontend gates not re-run |
+| Selected PBIs | PB-010, PB-013, PB-014 (34 points) |
+| Delivered | SSE streaming transport with cancellation, error mapping, and retries; serialized request queue with priority and cancellation; Tauri streaming/cancel/resume boundary; basic chat UI with context meter |
+| Known gaps found later | Resume restores assistant turns only; the frontend owns the history (K-015). Streamed usage is not requested (K-016). The live LM Studio smoke test (AC-PR-2) is not recorded, and an uncommitted SSE-parser fix suggests a live server sent lines the mock never sends (K-017) |
+
+### 7a.1 Sprint 3 close-out (before Sprint 4)
+
+| ID | Task | Evidence of done | Status |
+|---|---|---|---|
+| S3-12 | Finish the uncommitted SSE parser fix: resolve the clippy `question_mark` lint, demote the per-stream `warn!` in `openai.rs` to `debug!`, and commit it | Its 3 new tests pass (they did on 2026-12-09); clippy clean | Not started |
+| S3-13 | Make `cargo fmt --check` pass and pin the toolchain to an exact version in `rust-toolchain.toml` so formatting and lints cannot drift (K-018) | `fmt --check` clean on the pinned version | Not started |
+| S3-14 | Mock SSE fidelity: emit comment/keep-alive lines and `event:`/`id:`/`retry:` fields (K-017) | A provider-contract test streams them through the mock | Not started |
+| S3-15 | Persist user messages so resume restores the whole conversation (minimal K-015 fix; core-owned history stays in PB-011) | A resume test restores user and assistant turns in order | Not started |
+| S3-16 | Run and record the live smoke test AC-PR-2 (chat, tool-call round trip, cancel) on Tiel Coder 35B-A3B via Polystrata, and on LM Studio if available | Results recorded in `docs/` | Not started |
+| S3-17 | Re-run every gate (Rust fmt/clippy/test; frontend typecheck/lint/format/test/build) and record the results | All green, recorded | Not started |
+| S3-18 | Open a pull request from `feature/sprint-3` to `main`; after it merges, retarget PR 3 to `main` | Sprint 3 on `main` | Not started |
+
+## 7b. Risks, dependencies, and open decisions
 
 | ID | Risk / question | Impact | Mitigation / next action | Status |
 |---|---|---|---|---|
@@ -423,17 +467,25 @@ ID | Task | PBI | Expected outcome / acceptance evidence | Status |
 | Q-003 | Confirm whether orchestrator remains read-only by default | Orchestrator policy | Closed 2026-12-09: moot while orchestration is deferred (D-019) | Closed |
 | R-007 | EXP-1 shows folding/truncation gives no benefit, so the core thesis fails | Product direction | Gate placed before memory, IDE, and Git; decision rule and one ITERATE pass defined in `MASTER-SPEC.md` §6.10 | Open |
 | R-008 | EXP-1 validity: small sample, weak baseline, training-data contamination, task selection bias | A misleading GO or NO-GO | Pre-registered thresholds, Arm D (sliding window) and Arm R (unconstrained) as controls, contamination check, report intervals and failed runs; state that it gates, not proves | Open |
-| R-009 | Wall-clock/compute cost of ≥ 72 long agent runs on local 35B-A3B models is unknown | Schedule | Mock dry run, then a pilot to measure cost per run before committing the run budget; any reduction in arms or tasks needs a Decisions Log entry | Open |
+| R-009 | Wall-clock/compute cost of ≥ 72 long agent runs on local 35B-A3B models is unknown | Schedule | Rough ceiling from the PO's figures (Tiel Coder 35B-A3B via Polystrata, about 60 tok/s generation, 1,200 tok/s prefill): about 1.8 h per run, about 130 h for 72 runs (spec §6.10 Cost). The Arm R pilot (PB-054, Sprint 6) measures the real figure before the scored runs; any reduction in arms or tasks needs a Decisions Log entry | Open |
 | R-010 | Agent-written project memory becomes a persistent prompt-injection vector | Security | `PI-11`: memory is data, never pinned, provenance-tagged, revisioned, size/rate-limited; memory payloads in the injection corpus | Open |
 | R-011 | Embedded-editor spike fails, or IDE scope creeps into building editor features | Schedule | Phase 5 spike gate with Monaco fallback; `ED-*` downgrades; non-goal in spec §1.4 | Open |
 | R-012 | Deferred orchestration pieces re-enter through folding or memory work | Scope creep | Any reinstatement needs a Decisions Log entry; keep only the branch lifecycle and validation | Open |
 | R-013 | A real API key is used before the credential store exists (K-009) | Secret exposure | PB-042 lands in Sprint 4; local endpoints only until then | Open |
 | R-014 | Memory schema is too weak or too heavy for later scrum views | v2 rework | `MEM-13` constraint and the AC-MEM-5 fixture test | Open |
 | Q-004 | EXP-1 candidate repository, task set, compute budget, and threshold confirmation | Experiment design | Spec §9.2 item 6 | Open |
-| Q-005 | Should an EXP-1 result block all of Sprints 8+, or only memory and context-dependent work (explorer, terminal, and Git do not depend on it)? | Gate scope | Spec §9.2 item 7; current draft blocks all | Open |
+| Q-005 | Should an EXP-1 result block all of Sprints 8+, or only memory and context-dependent work (explorer, terminal, and Git do not depend on it)? | Gate scope | Closed 2026-12-09 (D-026): only project memory is gated | Closed |
 | Q-006 | Git backend: system `git` CLI vs libgit2/`gix`; are mutating Git tools ever exposed to the model? | Git design | Spec §9.2 item 8 | Open |
 | Q-007 | Project memory storage: database only vs mirrored repo files; confirm the six types and status vocabularies | Memory design | Spec §9.2 item 9 | Open |
 | Q-008 | Confirm `ED-7`, hunk-level revert, and `ED-11` move from MUST to SHOULD | Editor scope | Spec §9.2 item 10 | Open |
+| Q-009 | EXP-1: run a second model alongside Tiel Coder 35B-A3B, and which? | Experiment power and cost | Spec §9.2 item 6 | Open |
+| Q-010 | EXP-1: how should thresholds account for about 24 runs per arm (paired comparison, run counts, tokens as primary for B vs C, more repeats)? | A gate decided by noise | Spec §9.2 item 14 | Closed in part (D-026): paired analysis and run-count thresholds; tokens-as-primary waits on Q-016 |
+| Q-011 | EXP-1: fill the decision-rule gaps (unmapped outcomes; `AC-EX-1` failure treated as a defect) and condition token comparisons on runs both arms solved | An outcome with no defined consequence | Spec §9.2 items 15–16 | Closed (D-026) |
+| Q-012 | EXP-1: give Arm A ingestion caps, define which caps are shared tool behavior, and make Arm D required? | Weak-baseline risk (R-008) | Spec §9.2 item 17 | Closed (D-026): caps shared, Arm D required, baseline = better of A and D |
+| Q-013 | Tool loop with write/run lands in Sprint 5 but path confinement and the policy engine in Sprint 8: keep the loop headless until PB-016, or move confinement and "ask before run/delete" into PB-015? | Security | Spec §9.2 item 18 | Closed 2026-12-09 (D-026): confinement moves into PB-015; loop headless until PB-016 |
+| Q-014 | One decision log and numbering scheme (spec D1–D28 vs `DECISIONS.md` D-001–D-025, which collided) | Traceability | Spec §9.2 item 19 | Closed (D-026): `DECISIONS.md` is the single log; spec D1–D22 became PD-01–PD-22 |
+| Q-016 | What does EXP-1 test? The PO's goal is small windows on very large projects, and a whole project in one chat, not speed. Reframe proposed: C at a small window vs the same model at a large window, plus a multi-task one-chat campaign; tokens become a reported cost | Experiment validity | Spec §9.2 item 21 | Open |
+| Q-015 | Add a later measure for project memory, which EXP-1 does not test? | Unvalidated second bet | Spec §9.2 item 20 (optional) | Closed (D-026): SHOULD checks under PB-032 |
 
 ## 8. Release-level milestones
 
@@ -442,12 +494,12 @@ Use these as roadmap checkpoints, not as fixed-date commitments. Re-sequenced 20
 | Milestone | Scope | Exit condition | Status |
 |---|---|---|---|
 | M0 — Foundation | Workspace, Tauri shell, command/event API, SQLite/event log, settings, logging, provider ping | App launches, persists settings/events, reaches configured endpoint | Done (Sprint 1) |
-| M1 — Streaming chat | OpenAI-compatible provider, streaming, normalization, request queue, mock endpoint, basic chat UI | Streaming chat works against the mock; AC-PR-1 passes | Done (Sprint 3, delivered 2026-12-01). Live LM Studio smoke (AC-PR-2) not recorded as run |
-| M2 — Context core | Ledger, token estimation, preflight guard, keyring, tool loop, truncation, folding, compaction, basic inspector, EXP-1 harness | AC-CX-1–4 and 7–9 pass on the mock at all tiers; harness runs end to end | Not started (Sprint 4 gated on PO authorization) |
+| M1 — Streaming chat | OpenAI-compatible provider, streaming, normalization, request queue, mock endpoint, basic chat UI | Streaming chat works against the mock; AC-PR-1 passes | Code done (Sprint 3, 2026-12-01); close-out open (§7a.1). Live LM Studio smoke (AC-PR-2) not recorded as run |
+| M2 — Context core | Ledger (with chat state moved into the core), token estimation, preflight guard, keyring, headless tool loop, truncation, folding, compaction, EXP-1 harness and Arm R pilot. The inspector UI moved to M4 (D-025) | AC-CX-1–4 and 7–9 pass on the mock at all tiers; harness runs end to end | Not started (Sprint 4 gated on PO authorization) |
 | M3 — Validation gate (EXP-1) | Run the experiment on the reference models and decide | `docs/experiments/exp-1-results.md` exists; decision logged | Not started |
-| M4 — Project memory + safe tool use | Memory store/tools/UI, policy engine, approvals, workspace trust, injection defenses, modes | AC-MEM-*, AC-SF-*, Scenario H pass | Not started (gated by M3) |
-| M5 — IDE surface + Git | Editor spike and integration, explorer, tabs, terminal, document service, diff, checkpoints, Git panel | AC-ED-*, AC-GIT-*, Scenarios A, B, I pass | Not started (gated by M3) |
-| M6 — Hardening/release | Crash recovery, soak/performance, reference-model testing, settings, docs, Windows packaging | All blocking criteria and Scenarios A, B, C, F, G, H, I pass | Not started (gated by M3) |
+| M4 — Project memory + safe tool use | Memory store/tools/UI, policy engine, approvals, workspace trust, injection defenses, safe chat/tool rendering, basic context inspector UI, modes | AC-MEM-*, AC-SF-*, Scenario H pass | Not started (project memory gated by M3; the rest not gated, D-026) |
+| M5 — IDE surface + Git | Editor spike and integration, explorer, tabs, terminal, document service, diff, checkpoints, Git panel | AC-ED-*, AC-GIT-*, Scenarios A, B, I pass | Not started (not gated, D-026) |
+| M6 — Hardening/release | Crash recovery, soak/performance, reference-model testing, settings, docs, Windows packaging | All blocking criteria and Scenarios A, B, C, F, G, H, I pass | Not started (not gated, D-026) |
 | (Deferred) Orchestration | Manager, workers, scheduler, escalation, three-pane UI | Previously M5; AC-OR-* and Scenarios D, E now in spec §8.1 | Deferred |
 
 ## 9. Change control and document maintenance
@@ -473,13 +525,15 @@ The agent maintaining this document MUST:
 | 2026-11-28 | Sprint 1 authorized by the Product Owner; marked "authorized and ready to implement." Begin implementation per `plans/`. | Product Owner approval of the Sprint 1 slice |
 | 2026-11-28 | Created `docs/DECISIONS.md` and `docs/KNOWN_ISSUES.md` templates for recording architectural decisions and issues. | Maintain a durable decisions/issues log per spec §9 and §6 |
 | 2026-11-28 | Sprint 1 implementation completed: workspace + Tauri 2.13 shell, core command/event contract, append-only sequence-numbered SQLite event log, logging baseline, and the frontend command→event demo. Full workspace builds; 16 core tests pass; clippy `-D warnings` and `cargo fmt` clean; frontend typecheck/lint/format/build pass with 2 passing App tests. Updated PBI and Sprint Backlog statuses to Done and recorded the checkpoint. | Deliver the Sprint 1 foundation slice and reconcile Scrum status per §9 |
-| | 2026-11-29 | Sprint 1 Review held — Accepted/Complete; no blockers; Sprint 2 (Phase 0 continuation) and Sprint 3 / Phase 1 gated on explicit PO authorization. Retrospective recorded. Fixed `MAIN_SPEC.md` → `MASTER-SPEC.md` filename drift across this doc and `plans/`. | Close out Sprint 1 administration per §9 |
-| | 2026-11-29 | Sprint 2 implemented and verified: settings framework + provider profile persistence (PB-006), OpenAI-compatible provider abstraction with connectivity and capability probing (PB-007), deterministic mock endpoint (PB-008), normalized message/response/usage/tool types (PB-009), and the tabbed ProviderSettings UI wired into the app. 57 Rust tests pass; frontend typecheck/lint/test/build green. Updated PBI statuses to Done, added Sprint 2 section and checkpoint. | Deliver the Sprint 2 Phase 0 continuation and reconcile Scrum status per §9 |
-| | 2026-11-30 | Sprint 2 reconciliation: confirmed Sprint 2 Done and committed (HEAD `8e1b733`), corrected the inaccurate "uncommitted/staged at 7803eb5" claim; test count 56→57 (added `fail_models_flag_is_handled_without_panicking`); milestone statuses M0/M1 Done, rest gated; recorded the provider-trait architecture gap as a known limitation + open Phase 1 follow-up (K-012), not a Sprint 2 defect. | Reconcile planning docs with verified committed state per §9 |
-| | 2026-11-30 | Reconciled backlog with the proposed Orchestration & Context Management architecture reference (`plans/orchestration-and-context-management-plan.md`). Product Owner confirmed most of this architecture is MVP. Expanded PB-021, PB-022, PB-026, PB-027, PB-035; added new MVP PBIs PB-037 (task/subtask data model + native tools), PB-038 (persistent Manager state + context epochs), PB-039 (dependency-aware scheduling; sequential execution), PB-040 (worker profiles + scoped execution packages), PB-041 (user approval + completion review + task rollover + revisions); renumbered subsequent PBIs. Added §5.2a reconciliation notes and chronology/dependency guidance. Updated `MASTER-SPEC.md` §7.1 overview and MVP scope (§1.1, §1.4, §2.1). | Reconcile backlog and spec with the new orchestration/context direction per §9 |
-| | 2026-11-30 | Corrected the deferred/post-MVP list in §5.2a. "Autonomous branch folding" (which the deferred list labeled post-MVP in two places) contradicted the Orchestration & Context Management plan: OCM §6.4 and §11 make folding autonomous (no user approval) and §18 places transactional folding in the MVP "Branch management" implementation group, with PB-021 delivering it. Changed the deferred item to "advanced branch inference," which is the genuinely deferred capability, and added a clarifying note. | Reconcile backlog with the OCM source of truth per §9 |
-| | 2026-12-01 | Sprint 3 implemented and verified: streaming OpenAI-compatible chat transport + cancellation/error-mapping/retries (PB-010), serialized request queue with priority policy and cancellation (PB-013), the Tauri streaming/cancellation/resume command + event boundary, and the basic chat UI (streaming output, context meter, cancellation, persisted resume) (PB-014). 82 Rust tests pass (63 core unit + 11 provider-contract integration + 8 mock unit); frontend typecheck/lint/test/build green. Updated PB-010/PB-013/PB-014 to Done and recorded the daily checkpoint. | Deliver the Sprint 3 Phase 1 streaming-chat increment and reconcile Scrum status per §9 |
+| 2026-11-29 | Sprint 1 Review held — Accepted/Complete; no blockers; Sprint 2 (Phase 0 continuation) and Sprint 3 / Phase 1 gated on explicit PO authorization. Retrospective recorded. Fixed `MAIN_SPEC.md` → `MASTER-SPEC.md` filename drift across this doc and `plans/`. | Close out Sprint 1 administration per §9 |
+| 2026-11-29 | Sprint 2 implemented and verified: settings framework + provider profile persistence (PB-006), OpenAI-compatible provider abstraction with connectivity and capability probing (PB-007), deterministic mock endpoint (PB-008), normalized message/response/usage/tool types (PB-009), and the tabbed ProviderSettings UI wired into the app. 57 Rust tests pass; frontend typecheck/lint/test/build green. Updated PBI statuses to Done, added Sprint 2 section and checkpoint. | Deliver the Sprint 2 Phase 0 continuation and reconcile Scrum status per §9 |
+| 2026-11-30 | Sprint 2 reconciliation: confirmed Sprint 2 Done and committed (HEAD `8e1b733`), corrected the inaccurate "uncommitted/staged at 7803eb5" claim; test count 56→57 (added `fail_models_flag_is_handled_without_panicking`); milestone statuses M0/M1 Done, rest gated; recorded the provider-trait architecture gap as a known limitation + open Phase 1 follow-up (K-012), not a Sprint 2 defect. | Reconcile planning docs with verified committed state per §9 |
+| 2026-11-30 | Reconciled backlog with the proposed Orchestration & Context Management architecture reference (`plans/orchestration-and-context-management-plan.md`). Product Owner confirmed most of this architecture is MVP. Expanded PB-021, PB-022, PB-026, PB-027, PB-035; added new MVP PBIs PB-037 (task/subtask data model + native tools), PB-038 (persistent Manager state + context epochs), PB-039 (dependency-aware scheduling; sequential execution), PB-040 (worker profiles + scoped execution packages), PB-041 (user approval + completion review + task rollover + revisions); renumbered subsequent PBIs. Added §5.2a reconciliation notes and chronology/dependency guidance. Updated `MASTER-SPEC.md` §7.1 overview and MVP scope (§1.1, §1.4, §2.1). | Reconcile backlog and spec with the new orchestration/context direction per §9 |
+| 2026-11-30 | Corrected the deferred/post-MVP list in §5.2a. "Autonomous branch folding" (which the deferred list labeled post-MVP in two places) contradicted the Orchestration & Context Management plan: OCM §6.4 and §11 make folding autonomous (no user approval) and §18 places transactional folding in the MVP "Branch management" implementation group, with PB-021 delivering it. Changed the deferred item to "advanced branch inference," which is the genuinely deferred capability, and added a clarifying note. | Reconcile backlog with the OCM source of truth per §9 |
+| 2026-12-01 | Sprint 3 implemented and verified: streaming OpenAI-compatible chat transport + cancellation/error-mapping/retries (PB-010), serialized request queue with priority policy and cancellation (PB-013), the Tauri streaming/cancellation/resume command + event boundary, and the basic chat UI (streaming output, context meter, cancellation, persisted resume) (PB-014). 82 Rust tests pass (63 core unit + 11 provider-contract integration + 8 mock unit); frontend typecheck/lint/test/build green. Updated PB-010/PB-013/PB-014 to Done and recorded the daily checkpoint. | Deliver the Sprint 3 Phase 1 streaming-chat increment and reconcile Scrum status per §9 |
 | 2026-12-09 | **Rescoped the MVP** (spec v3.0, `docs/DECISIONS.md` D-019 to D-024): chat with tool calling, embedded IDE surface (CodeMirror 6 recommended), Git tools, context folding/truncation, and project memory. Deferred (not deleted) orchestration/subagents (PB-026–028, PB-037–041), the full knowledge base, and mobile/remote supervision. Re-sequenced Sprint 4 onward: ledger and preflight, tool loop, truncation and folding, compaction plus the EXP-1 validation experiment (gate), project memory, then IDE/Git. Added PB-042–PB-051 and a Sprint roadmap; re-scoped PB-021, PB-022, PB-023, PB-025, PB-035. Marked §5.2a superseded. Added risks R-007–R-014 and questions Q-004–Q-008; closed Q-003. No code was changed. | Product Owner rescope; reconcile the backlog and milestones with the new spec per §9 |
+| 2026-12-09 | **Plan review corrections (D-025, spec v3.1).** Made Sprint 4 scope explicit (chat state into the core, user-message persistence, ledger vs event log, streamed usage). Split PB-024 (→ PB-053) and PB-022 (→ PB-052); added PB-054 (Arm R pilot); moved PB-043 to S5, PB-022 to S6, PB-021 to S7; total 251 → 254. Added §5.2c, §7a (Sprint 3 summary), Q-009–Q-015; updated R-009 with the PO's hardware figures; aligned working agreement #8 and the DoD with `CLAUDE.md`'s pull-request workflow; fixed broken table rows and the duplicate §7 heading. No code was changed. | Plan review with the PO |
+| 2026-12-09 | **PO decisions (D-026).** Gate narrowed to project memory; sprint notes and milestones re-marked; PB-015 gains path confinement; PB-032 gains project-memory checks; Q-005 and Q-010–Q-015 closed; Q-016 (what EXP-1 tests) added. Sprint 3 reopened for close-out (§7a.1, tasks S3-12–S3-18) after a gate re-run found `fmt`/`clippy` failures and the branch unmerged. Spec decision references renumbered (PD-01–PD-22). | PO decisions on the plan review |
 
 ---
 
@@ -489,7 +543,7 @@ At the start of every implementation session:
 
 1. Read `MASTER-SPEC.md` and this document.
 2. Inspect the repository, current Git status, and relevant project documentation.
-3. Confirm the current sprint and Sprint Goal; do not assume this is still Sprint 1. Sprint 4 requires explicit PO authorization, and Sprints 8+ require a recorded EXP-1 decision.
+3. Confirm the current sprint and Sprint Goal; do not assume this is still Sprint 1. Sprint 3 close-out (§7a) comes before Sprint 4; Sprint 4 requires explicit PO authorization; project memory requires a recorded EXP-1 decision.
 4. Identify the highest-priority unblocked Sprint Backlog task.
 5. Check dependencies and acceptance criteria before coding.
 6. Make a small implementation plan and proceed without broadening scope.

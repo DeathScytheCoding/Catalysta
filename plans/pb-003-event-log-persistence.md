@@ -3,7 +3,7 @@
 - **Priority:** P0
 - **Estimate:** 8 points (provisional)
 - **Status:** To Do
-- **Traceability:** ARCH-3; DA-1; D12
+- **Traceability:** ARCH-3; DA-1; PD-12
 - **Depends on:** PB-002 (command/event contract)
 
 ## Objective
@@ -64,7 +64,7 @@ pub trait EventStore: Send + Sync {
 
 ### 3. SQLite implementation (`crates/catalysta-core/src/persistence_sqlite.rs` or a `persistence/` submodule)
 
-- Use `rusqlite` (WAL mode) with `rusqlite-migrations` for forward migrations (per `D12`, `DA-1`).
+- Use `rusqlite` (WAL mode) with `rusqlite-migrations` for forward migrations (per `PD-12`, `DA-1`).
 - Schema: a single `events` table with columns `id INTEGER PRIMARY KEY`, `kind TEXT`, `payload TEXT`, `created_at INTEGER`. Add a migration.
 - `append` inserts a row and returns it; `read_all` orders by `id ASC`.
 - Set `PRAGMA journal_mode = WAL` for concurrency.

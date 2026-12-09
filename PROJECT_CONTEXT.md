@@ -30,7 +30,7 @@ scrum-style Backlog/Sprint/Task views over project memory.
 **Phase 0 = Foundation** (Sprint 1 + Sprint 2) is Done and committed.
 
 **Phase 1 = streaming chat** (Sprint 3) is implemented and committed on `feature/sprint-3`
-(HEAD `0e76406`; PR/merge status is not recorded here). The ledger, token estimation, and preflight
+(`0e76406`); it is not on `main` yet (`main` is at the Sprint 1 merge, `a2ee2a1`). The ledger, token estimation, and preflight
 guard that the old plan counted as Phase 1 are now **Phase 2 / Sprint 4**.
 
 **Sprint 4 is planned but NOT authorized and NOT started** (`CLAUDE.md`: do not start Sprint 4 work;
@@ -42,19 +42,29 @@ Docs only; **no code was changed**. Updated: `docs/MASTER-SPEC.md` (v3.0), `docs
 `docs/DECISIONS.md` (D-019 to D-024), `docs/KNOWN_ISSUES.md` (rescope review; K-009 kept Open),
 `readme.md`, and `plans/orchestration-and-context-management-plan.md` (deferred sections tagged).
 
-- **New sequence (Sprint 4 onward):** ledger + preflight + keyring (S4) → tool loop (S5) → truncation +
-  folding (S6) → compaction + EXP-1 harness + the experiment (S7) → **gate** → project memory + policy
+- **New sequence (Sprint 4 onward):** ledger + preflight + keyring (S4) → tool loop + EXP-1 harness (S5) →
+  truncation + compaction + Arm R pilot (S6) → folding + the experiment (S7) → **gate** → project memory + policy
   engine (S8) → IDE (S9–S10) + Git → agent edits/modes/recovery (S11) → verification (S12) → release (S13).
-  Sprints 8+ are indicative and re-planned from the EXP-1 decision.
+  Only project memory waits for the EXP-1 decision (D-026); Sprint 3 close-out comes before Sprint 4.
 - **EXP-1 (spec §6.10):** a repo larger than the model window, a multi-file task, arms A (baseline +
   last-resort compaction), B (truncation only), C (full folding). Thresholds are pre-registered and
   need PO confirmation. Results go in `docs/experiments/exp-1-results.md` (does not exist yet). No GO
   is claimed without it.
 - **Backlog:** PB-026–028 and PB-037–041 Deferred; PB-021/022/023/025/035 re-scoped; PB-042–PB-051 added.
-  Remaining MVP work is about 251 provisional points (was 296); this is bookkeeping from the docs'
+  Remaining MVP work is about 254 provisional points after the plan review (251 after the rescope; 296 before); this is bookkeeping from the docs'
   own estimates, not new discovery.
 - **K-009 (keyring) stays Open** and must be resolved (PB-042) before any real API key is used.
-- **Open questions awaiting the PO:** see `docs/MASTER-SPEC.md` §9.2 items 6–13 and DYNAMIC-SCRUM Q-004–Q-008.
+- **Open questions awaiting the PO:** see `docs/MASTER-SPEC.md` §9.2 items 6–20 and DYNAMIC-SCRUM Q-004–Q-015.
+
+**Plan review (2026-12-09, same day, D-025, spec v3.1):** spec bugs fixed (`AC-CX-1` measured against
+true tokens; one guard invariant; level-3 trigger; streamed usage; Scenario B aligned with `AC-ED-2`);
+pre-gate work re-sequenced (harness S5, Arm R pilot PB-054 in S6, compaction S6, folding S7; PB-024 →
+PB-053 and PB-022 → PB-052 split off after the gate; 254 points); new known issues K-015 (frontend owns
+chat history; user messages not persisted), K-016 (no streamed usage), K-017 (mock SSE fidelity, AC-PR-2
+unrecorded); K-011 corrected, K-012 resolved. **EXP-1 hardware (from the PO):** Tiel Coder 35B-A3B via
+Polystrata, 64k normally, 128k available, about 60 tok/s generation and 1,200 tok/s prefill. The
+research-scout branch (`docs/research-scout-001`) was deleted at the PO's request; this branch is the
+only plan set.
 
 ## Sprint 3 Progress (2026-12-01 session; historical)
 
@@ -163,10 +173,18 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Next agent action: wait for the PO's review of the rescope doc changes** (they are uncommitted and
-need approval; commit only via a pull request, never directly to `main`, per `CLAUDE.md`). After
-approval, the next authorized work is whatever the PO directs; Sprint 4 (PB-011 ledger, PB-012
-preflight guard, PB-042 keyring) still requires explicit authorization.
+**Next agent action: Sprint 3 close-out** (`docs/DYNAMIC-SCRUM.md` §7a.1, tasks S3-12–S3-18), when the
+PO authorizes it. Sprint 3 was reopened on 2026-12-09: it was never merged to `main` (no PR exists for
+`feature/sprint-3`), and a gate re-run found `cargo fmt --check` and `clippy` failing (K-018) although all
+93 Rust tests pass. Close-out covers the uncommitted SSE fix, formatting plus a pinned toolchain, mock SSE
+fidelity (K-017), persisting user messages (K-015 minimal fix), the live smoke test AC-PR-2, and a PR to
+`main`. **Sprint 4 comes after the close-out** and still needs explicit authorization.
+
+**PO decisions recorded 2026-12-09 (D-026):** only project memory waits for EXP-1; EXP-1 analysis is
+paired, Arm D is required, the baseline is the better of A and D, and the decision-rule gaps are closed;
+path confinement moves into PB-015; `docs/DECISIONS.md` is the single log (spec D1–D22 → PD-01–PD-22).
+**Still open:** what EXP-1 should test (spec §9.2 item 21, Q-016; reframe proposed), a second model (Q-009),
+and the older Q-004, Q-006–Q-008.
 
 **Do NOT:** start Sprint 4 work; implement orchestration, subagents, the knowledge base, or scrum views
 (all deferred); build a chat path that bypasses the request queue or the future preflight guard; use a
@@ -177,8 +195,8 @@ real API key before K-009 is resolved; stage/commit/push unless asked.
 
 ## Git Status (dirty)
 
-Branch `feature/sprint-3`, HEAD `0e76406` ("feat: Sprint 3 streaming chat with serialized request
-queue"). Sprint 3 work is committed. Uncommitted at the time of the rescope:
+Branch `docs/rescope-context-first` (PR 3), based on `feature/sprint-3` (`0e76406`). The rescope is
+committed as `00125c1`. Uncommitted:
 
 - **Not part of the rescope, left untouched:** `crates/catalysta-core/src/provider/openai.rs` and
   `crates/catalysta-core/src/streaming/mod.rs`. Appears to be SSE hardening plus diagnostics: the SSE
@@ -189,6 +207,4 @@ queue"). Sprint 3 work is committed. Uncommitted at the time of the rescope:
   session, and the per-stream `warn!` looks like temporary debugging noise that should be demoted or
   removed before committing.
 - **Untracked:** `CLAUDE.md` (project instructions).
-- **Rescope docs (this session):** `docs/MASTER-SPEC.md`, `docs/DYNAMIC-SCRUM.md`, `docs/DECISIONS.md`,
-  `docs/KNOWN_ISSUES.md`, `readme.md`, `plans/orchestration-and-context-management-plan.md`,
-  `PROJECT_CONTEXT.md`. Awaiting PO approval; not committed.
+- **Plan review and PO decision docs (2026-12-09):** committed to `docs/rescope-context-first` (PR 3).
