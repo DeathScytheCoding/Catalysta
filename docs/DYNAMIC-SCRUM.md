@@ -445,13 +445,13 @@ Added 2026-12-09; the detailed plan is [`plans/sprint-3.md`](../plans/sprint-3.m
 
 | ID | Task | Evidence of done | Status |
 |---|---|---|---|
-| S3-12 | Finish the uncommitted SSE parser fix: resolve the clippy `question_mark` lint, demote the per-stream `warn!` in `openai.rs` to `debug!`, and commit it | Its 3 new tests pass (they did on 2026-12-09); clippy clean | Not started |
-| S3-13 | Make `cargo fmt --check` pass and pin the toolchain to an exact version in `rust-toolchain.toml` so formatting and lints cannot drift (K-018) | `fmt --check` clean on the pinned version | Not started |
-| S3-14 | Mock SSE fidelity: emit comment/keep-alive lines and `event:`/`id:`/`retry:` fields (K-017) | A provider-contract test streams them through the mock | Not started |
-| S3-15 | Persist user messages so resume restores the whole conversation (minimal K-015 fix; core-owned history stays in PB-011) | A resume test restores user and assistant turns in order | Not started |
-| S3-16 | Run and record the live smoke test AC-PR-2 (chat, tool-call round trip, cancel) on Tiel Coder 35B-A3B via Polystrata, and on LM Studio if available | Results recorded in `docs/` | Not started |
-| S3-17 | Re-run every gate (Rust fmt/clippy/test; frontend typecheck/lint/format/test/build) and record the results | All green, recorded | Not started |
-| S3-18 | Open a pull request from `feature/sprint-3` to `main`; after it merges, retarget PR 3 to `main` | Sprint 3 on `main` | Not started |
+| S3-12 | Finish the uncommitted SSE parser fix: resolve the clippy `question_mark` lint, demote the per-stream `warn!` in `openai.rs` to `debug!`, and commit it | Its 3 new tests pass (they did on 2026-12-09); clippy clean | Done 2026-12-09 |
+| S3-13 | Make `cargo fmt --check` pass and pin the toolchain to an exact version in `rust-toolchain.toml` so formatting and lints cannot drift (K-018) | `fmt --check` clean on the pinned version | Done 2026-12-09 (pinned `1.100.1`) |
+| S3-14 | Mock SSE fidelity: emit comment/keep-alive lines and `event:`/`id:`/`retry:` fields (K-017) | A provider-contract test streams them through the mock | Done 2026-12-09 |
+| S3-15 | Persist user messages so resume restores the whole conversation (minimal K-015 fix; core-owned history stays in PB-011) | A resume test restores user and assistant turns in order | Done 2026-12-09 |
+| S3-16 | Run and record the live smoke test AC-PR-2 (chat, tool-call round trip, cancel) on Tiel Coder 35B-A3B via Polystrata, and on LM Studio if available | Results recorded in `docs/` | **Open** — no live server was reachable on 2026-12-09 (nothing on `127.0.0.1:1234`); needs the PO or a session with the model server running |
+| S3-17 | Re-run every gate (Rust fmt/clippy/test; frontend typecheck/lint/format/test/build) and record the results | All green, recorded | Done 2026-12-09: Rust fmt/clippy clean; 97 Rust tests pass; frontend typecheck/lint/format/test (13)/build green |
+| S3-18 | Open a pull request from `feature/sprint-3` to `main`; after it merges, retarget PR 3 to `main` | Sprint 3 on `main` | In progress 2026-12-09: pull request opened from `feature/sprint-3`; PR 3 retarget follows the merge |
 
 ## 7b. Risks, dependencies, and open decisions
 
