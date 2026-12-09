@@ -2,10 +2,33 @@
 
 **Document Type:** Technical Architecture & Feature Planning Reference  
 **Project:** Catalysta  
-**Status:** Proposed Architecture  
+**Status:** Proposed Architecture. **Rescoped 2026-12-09: the orchestration layer is deferred (post-MVP); the context-management parts are retained for the MVP.** See the rescope notice below.  
 **Purpose:** Define the intended architecture and behavioral requirements for long-running agent orchestration, isolated subagent execution, intelligent context management, task scheduling, and persistent project continuity.
 
 ---
+
+> ## Rescope notice (2026-12-09)
+>
+> The Product Owner rescoped the MVP (see [`docs/MASTER-SPEC.md`](../docs/MASTER-SPEC.md) v3.0, section 7.1 and section 8, and `docs/DECISIONS.md` D-019). **This document no longer defines MVP scope.** The specification does. This plan is kept in full as the reference design for (a) the context-management parts that remain in the MVP and (b) the orchestration layer that is deferred. Nothing has been deleted; deferred sections are tagged in their headings.
+>
+> Legend: **[MVP]** retained, possibly reduced; **[PARTIAL]** some subsections retained; **[DEFERRED]** post-MVP, not binding on current work.
+>
+> | Section | Disposition |
+> |---|---|
+> | 1 Overview, 2 Core Architecture | **[PARTIAL]** The Context Manager and a reduced Memory Manager (project memory, spec section 4.6) are MVP. Manager Mode, Task Manager, Worker Runtime, Scheduler, Review System, and Approval System are deferred |
+> | 3 Manager Mode, 4 Workers and Subagents, 5 Task Management | **[DEFERRED]** Task/plan data the user wants kept is covered in the MVP by project memory `backlog_item` and `plan` entries. 4.5 (worker context management) maps to single-agent compaction |
+> | 6 Branches | **[PARTIAL]** Branch identification and lifecycle (6.1, 6.2) and structured summaries are MVP. Subtask submission (6.3) and Manager review (6.4) are deferred: MVP folding is validated mechanically (spec `CX-4c`) |
+> | 7 Scheduling, 8 Concurrency | **[DEFERRED]** The MVP is sequential, single-request (spec `PR-9`) |
+> | 9 Context Management | **[MVP]** Folding and compaction are MVP. Task rollover (9.4 C) and context epochs (9.7) are deferred. The illustrative thresholds in 9.6 are superseded by spec `CX-6` (50/70/85%) |
+> | 10 Persistent Memory | **[MVP, reduced]** Becomes project memory: provenance, decisions, and failed approaches are kept. Consolidation (10.4), semantic retrieval, and hierarchical memory are deferred |
+> | 11 Transactional Folding | **[MVP]** Minus the Manager review step |
+> | 12 Completion and Approval, 13 Event-Driven Manager | **[DEFERRED]** The persisted event log stays |
+> | 14 Context Inspector | **[PARTIAL]** A basic inspector is MVP (spec `CX-12`); the full interactive version is deferred |
+> | 15 Data Models | **[PARTIAL]** 15.5 `ContextAction` is retained for `NoAction`, `FoldBranches`, `Compact`; 15.1 to 15.4 and the completion/approval actions are deferred |
+> | 16 Reliability | Items 1, 2, 3, and 8 apply to the MVP; the rest apply only to deferred components |
+> | 18 Implementation, 19 Scenarios, 20 Principles | See the MVP notes added at the end of each section |
+>
+> Reinstating any deferred part requires a Decisions Log entry and a specification update.
 
 ## 1. Overview
 
@@ -83,7 +106,7 @@ The Manager is the central coordinator, but it should not personally perform eve
 
 ---
 
-## 3. Manager Mode
+## 3. Manager Mode [DEFERRED]
 
 ### 3.1 Purpose
 
@@ -167,7 +190,7 @@ The Manager may recommend implementation changes but should delegate actual code
 
 ---
 
-## 4. Worker Runtime and Isolated Subagents
+## 4. Worker Runtime and Isolated Subagents [DEFERRED]
 
 ### 4.1 Core principle
 
@@ -305,7 +328,7 @@ Worker identity and execution identity should be distinguishable. A subtask may 
 
 ---
 
-## 5. Task Management and Subtask Lifecycle
+## 5. Task Management and Subtask Lifecycle [DEFERRED]
 
 ### 5.1 User-defined tasks
 
@@ -422,7 +445,7 @@ The system must not silently close or discard an active task.
 
 ---
 
-## 6. Branches and Subtask Execution Boundaries
+## 6. Branches and Subtask Execution Boundaries [PARTIAL]
 
 Branches represent logical segments of agent activity.
 
@@ -498,7 +521,7 @@ Suggested statuses:
 - Abandoned
 - Folded
 
-### 6.3 Subtask submission
+### 6.3 Subtask submission [DEFERRED]
 
 Workers should use `submit_subtask` when they believe their assignment is complete.
 
@@ -521,7 +544,7 @@ The Manager reviews the submission and determines whether it is acceptable.
 
 If rejected, the Manager should provide outstanding requirements and either return the assignment to the current worker or spawn another worker.
 
-### 6.4 Review and folding
+### 6.4 Review and folding [PARTIAL: MVP folding is validated mechanically, not Manager-reviewed]
 
 When a subtask is accepted:
 
@@ -539,7 +562,7 @@ The original conversation and execution records must remain immutable and recove
 
 ---
 
-## 7. Dependency-Aware Scheduling
+## 7. Dependency-Aware Scheduling [DEFERRED]
 
 ### 7.1 Manager responsibility
 
@@ -613,7 +636,7 @@ The Manager decides what should be done. The scheduler determines when and where
 
 ---
 
-## 8. Execution Concurrency Settings
+## 8. Execution Concurrency Settings [DEFERRED]
 
 Catalysta must support both sequential and parallel execution.
 
@@ -688,7 +711,7 @@ Parallel execution should be an optimization, not a prerequisite for correct ope
 
 ---
 
-## 9. Context Management Architecture
+## 9. Context Management Architecture [MVP]
 
 ### 9.1 Context versus conversation history
 
@@ -778,7 +801,7 @@ Used when a model context is approaching its usable limit.
 
 Compaction does not imply task completion or rollover.
 
-#### C. Task rollover
+#### C. Task rollover [DEFERRED]
 
 Used when the overall user-defined task has been completed and explicitly approved.
 
@@ -810,7 +833,7 @@ Deterministic checks should be performed first.
 
 LLM calls should be reserved for operations requiring semantic interpretation, such as branch summarization or relevance evaluation.
 
-### 9.6 Token budgets
+### 9.6 Token budgets [MVP: thresholds superseded by spec CX-6]
 
 Context management must account for:
 
@@ -840,7 +863,7 @@ Thresholds should be configurable and calculated against usable context capacity
 
 A preflight context guard must prevent an invocation from exceeding the usable input budget.
 
-### 9.7 Context epochs
+### 9.7 Context epochs [DEFERRED]
 
 A context epoch represents a particular generation of assembled working context.
 
@@ -857,7 +880,7 @@ A context refresh should not invalidate user approval unless the underlying task
 
 ---
 
-## 10. Persistent Memory and Knowledge Management
+## 10. Persistent Memory and Knowledge Management [MVP, reduced to project memory]
 
 ### 10.1 Memory responsibilities
 
@@ -917,7 +940,7 @@ Where practical, new summaries should be generated from original records or vali
 
 Conflicting findings must be retained and resolved rather than silently overwritten.
 
-### 10.4 Project knowledge consolidation
+### 10.4 Project knowledge consolidation [DEFERRED]
 
 Repeated findings should eventually be consolidated into subsystem-level knowledge.
 
@@ -936,7 +959,7 @@ User instructions, active requirements, and pinned decisions must not be silentl
 
 ---
 
-## 11. Branch Folding and Transactional Safety
+## 11. Branch Folding and Transactional Safety [MVP, minus Manager review]
 
 Branch folding should be autonomous but must be safe and recoverable.
 
@@ -973,7 +996,7 @@ Users should be able to inspect why information was folded and restore original 
 
 ---
 
-## 12. Task Completion and User Approval
+## 12. Task Completion and User Approval [DEFERRED]
 
 ### 12.1 User authority
 
@@ -1084,7 +1107,7 @@ If the user explicitly approves stopping despite outstanding work, the checkpoin
 
 ---
 
-## 13. Event-Driven Manager Architecture
+## 13. Event-Driven Manager Architecture [DEFERRED]
 
 The Manager should be supported by an event-driven orchestration system.
 
@@ -1153,7 +1176,7 @@ The event system should prevent duplicate processing and maintain reliable state
 
 ---
 
-## 14. Context Inspector
+## 14. Context Inspector [PARTIAL: basic inspector is MVP]
 
 The Context Inspector should be a persistent user-facing interface for understanding and controlling Catalysta's context lifecycle.
 
@@ -1224,7 +1247,7 @@ It should explain:
 
 The following structures are conceptual starting points. The implementation agent should refine them based on the existing architecture and persistence layer.
 
-### 15.1 Manager state
+### 15.1 Manager state [DEFERRED]
 
 ```rust
 pub struct ManagerState {
@@ -1239,7 +1262,7 @@ pub struct ManagerState {
 }
 ```
 
-### 15.2 Subtask submission
+### 15.2 Subtask submission [DEFERRED]
 
 ```rust
 pub struct SubtaskSubmission {
@@ -1256,7 +1279,7 @@ pub struct SubtaskSubmission {
 }
 ```
 
-### 15.3 Task checkpoint
+### 15.3 Task checkpoint [DEFERRED]
 
 ```rust
 pub struct TaskCheckpoint {
@@ -1280,7 +1303,7 @@ pub struct TaskCheckpoint {
 }
 ```
 
-### 15.4 Execution configuration
+### 15.4 Execution configuration [DEFERRED]
 
 ```rust
 pub enum ExecutionMode {
@@ -1297,7 +1320,7 @@ pub struct ExecutionConfig {
 
 The final design should account for provider-specific limits and available execution capacity.
 
-### 15.5 Context action
+### 15.5 Context action [PARTIAL]
 
 The Context Manager should evaluate conditions and produce an explicit action rather than directly performing arbitrary lifecycle changes.
 
@@ -1431,11 +1454,22 @@ Suggested feature groups:
 
 These are architectural groupings, not mandatory release boundaries. The implementation agent should determine the actual milestones and sprint allocation based on the current project state.
 
+### 18.1 MVP implementation approach (added 2026-12-09)
+
+After the rescope, only part of the groupings above is in the MVP. Sequencing follows `docs/MASTER-SPEC.md` section 7 and `docs/DYNAMIC-SCRUM.md` section 5.3:
+
+- **Retained, built first:** "Context infrastructure" (budget estimation, preflight guard, context assembly, persistent source references) and "Branch management" (branch lifecycle, summary generation, transactional folding, restoration of original records), applied to a single agent conversation. Worker-level compaction becomes single-agent last-resort compaction.
+- **Validated before more is built:** the EXP-1 experiment (spec section 6.10) compares outcomes with and without folding and truncation and gates the rest.
+- **Reduced:** "Manager continuity" becomes project memory (typed entries with provenance and revisions) plus ledger-based reconstruction; there is no Manager state, task checkpoint, or Manager-reviewed completion.
+- **Deferred:** "Foundation" (structured task/subtask state, Manager orchestration, worker abstraction, scoped execution packages), "Scheduling" (all of it), and "Advanced orchestration" (background review jobs, worker replacement, independent completion assessment, user approval workflow, task rollover, full Context Inspector). The persistent Context Inspector is replaced by a basic inspector.
+
 ---
 
 ## 19. Acceptance Criteria for the Overall Architecture
 
 The architecture should eventually satisfy the following scenarios.
+
+> **MVP note (2026-12-09):** Scenario A is operationalized for the MVP by the EXP-1 experiment (spec section 6.10) in single-agent form. Scenario G is retained. Scenario B is retained only as single-agent compaction. Scenarios C, D, E, F, and H depend on deferred components. The MVP acceptance criteria live in `docs/MASTER-SPEC.md` section 6.
 
 ### Scenario A: Large project, small model
 
@@ -1492,6 +1526,8 @@ Catalysta queues eligible work, preserves dependency planning, and executes sequ
 ## 20. Final Architectural Principles
 
 The following principles should guide all implementation decisions.
+
+> **MVP note (2026-12-09):** Principles 3, 5, 8, 9, 10, and 12 apply to the MVP (principle 10 through project memory rather than a Manager). Principles 1, 2, 4, 6, 7, and 11 describe the deferred orchestration layer; sequential execution (7) is already the MVP behavior.
 
 1. **Manager-first orchestration:** The Manager owns the overall task lifecycle and coordinates all workers.
 2. **Isolated workers:** Every delegated subtask receives its own scoped execution context.

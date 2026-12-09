@@ -1,29 +1,72 @@
 # Catalysta — Project Context
 
-> Last updated: 2026-12-01 02:28 UTC / 2026-12-01 21:28 America/Indianapolis (UTC-5).
+> Last updated: 2026-12-09 21:55 UTC / 2026-12-09 16:55 America/Indianapolis (UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
 > exact build/test commands, and what hurt while working here.
 
 ## What Catalysta Is
 
-A **Windows-first, local-first AI coding environment** (local Cursor/Claude Desktop).
-Architecture separates a UI-agnostic **Rust core** (owns all state/business logic) from a
-**pure view** (React frontend). Every model request passes through a preflight guard.
+A **Windows-first, local-first AI coding environment**. Architecture separates a UI-agnostic
+**Rust core** (owns all state/business logic) from a **pure view** (React frontend). Every model
+request passes through a preflight guard (planned; Sprint 4).
+
+**MVP scope (rescoped 2026-12-09, spec v3.0):** (1) chat with tool calling, built on the Sprint 3
+streaming chat and request queue; (2) an integrated IDE surface on an *embedded* editor component
+(CodeMirror 6 recommended, spike-gated; no editor from scratch), plus file explorer and terminal;
+(3) Git tools (status, diff, stage/unstage, commit, branch; not a full client); (4) context folding
+and intelligent truncation, the core differentiator, with the ledger, preflight guard, and recovery
+design; (5) project memory, a structured agent-maintained store of typed entries (no embeddings).
+**Deferred, not deleted:** multi-agent orchestration/subagents (incl. stalled-agent detection and
+escalation), the full persistent knowledge base, mobile/remote supervision. **Planned v2:**
+scrum-style Backlog/Sprint/Task views over project memory.
 
 - **License:** GPL-3.0-or-later.
-- **Authoritative spec:** [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md).
-- **Subordinate:** [`docs/DYNAMIC-SCRUM.md`](docs/DYNAMIC-SCRUM.md).
+- **Authoritative spec:** [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md) (v3.0, 2026-12-09).
+- **Subordinate:** [`docs/DYNAMIC-SCRUM.md`](docs/DYNAMIC-SCRUM.md), [`docs/DECISIONS.md`](docs/DECISIONS.md),
+  [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
 
 ## Phase / Sprint
 
 **Phase 0 = Foundation** (Sprint 1 + Sprint 2) is Done and committed.
 
-**Phase 1 = Sprint 3** (Model layer, ledger, preflight guard) is **active** and authorized.
-Branch: `feature/sprint-3` @ `8d08878` ("docs: Added Sprint 3 plan..."). One commit ahead of
-`a2ee2a1`. Do **not** start Sprint 4 (PB-011 context ledger, PB-012 token estimation +
-preflight guard) — those are deferred.
+**Phase 1 = streaming chat** (Sprint 3) is implemented and committed on `feature/sprint-3`
+(`0e76406`); it is not on `main` yet (`main` is at the Sprint 1 merge, `a2ee2a1`). The ledger, token estimation, and preflight
+guard that the old plan counted as Phase 1 are now **Phase 2 / Sprint 4**.
 
-## Sprint 3 Progress (this session)
+**Sprint 4 is planned but NOT authorized and NOT started** (`CLAUDE.md`: do not start Sprint 4 work;
+PB-011/PB-012 are deferred until the PO says go). Planned shape: ledger + preflight guard + keyring (K-009).
+
+## Rescope (2026-12-09): what changed in the docs
+
+Docs only; **no code was changed**. Updated: `docs/MASTER-SPEC.md` (v3.0), `docs/DYNAMIC-SCRUM.md`,
+`docs/DECISIONS.md` (D-019 to D-024), `docs/KNOWN_ISSUES.md` (rescope review; K-009 kept Open),
+`readme.md`, and `plans/orchestration-and-context-management-plan.md` (deferred sections tagged).
+
+- **New sequence (Sprint 4 onward):** ledger + preflight + keyring (S4) → tool loop + EXP-1 harness (S5) →
+  truncation + compaction + Arm R pilot (S6) → folding + the experiment (S7) → **gate** → project memory + policy
+  engine (S8) → IDE (S9–S10) + Git → agent edits/modes/recovery (S11) → verification (S12) → release (S13).
+  Only project memory waits for the EXP-1 decision (D-026); Sprint 3 close-out comes before Sprint 4.
+- **EXP-1 (spec §6.10):** a repo larger than the model window, a multi-file task, arms A (baseline +
+  last-resort compaction), B (truncation only), C (full folding). Thresholds are pre-registered and
+  need PO confirmation. Results go in `docs/experiments/exp-1-results.md` (does not exist yet). No GO
+  is claimed without it.
+- **Backlog:** PB-026–028 and PB-037–041 Deferred; PB-021/022/023/025/035 re-scoped; PB-042–PB-051 added.
+  Remaining MVP work is about 254 provisional points after the plan review (251 after the rescope; 296 before); this is bookkeeping from the docs'
+  own estimates, not new discovery.
+- **K-009 (keyring) stays Open** and must be resolved (PB-042) before any real API key is used.
+- **Open questions awaiting the PO:** see `docs/MASTER-SPEC.md` §9.2 items 6–20 and DYNAMIC-SCRUM Q-004–Q-015.
+
+**Plan review (2026-12-09, same day, D-025, spec v3.1):** spec bugs fixed (`AC-CX-1` measured against
+true tokens; one guard invariant; level-3 trigger; streamed usage; Scenario B aligned with `AC-ED-2`);
+pre-gate work re-sequenced (harness S5, Arm R pilot PB-054 in S6, compaction S6, folding S7; PB-024 →
+PB-053 and PB-022 → PB-052 split off after the gate; 254 points); new known issues K-015 (frontend owns
+chat history; user messages not persisted), K-016 (no streamed usage), K-017 (mock SSE fidelity, AC-PR-2
+unrecorded); K-011 corrected, K-012 resolved. **EXP-1 hardware (from the PO):** Tiel Coder 35B-A3B via
+Polystrata, 64k normally, 128k available, about 60 tok/s generation and 1,200 tok/s prefill. The
+research-scout branch (`docs/research-scout-001`) was deleted at the PO's request; this branch is the
+only plan set.
+
+## Sprint 3 Progress (2026-12-01 session; historical)
 
 Plan: [`plans/sprint-3.md`](plans/sprint-3.md). All S3 tasks complete; full workspace green.
 
@@ -48,9 +91,15 @@ clean (pre-existing `tokio-util` unused-dependency warning only); `cargo test --
 `typecheck`/`lint`/`format:check`/`test`/`build` all green (12 frontend tests: 2 App + 4 Chat + 6 ProviderSettings).
 Previously reported "70 tests"; the count grew as S3-06/07 added retry/cancellation and provider-contract tests.
 
-**Left in a clean state:** no stubs, no skipped tests, no disabled features from this session.
+**Left in a clean state (as of 2026-12-01):** no stubs, no skipped tests, no disabled features from that session. These results were recorded then and were **not re-run during the 2026-12-09 rescope**; the working tree now also holds uncommitted code changes (see Git Status) that they do not cover.
 
 ## Recent Decisions
+
+- **MVP rescoped to a context-first scope (D-019, 2026-12-09).** Orchestration/subagents, the full knowledge
+  base, and mobile supervision deferred; project memory, an embedded editor, and Git tools added. Related:
+  D-020 (embed CodeMirror 6, recommended), D-021 (project memory schema), D-022 (EXP-1 gate), D-023 (Git
+  user-driven, read-only for the model), D-024 (scrum views over memory, v2). D-020–D-024 are `Proposed`.
+  Acceptance change logged: `AC-ED-2` live visibility and per-hunk revert moved from blocking to SHOULD.
 
 - **Non-2xx errors are surfaced, not swallowed (K-012).** `ProviderError` (Authentication/
   Server) now surfaces instead of being read as `Connected`. See `docs/DECISIONS.md`.
@@ -124,31 +173,41 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Next agent action: Sprint 3 is complete.** The full workspace is green (`fmt --check`, `clippy -D
-warnings`, `cargo test --workspace` = 82 tests; frontend typecheck/lint/format/test/build green).
-The next authorized work is **Sprint 4 / Phase 1 ledger + preflight** (PB-011/PB-012, deferred) or
-any PO-directed PBI. Confirm the sprint goal before starting.
+**Next agent action: Sprint 3 close-out** (`docs/DYNAMIC-SCRUM.md` §7a.1, tasks S3-12–S3-18), when the
+PO authorizes it. Sprint 3 was reopened on 2026-12-09: it was never merged to `main` (no PR exists for
+`feature/sprint-3`), and a gate re-run found `cargo fmt --check` and `clippy` failing (K-018) although all
+93 Rust tests pass. Close-out covers the uncommitted SSE fix, formatting plus a pinned toolchain, mock SSE
+fidelity (K-017), persisting user messages (K-015 minimal fix), the live smoke test AC-PR-2, and a PR to
+`main`. **Sprint 4 comes after the close-out** and still needs explicit authorization.
 
-**Do NOT:** build a chat path that bypasses the request queue or the future preflight guard;
-implement the ledger/preflight/tool loop in this sprint (add dated stubs for Sprint 4);
-stage/commit/push unless asked.
+**PO decisions recorded 2026-12-09 (D-026):** only project memory waits for EXP-1; EXP-1 analysis is
+paired, Arm D is required, the baseline is the better of A and D, and the decision-rule gaps are closed;
+path confinement moves into PB-015; `docs/DECISIONS.md` is the single log (spec D1–D22 → PD-01–PD-22).
+**Then (D-027):** EXP-1 rewritten around the two product claims, small window ≈ large window on an
+existing large project (W1) and a whole app built in one chat from one prompt (W2, the PO's idea), on one
+model (Tiel Coder 35B-A3B) with Arm R at 128k as the reference; DCG = destructive command guard (`PM-9`);
+Git CLI with no mutating model tools; memory in SQLite only; three modes; D-020–D-024 accepted. **No PO
+decisions are open.** Backlog total 259 points (PB-055 added).
 
-**Do NOT:** build a chat path that bypasses the request queue or the future preflight guard;
-implement the ledger/preflight/tool loop in this sprint (add dated stubs for Sprint 4);
-stage/commit/push unless asked.
+**Do NOT:** start Sprint 4 work; implement orchestration, subagents, the knowledge base, or scrum views
+(all deferred); build a chat path that bypasses the request queue or the future preflight guard; use a
+real API key before K-009 is resolved; stage/commit/push unless asked.
 
 **Re-launch the app to inspect:** from `apps/desktop/src-tauri/`, run
 `node ..\..\frontend\node_modules\@tauri-apps\cli\tauri.js dev` (cargo on PATH); open the chat UI.
 
 ## Git Status (dirty)
 
-Working tree is DIRTY with uncommitted Sprint 3 changes (all complete, none committed). Modified:
-`Cargo.lock`, `Cargo.toml`, `crates/catalysta-core/Cargo.toml`, `crates/catalysta-core/src/lib.rs`,
-`crates/catalysta-core/src/provider/openai.rs`, `crates/catalysta-core/src/provider/traits.rs`,
-`crates/catalysta-core/src/request_queue/mod.rs`, `crates/catalysta-core/src/streaming/mod.rs`,
-`crates/catalysta-core/tests/provider_contract.rs`, `crates/catalysta-mock/src/lib.rs`,
-`crates/catalysta-mock/src/main.rs`, `apps/desktop/src-tauri/src/main.rs`,
-`apps/desktop/src-tauri/src/tauri_app.rs`, `apps/desktop/frontend/src/App.tsx`,
-`apps/desktop/frontend/src/settings.ts`. New (untracked): `apps/desktop/src-tauri/src/chat.rs`
-(S3-09 command boundary), `apps/desktop/frontend/src/components/Chat.tsx` (+ `.css`, `.test.tsx`)
-(S3-10 UI). Per project rules, do not commit/stage/push unless asked.
+Branch `docs/rescope-context-first` (PR 3), based on `feature/sprint-3` (`0e76406`). The rescope is
+committed as `00125c1`. Uncommitted:
+
+- **Not part of the rescope, left untouched:** `crates/catalysta-core/src/provider/openai.rs` and
+  `crates/catalysta-core/src/streaming/mod.rs`. Appears to be SSE hardening plus diagnostics: the SSE
+  parser now ignores `:` comment/keep-alive lines and non-`data:` fields (`event:`, `id:`, `retry:`)
+  and has three new unit tests; `openai.rs` adds two `tracing::warn!` diagnostics (response status and
+  content type on every stream open, and the offending payload on a chunk-parse failure). The project
+  docs do not record what live-endpoint failure motivated it. The new tests have not been run in this
+  session, and the per-stream `warn!` looks like temporary debugging noise that should be demoted or
+  removed before committing.
+- **Untracked:** `CLAUDE.md` (project instructions).
+- **Plan review and PO decision docs (2026-12-09):** committed to `docs/rescope-context-first` (PR 3).
