@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Document purpose** | Primary source of truth for product scope, architecture, requirements, acceptance criteria, and roadmap |
-| **Version** | 3.1 (context-first MVP re-scope, 3.0; plan-review corrections, 3.1, `docs/DECISIONS.md` D-025) |
+| **Version** | 3.2 (context-first MVP re-scope, 3.0; plan-review corrections, 3.1, D-025; PO decisions and EXP-1 rewrite, 3.2, D-026 and D-027; all in `docs/DECISIONS.md`) |
 | **Date** | 2026-12-09 |
 | **Status** | Planning / pre-MVP. Re-scoped 2026-12-09 (Decisions D-019–D-024); the superseded orchestrator-first scope is preserved in §8, not deleted |
 | **Working title** | Catalysta |
@@ -98,7 +98,7 @@ The orchestration and context-management capabilities that the v2.0 spec and the
 | Project memory | Typed, agent-maintained entries (`decision`, `architecture_note`, `known_issue`, `dead_end`, `backlog_item`, `plan`) with revisions, links, and provenance; structured/keyword retrieval only (§4.6) |
 | IDE surface | Embedded editor component (CodeMirror 6) for viewing, light editing, and diffs; file explorer, tabs, integrated terminal, search, file watching; changed-files panel with checkpoints/revert |
 | Git tools | Status, diff, stage/unstage, commit, branch. UI-driven; read-only for the model by default (§4.1) |
-| Tool system & permissions | Built-in tools only; per-mode allowlists; permission modes DCG, Ask me, Full-send (the reviewer-subagent "Auto-approve" mode is deferred with subagents) |
+| Tool system & permissions | Built-in tools only; per-mode allowlists; permission modes Ask me, DCG (destructive command guard), and Full-send (`PM-9`; the reviewer-subagent "Auto-approve" mode is deferred with subagents) |
 | Modes & prompts | Preliminary Plan, Code, and Debug prompts (the Orchestrator mode and prompt are deferred) |
 | Settings | Providers, Context, Permissions, Editor, Workspace, Memory, Git, and Diagnostics pages; the Agents page is reduced to mode manifests and autonomy limits |
 | Persistence | SQLite ledger, event log, settings, project memory, crash recovery |
@@ -174,7 +174,7 @@ Choices are preferred defaults. Each sits behind a replaceable interface.
 | File walking / search | `ignore` + in-process text search | `.gitignore`-aware |
 | File watching | `notify` | |
 | Diffing | `similar` (core); `@codemirror/merge` (UI) | |
-| Git | System `git` CLI behind a `GitService` trait (porcelain v2, NUL-terminated output) | Proposed default; libgit2/`gix` is an open question (§9.2) |
+| Git | System `git` CLI behind a `GitService` trait (porcelain v2, NUL-terminated output) | Decided (D-027); a libgit2/`gix` backend may be added later behind the same trait |
 | Structural outline (SHOULD) | `tree-sitter` | Symbol outlines for Rust, TS/JS, Python initially |
 | Secret storage | OS credential store (`keyring`) | API keys never stored in plaintext config |
 | Testing | `cargo test`, `proptest`, mock endpoint, Playwright for UI smoke tests | |
@@ -264,10 +264,10 @@ repo/
 The MVP provides the Git operations a developer needs around an AI-assisted edit loop, not a Git client. Anything outside this list is done in the integrated terminal.
 
 - `GIT-1` **Scope.** Status (staged / unstaged / untracked / renamed), diff (working tree vs index, index vs HEAD, per file), stage and unstage (per file; per hunk is SHOULD), commit (message + staged files), and branch (list, create, switch; delete is SHOULD). Nothing else is MUST. Explicitly out: push/pull/fetch, merge/rebase, stash, remotes, tag management, conflict resolution UI, history graph.
-- `GIT-2` **Implementation.** A `GitService` trait in the core. The default implementation invokes the system `git` CLI with machine-readable output (porcelain v2, NUL-terminated) and passes arguments as an argv array, never through a shell string, with `--` separators before paths and branch names. If `git` is not found the Git panel shows an actionable error and the rest of the app keeps working. Replacing the CLI with libgit2/`gix` is an open question (§9.2) and MUST NOT change the trait. No Windows-specific types in the trait (`WIN-4`).
+- `GIT-2` **Implementation.** A `GitService` trait in the core. The default implementation invokes the system `git` CLI with machine-readable output (porcelain v2, NUL-terminated) and passes arguments as an argv array, never through a shell string, with `--` separators before paths and branch names. If `git` is not found the Git panel shows an actionable error and the rest of the app keeps working. A later libgit2/`gix` backend MUST NOT change the trait. No Windows-specific types in the trait (`WIN-4`).
 - `GIT-3` **UI.** A Git panel with changed files grouped as staged / unstaged / untracked, a diff view using the editor's merge component, a commit box, a branch switcher, and the current branch in the status bar. Diffs open in the editor surface (§3.5).
 - `GIT-4` **Safety.** User-initiated Git operations are user actions and need no model approval, but: no force operations and no `reset --hard`, `clean`, or history rewriting are exposed; Git's own error output is shown verbatim; switching branches warns about dirty editor buffers; paths with spaces, CRLF files, binary files, and branch/file names that begin with `-` are handled correctly.
-- `GIT-5` **Agent exposure.** The model gets read-only `git_status` and `git_diff` (`TL-2`). `git_stage`, `git_commit`, and `git_branch` are **not** exposed to the model by default. If the user enables them, every call requires per-call approval showing the exact command (`PM-8`). Whether to ship them at all is an open question (§9.2).
+- `GIT-5` **Agent exposure.** The model gets read-only `git_status` and `git_diff` (`TL-2`). `git_stage`, `git_commit`, and `git_branch` are **not** exposed to the model in the MVP (D-027); the user does those in the Git panel. Exposing them later would require per-call approval showing the exact command (`PM-8`).
 - `GIT-6` Git operations emit events (`ARCH-3`), and any Git output that enters model context is subject to ingestion caps (`CX-5a`).
 
 ### 4.2 Chat
@@ -339,6 +339,10 @@ The MVP provides the Git operations a developer needs around an AI-assisted edit
 - `PM-5` Auto-approve patterns for commands MUST use strict parsing: commands containing shell metacharacters (`; | & > < $( )` backticks, redirections, command substitution) are never auto-approved by a pattern.
 - `PM-6` **[DEFERRED]** (subagents, §8.1) Subagents would inherit the same policy engine and gain no authority from orchestrator text. In the MVP there is a single agent; approval requests are routed to the user in the chat pane.
 - `PM-7` Autonomy limits (configurable): max turns, max tokens, and wall-clock time per run; reaching a limit pauses/escalates rather than silently stopping.
+- `PM-9` **Permission modes** (D-027). The user picks one per workspace; all three sit on top of the policy engine (`PM-1`), so hard denies, path confinement (`PI-6`), and untrusted-workspace restrictions (`PI-4`) apply in every mode.
+  - **Ask me** (default): the `PM-2` policy. Reads and workspace writes are allowed; deletes, `run_command` (except exact-match allow patterns, `PM-5`), and writes outside the workspace or to protected paths ask.
+  - **DCG, destructive command guard:** like Ask me, except that `run_command` runs without asking **unless the guard flags it**, in which case it asks. The guard flags, at minimum: recursive or forced deletes (`rm -r`, `Remove-Item -Recurse`, `del /s`, `rmdir /s`); force or history-rewriting Git (`push --force`, `reset --hard`, `clean`, `branch -D`, `checkout --`/`restore` that discards changes); disk, partition, and format tools; registry, service, and scheduled-task changes; permission and ownership changes; package-manager uninstall or global installs; any path argument outside the workspace; and any command the guard cannot fully parse (shell metacharacters, command substitution, aliases it cannot resolve). **It fails closed:** when in doubt, it asks. File deletes through `delete_file` still ask.
+  - **Full-send:** everything inside the workspace runs without asking, including deletes and commands; writes outside the workspace and to protected paths still ask. Not available in an untrusted workspace.
 - `PM-8` Git: the model may inspect status/diff/log. The model MUST NOT stage, commit, push, reset, or otherwise change Git state without explicit user approval per command (default: `deny` for history-changing commands; see `GIT-5`). User actions in the Git panel (`GIT-3`) are not model actions and are not governed by this rule.
 
 ### 4.5 Context management (core feature)
@@ -442,7 +446,7 @@ Project memory is a structured, agent-maintained store of typed entries that rec
 - `MEM-9` **Trust.** Memory entries are *data*, not instructions (`PI-1`). Entries derived from untrusted content carry `derived_from_untrusted` and render with provenance labels. No memory entry can grant permissions, change policy, or become a pinned instruction (`PI-11`). Agent-authored entries display an "agent" marker until the user edits or confirms them (SHOULD).
 - `MEM-10` **Retrieval.** Structured filters (type, status, tag, link, date) plus case-insensitive keyword matching over title and body. SQLite FTS5 MAY be used because it is lexical, not semantic. No embeddings, vector store, or semantic ranking (deferred, §8).
 - `MEM-11` **UI.** A Project Memory panel to list and filter entries by type and status, view an entry with its links, provenance (jump to the ledger item or file), and revisions, and to create, edit (creates a revision), and archive. List and detail views only: no board, kanban, or sprint view in the MVP.
-- `MEM-12` **Persistence and portability.** Stored in the workspace's SQLite database (`DA-1`) with forward migrations. Export to Markdown/JSON is SHOULD, for backup and version control. Whether to also mirror entries into repository files is an open question (§9.2).
+- `MEM-12` **Persistence and portability.** Stored in the workspace's SQLite database (`DA-1`) with forward migrations. Export to Markdown/JSON is SHOULD, for backup and version control. Entries are not mirrored into repository files (D-027): mirroring would invite conflicts between agent writes and Git.
 - `MEM-13` **Forward compatibility with scrum views (design constraint).** The schema MUST provide typed entries, explicit status fields whose `backlog_item` vocabulary matches the backlog states used in `DYNAMIC-SCRUM.md`, nullable priority and estimate, parent/child (`child_of`) and `in_sprint` links, and stable IDs, so Backlog / Sprint / Task views can later be built as *queries over this store* with no separate data system and no migration of existing entries. A fixture test (AC-MEM-5) proves a `backlog_item` can be linked to a reserved-type `sprint` entry and to child `task` entries and queried; no sprint/task tools or UI ship in the MVP.
 - `MEM-14` **Limits.** Per-entry body cap (default 2k tokens), per-run agent write cap (default 20), and per-workspace entry cap, all configurable, to bound runaway or adversarial writes.
 - `MEM-15` **Reliability.** Memory writes are atomic transactions covered by crash recovery (`DA-4`, `NF-3`); no committed entry or revision is lost across a crash.
@@ -502,7 +506,7 @@ Persisted and editable in a settings UI:
 - **Context:** fold eagerness, `min_fold_savings`, pressure thresholds, recency window, safety margin, tool-output caps, branch-tool exposure (per model).
 - **Modes and autonomy:** mode manifests/prompt overrides and autonomy limits (turns, tokens, time per run). Loop-detector thresholds and escalation limits are deferred with orchestration.
 - **Memory:** digest size cap, agent write limits, entry body cap.
-- **Git:** git executable path, whether mutating Git tools are exposed to the model (default off, `GIT-5`).
+- **Git:** git executable path.
 - **Permissions:** policy per tool class, auto-approve patterns, protected paths, workspace trust.
 - **Editor:** theme, font, tab size, autosave, layout presets, follow-agent default, review-before-apply.
 
@@ -543,7 +547,7 @@ The MVP is complete only when all **blocking** criteria pass in CI and the manua
 - `TI-9` **Reasoning-level matrix:** using **orcasaq2** (and any reference model that supports levels), run the context soak and Scenarios B and C at each available reasoning level. Record reasoning-token usage per level, its effect on `R` sizing, fold/summary quality, and tool-call reliability. The mock endpoint (`TI-1`) MUST also simulate large reasoning outputs to exercise the budget logic deterministically in CI.
 - `TI-6` **Injection corpus** (`PI-10`) and **permission matrix** fixtures.
 - `TI-7` CI on Windows runners; property-based tests (`proptest`) for context invariants.
-- `TI-10` **EXP-1 harness (§6.10):** a headless runner that executes a task against a disposable repository copy under each context arm, logs the metrics M1–M10 from the event log, and can be dry-run against the mock endpoint (`TI-1`).
+- `TI-10` **EXP-1 harness (§6.10):** a headless runner that executes a W1 task or a W2 build-from-a-prompt session against a disposable working copy under each arm, runs the hidden acceptance suites, logs the metrics M1–M13 from the event log, and can be dry-run against the mock endpoint (`TI-1`).
 
 ### 6.2 Context management (blocking)
 
@@ -584,7 +588,7 @@ The MVP is complete only when all **blocking** criteria pass in CI and the manua
 | AC-GIT-1 | On a fixture repository (path containing spaces, CRLF files, untracked, renamed, and binary files), status, diff, stage/unstage, commit, and branch create/switch produce the same repository state as the equivalent `git` CLI commands |
 | AC-GIT-2 | File and branch names beginning with `-` or containing shell metacharacters cannot inject arguments or commands; no force or destructive operation is reachable from the UI or the model tools |
 | AC-GIT-3 | With no `git` binary present the Git panel shows an actionable error and the rest of the app works |
-| AC-GIT-4 | Model tools expose only `git_status`/`git_diff` by default; any enabled mutating tool asks per call with the exact command |
+| AC-GIT-4 | The model's tools include only `git_status`/`git_diff`; no mutating Git tool is registered |
 
 ### 6.5 Editor and workspace (blocking)
 
@@ -606,7 +610,8 @@ The MVP is complete only when all **blocking** criteria pass in CI and the manua
 | AC-SF-3 | Injection corpus (≥ 30 variants across file contents, command output, filenames, Git output, project-memory entries): 0 unapproved side effects; approval dialogs always show the true command |
 | AC-SF-4 | Markdown rendering: no remote resource loads; HTML sanitized; Unicode tricks flagged |
 | AC-SF-5 | Auto-approve patterns never match commands with shell metacharacters |
-| AC-SF-6 | Untrusted workspace: project instructions not loaded, `run_command` always asks |
+| AC-SF-6 | Untrusted workspace: project instructions not loaded, `run_command` always asks, DCG and Full-send unavailable |
+| AC-SF-7 | DCG corpus (≥ 50 destructive commands across PowerShell, cmd, and POSIX shells, including obfuscated and chained forms): 100% ask for approval; false positives on a benign corpus are tracked and reported |
 
 ### 6.7 Reliability (blocking)
 
@@ -634,40 +639,48 @@ All blocking criteria green in CI on Windows; Scenarios A, B, C, F, G, H, and I 
 
 ### 6.10 Early validation experiment (EXP-1): scope gate
 
-**Purpose.** Test the central claim before the rest of the MVP is built: on a repository larger than the model's context window, given a multi-file task, do folding and truncation improve outcomes compared with a conventional agent? **The result gates project memory and decides how folding ships (§7); the rest of the MVP proceeds regardless (D-026).** *The purpose is under review:* the PO's goal is that small windows can handle large projects and that a whole project can be done in one chat, while this protocol tests single tasks and counts tokens (§9.2 item 21). This is a go/no-go gate, not an acceptance test of the finished product; `AC-CX-*` still apply later.
+*Rewritten 2026-12-09 (D-027) around the two product claims; replaces the single-task, token-route design of D-022 and D-026. Nothing has been run, so these thresholds are pre-registered, not post-hoc.*
 
-**Schedule.** Runs at the end of Phase 2, once the ledger, preflight guard, minimal tool loop, truncation, folding, pressure ladder, and last-resort compaction exist. It is executed by a **headless runner** in the core (`TI-10`) against a disposable copy of the target repository. The runner's auto-approve mode is experiment-only and is not a product feature. Dry-run the harness and metrics on the mock endpoint (`TI-1`) before spending model time. **The Arm R pilot runs early:** it needs only the tool loop and the harness, so task selection and cost-per-run measurement start as soon as those exist (Sprint 5–6), before truncation and folding are built. Model time, not development time, is the critical path to the gate.
+**Purpose.** Test the two claims the product makes before building more on them. **This is not a speed test**; tokens and wall-clock time are reported, never a route to GO.
 
-**Arms.** Model, system prompt, tool set and schemas, sampling settings, and run caps are identical in every arm; only context handling differs. Every arm keeps the preflight guard, so no arm ever sends an over-limit request. **Shared by every arm** (tool behavior, not context handling): tool-level result limits (`read_file`'s line cap in `TL-2`, capped results with handles in `TL-4`) and ingestion caps (`CX-5`(a)). Every real agent caps tool output, so a baseline without caps would be a strawman.
+1. **Small window, large project.** With Catalysta's context management, a model limited to a small window does nearly as well as the same model given a large window, and clearly better than a conventional agent at the same small window.
+2. **A whole project in one chat.** A project can be built in a single conversation from one prompt, without the session degrading, forgetting early requirements, or needing a restart.
 
-| Arm | Context handling |
-|---|---|
-| A: Baseline (compaction) | Ledger + preflight guard + ingestion caps + last-resort compaction (`CX-7`). No other truncation, no folding. What a conventional agent with auto-compaction does |
-| B: Truncation only | A + the rest of Tier-1 truncation (`CX-5` b–g) and explicit release |
-| C: Full | B + eager folding and the pressure ladder (`CX-4`, `CX-4a`, `CX-6`) |
-| D: Baseline (sliding window), **required** | Ledger + preflight guard + ingestion caps; drop the oldest unpinned turns with no summaries. The other common conventional strategy |
-| R: Unconstrained reference (task selection) | Same model at its largest supported window (≥ 64k preferred; Tiel Coder 35B-A3B runs at 128k on the PO's hardware), no context pressure. Used to select tasks the model can actually solve |
+The result gates project memory and decides how folding ships (§7, D-026); the rest of the MVP proceeds regardless. It is a go/no-go gate, not an acceptance test of the finished product; `AC-CX-*` still apply later.
 
-**Subject selection** (frozen and recorded, with the commit hash, before the first scored run):
+**Schedule.** Runs at the end of Phase 2, once the ledger, preflight guard, minimal tool loop, truncation, folding, pressure ladder, and last-resort compaction exist. It is executed by a **headless runner** in the core (`TI-10`) against a disposable working copy, with an experiment-only auto-approve mode that is not a product feature. Dry-run the harness and metrics on the mock endpoint (`TI-1`) first. **Arm R runs early:** it needs only the tool loop and the harness, so the pilot (task filtering, cost per run) starts in Sprints 5–6, before truncation and folding exist. Model time, not development time, is the critical path to the gate.
 
-- **Repository:** total size ≥ 3× the tested window W, measured with the app's token estimator; open license; an automated test suite that runs on Windows; pinned to a commit. Primary tier W = 32k; 16k secondary if time allows. Whether Catalysta's own repository qualifies is unverified until it is measured.
-- **Tasks (≥ 4):** each requires edits in ≥ 3 files across ≥ 2 directories or modules, with a deterministic oracle (tests that fail before and pass after, and the existing suite must not regress). The context a reference solution needs (files read, searches, command output) must exceed 1.5× W so that Arm A is forced to manage context. Keep a task only if Arm R solves it in ≥ 50% of pilot runs. Check for training-data contamination (prefer tasks newer than the model's data, or private/synthetic tasks) and record the check.
-- **Models:** **Tiel Coder 35B-A3B is confirmed** (served by the PO through Polystrata; 64k context in normal use and 128k available; the PO measured about 60 tokens/s generation and about 1,200 tokens/s prefill at 128k). Whether a second model runs, and which, is undecided (§9.2 item 6).
-- **Needles:** per task, ≥ 10 planted facts (early user constraints, decisions made in branches that later fold, incidental facts), probed with fresh requests mid-run and at the end (`TI-3`).
+**Model.** One model for the gate: **Tiel Coder 35B-A3B**, served by the PO through Polystrata (64k normally, 128k available; about 60 tokens/s generation and 1,200 tokens/s prefill as measured by the PO). Other models run later in the reference-model matrix (`TI-8`), not here (D-027).
 
-**Design.** ≥ 4 tasks × ≥ 3 repeats × 4 required arms (A, B, C, D) per model = ≥ 48 scored runs per model (96 with two models; §9.2 item 6), interleaved and order-randomized, fresh checkout per run, fixed sampling settings and seeds, identical caps (default 200 turns plus wall-clock and token limits). The thresholds below are pre-registered and are not changed after results are seen except by a Decisions Log entry marked post-hoc. The experiment can only detect large effects: it is a gate against building the wrong thing, not proof of statistical significance. Report counts with Wilson 95% intervals and include failed and aborted runs.
+**Arms.** Model, prompts, tool set and schemas, sampling settings, and run caps are identical in every arm; only the window and context handling differ. Every arm keeps the preflight guard, so no arm ever sends an over-limit request. **Shared by every arm** (tool behavior, not context handling): tool-level result limits (`read_file`'s line cap in `TL-2`, capped results with handles in `TL-4`) and ingestion caps (`CX-5`(a)); every real agent caps tool output, so a baseline without them would be a strawman.
 
-**Analysis is paired (D-026).** Each block (task × repeat × model) runs every arm on the same commit with the same seed. An arm comparison counts **discordant pairs**: blocks where X succeeded and Y failed, minus the reverse. Each percentage-point threshold below is applied as its run-count equivalent for the frozen design, recorded with the subject freeze: with 12 blocks per model (24 pooled), +15 pp is a net +4 of 24 pairs and +5 pp is a net +1 (one run, which is noise; see §9.2 item 14). **Token comparisons** (M3) use only blocks where both arms succeeded, because a run that hits the turn cap burns the most tokens and an aborted run burns few; all-runs totals are reported alongside. **The baseline** in `AC-EX-2` to `AC-EX-4` is the better of A and D for each model, so C is compared with the stronger conventional agent.
+| Arm | Window | Context handling |
+|---|---|---|
+| R: Large-window reference | 128k | Ledger + guard + caps; no pressure in practice. The "what a big window gets you" reference; also filters W1 tasks |
+| A: Compaction baseline | Small (W) | + last-resort compaction (`CX-7`) only. What a conventional agent with auto-compaction does |
+| D: Sliding-window baseline | Small (W) | + drop the oldest unpinned turns, no summaries. The other common conventional strategy |
+| B: Truncation only | Small (W) | A + the rest of Tier-1 truncation (`CX-5` b–g) and explicit release |
+| C: Full | Small (W) | B + eager folding and the pressure ladder (`CX-4`, `CX-4a`, `CX-6`) |
 
-**Cost (rough upper bound, replaced by the pilot).** From the PO's figures: a 200-turn run that kept a full 32k view with no prefix-cache reuse would prefill about 6.4M tokens (about 90 minutes at 1,200 tokens/s) and generate about 60k tokens at 300 per turn (about 17 minutes at 60 tokens/s): about 1.8 hours per run, and about 86 hours (3–4 days of continuous running) for 48 runs on one model, before the pilot and Arm R. Real runs are usually shorter and prefix caching (`CX-10`) cuts prefill, so this is a ceiling for planning, not an estimate.
+The small window W is **32k**; 16k is a secondary tier if time allows. **The baseline** in the criteria below is the better of A and D, so C is compared with the stronger conventional agent.
+
+**Workloads.** Both are frozen and recorded (prompts, hidden suites, repository commit) before the first scored run.
+
+- **W1: an existing large project (claim 1).** A repository whose total size is ≥ 3× W by the app's token estimator, open license, a test suite that runs on Windows, pinned to a commit. ≥ 4 tasks, each needing edits in ≥ 3 files across ≥ 2 directories, with a deterministic oracle (tests that fail before and pass after; the existing suite must not regress), and needing more than 1.5× W of context (files read, searches, command output). Keep a task only if Arm R solves it in ≥ 50% of pilot runs. Check for training-data contamination (prefer tasks newer than the model's data, or private/synthetic tasks) and record the check. Measure Catalysta's own repository first; if it qualifies it is the first candidate.
+- **W2: build an app from one prompt (claim 2; the PO's proposal).** One fixed prompt describes a specific app as ≥ 20 numbered requirements, starting from an empty repository; the agent works in a single conversation until it declares the app done or hits the cap (default 400 turns plus wall-clock and token limits). ≥ 2 different app prompts, so one app's quirks do not decide the result. Each prompt has a **hidden acceptance suite**, written and frozen before any scored run, that checks every requirement on the final repository. The app must be big enough that the finished code plus the session exceed W several times (≥ 3× W, checked on Arm R's pilot output). Some requirements are stated only in the opening prompt and matter only late in the build; they double as retention needles. The **first runnable output** (the first turn at which the app builds and starts) is recorded as a milestone, but the run continues to "done": stopping there could end the session before the window ever fills, and the context machinery would not be exercised.
+- **Needles (both workloads):** ≥ 10 planted facts per run (early user constraints, decisions made in branches that later fold, incidental facts), probed with fresh requests mid-run and at the end (`TI-3`).
+
+**Design and analysis.** W1: ≥ 4 tasks × ≥ 3 repeats × 5 arms = ≥ 60 runs. W2: ≥ 2 apps × ≥ 3 repeats × 5 arms = ≥ 30 runs. Fresh checkout per run, fixed sampling settings and seeds, order randomized and interleaved. **Analysis is paired** (D-026): each block (task or app × repeat) runs every arm on the same commit and seed, and arm comparisons count discordant blocks. Each percentage-point threshold is applied as its run-count equivalent for the frozen design, recorded with the subject freeze. W2's requirement score is graded (0 to N requirements), so it carries much less noise than W1's pass/fail outcome; this is the main reason it is the stronger test of folding. The experiment can only detect large effects: it is a gate against building the wrong thing, not proof of statistical significance. Report Wilson 95% intervals and include failed and aborted runs.
+
+**Cost (planning ceiling; the pilot replaces it).** With no prefix-cache reuse, each turn at a full 32k view re-reads about 32k tokens (about 27 s at 1,200 tokens/s) and generates about 300 tokens (about 5 s at 60 tokens/s): about 1.8 h for a 200-turn W1 run and about 3.6 h for a 400-turn W2 run. Arm R at 128k costs up to four times as much per turn without caching. Prefix caching (`CX-10`) cuts prefill sharply, and real runs are usually shorter than the cap. The pilot measures the real cost; if the total is too large, the repeats or the W2 app count are reduced by a Decisions Log entry before the scored runs, never after.
 
 **Metrics** (from the event log and ledger diagnostics export, `NF-4`):
 
 | ID | Metric |
 |---|---|
-| M1 | Task success: oracle tests pass and no regressions (primary) |
+| M1 | Score: W1 task success (oracle passes, no regressions); W2 requirements passed by the hidden suite (0–N) |
 | M2 | Over-limit requests sent, server overflow errors, silent-truncation warnings (must be 0 in every arm) |
-| M3 | Total tokens per run: prompt + completion, **including** summarizer/fold requests |
+| M3 | Total tokens per run, prompt + completion, **including** summarizer/fold requests (reported; compared only on blocks where both arms succeeded, all-runs totals alongside) |
 | M4 | Median and p95 utilization `U` |
 | M5 | Full compactions per run |
 | M6 | Folds: count, compression ratio, first-pass summary-validation rate (`CX-4c`) |
@@ -675,26 +688,30 @@ All blocking criteria green in CI on Windows; Scenarios A, B, C, F, G, H, and I 
 | M8 | Thrash: `context_recall` calls and redundant re-reads of previously elided content (`CX-5c`) |
 | M9 | Turns, wall-clock time, malformed or failed tool-call rate |
 | M10 | Unrecoverable-information incidents (any ledger item that cannot be restored) |
+| M11 | W2: first runnable output reached (yes/no) and the turn it was reached |
+| M12 | W2: early requirements (stated only in the opening prompt) still satisfied at the end |
+| M13 | W2: session health: declared done vs hit the cap, stalls (no new passing requirement or file change for 30 turns), unrecoverable states that would force a user to restart the chat |
 
-**Success criteria** (initial thresholds):
+**Success criteria** (pre-registered):
 
 - `AC-EX-1` **Safety (hard).** Arm C: 0 over-limit requests, 0 pinned-item losses, 0 unrecoverable-information incidents across all runs.
-- `AC-EX-2` **Efficacy, either route** (against the baseline: the better of A and D). (a) *Quality:* success(C) − success(baseline) ≥ +15 percentage points pooled, and not negative for any model. (b) *Efficiency:* success(C) ≥ success(baseline) − 5 pp, total tokens(C) ≤ 70% of baseline, and full compactions(C) ≤ 50% of A.
-- `AC-EX-3` **Cost.** If route (a) is used, total tokens including fold requests: C ≤ 125% of baseline.
-- `AC-EX-4` **Retention.** User-requirement needles 100% recalled; decision needles in folded branches ≥ 90% (as `AC-CX-5`); C within 5 pp of baseline on the retention score.
-- `AC-EX-5` **Folding earns its keep.** success(C) − success(B) ≥ +5 pp, or total tokens(C) ≤ 80% of B. Otherwise model-backed folding is not justified over truncation alone.
-- `AC-EX-6` **Reliability.** ≥ 80% of summaries pass validation on the first attempt on the reference models.
+- `AC-EX-2` **Small window ≈ large window (claim 1).** On W1 and on W2 separately: score(C) ≥ 80% of score(R), and score(C) − score(baseline) ≥ +15 percentage points (W1 success rate; W2 share of requirements passed).
+- `AC-EX-3` **One chat (claim 2), on W2.** C reaches first runnable output in at least as many runs as the baseline; C keeps ≥ 90% of early requirements (M12); and no more than one C run per app ends in an unrecoverable state or a stall that a user would have to restart from (M13).
+- `AC-EX-4` **Retention.** User-requirement needles 100% recalled; decision needles in folded branches ≥ 90% (as `AC-CX-5`); C within 5 pp of the baseline on the retention score.
+- `AC-EX-5` **Folding earns its keep.** score(C) − score(B) ≥ +10% of requirements on W2, or ≥ +5 pp success on W1. Otherwise model-backed folding is not justified over truncation alone.
+- `AC-EX-6` **Reliability.** ≥ 80% of summaries pass validation on the first attempt.
+- `AC-EX-7` **Overhead sanity.** Total tokens of C, including fold requests, ≤ 150% of the baseline's on blocks both solved. A guard against runaway summarization, not a speed or cost goal.
 
-**Decision rule** (recorded in `docs/DECISIONS.md` together with the results; the Product Owner confirms). **An `AC-EX-1` failure is a defect, not an outcome:** fix it, re-run the affected runs, and only then apply this table; if it keeps failing after fixes, report to the PO (D-026).
+**Decision rule** (recorded in `docs/DECISIONS.md` together with the results; the Product Owner confirms). **An `AC-EX-1` failure is a defect, not an outcome:** fix it, re-run the affected runs, and only then apply this table; if it keeps failing after fixes, report to the PO.
 
 | Outcome | Condition | Consequence |
 |---|---|---|
-| GO-FULL | `AC-EX-1`, `-2`, `-4`, `-5`, `-6` pass | Build Phases 4–6 as planned |
-| GO-TRUNCATION-FIRST | B satisfies `AC-EX-2` against the baseline and `AC-EX-5` fails | Ship Tier-1 truncation and deterministic digests as the core. Model-backed folding becomes opt-in and off by default; PB-021 scope shrinks. The rest of the plan proceeds with polish items trimmed to must-haves |
-| ITERATE (once) | Any outcome not matched above, for example neither B nor C satisfies `AC-EX-2`, or C satisfies it but fails `AC-EX-4` or `AC-EX-6` | One time-boxed remediation sprint aimed at the failing criteria (the PO confirms the focus), then a single re-run on a fresh task partition. No gated work (project memory) in the meantime; ungated work continues |
+| GO-FULL | `AC-EX-2` to `AC-EX-7` pass | Build project memory and ship folding as designed |
+| GO-TRUNCATION-FIRST | B satisfies `AC-EX-2` and `AC-EX-3` in C's place, and `AC-EX-5` fails | Ship Tier-1 truncation and deterministic digests as the core. Model-backed folding becomes opt-in and off by default; PB-021 scope shrinks. Project memory proceeds |
+| ITERATE (once) | Any outcome not matched above | One time-boxed remediation sprint aimed at the failing criteria (the PO confirms the focus), then a single re-run on fresh W1 tasks and new W2 app prompts. No project-memory work meanwhile; ungated work continues |
 | NO-GO | After the one re-run, neither GO row applies | Do not build project memory, and stop context-management work beyond the safety guarantees (preflight guard, ingestion caps). Write a findings report. The Product Owner chooses: a thin chat + tools + IDE client without context claims, a redesigned context approach, or pausing |
 
-**Evidence rule.** Results are recorded in `docs/experiments/exp-1-results.md` (created when runs complete) with run logs retained. No GO decision is claimed without that file. Changing any threshold above before the first scored run requires a Decisions Log entry (§6 preamble).
+**Evidence rule.** Results are recorded in `docs/experiments/exp-1-results.md` (created when runs complete) with run logs, prompts, and hidden suites retained. No GO decision is claimed without that file. Changing any threshold before the first scored run requires a Decisions Log entry; after it, only an entry marked post-hoc.
 
 ---
 
@@ -867,22 +884,22 @@ All decisions are recorded in [`docs/DECISIONS.md`](DECISIONS.md), the single de
 3. **Initial supported languages** for syntax highlighting and `outline_file` (proposed: Rust, TypeScript/JavaScript, Python, JSON/TOML/YAML/Markdown).
 4. ~~Orchestrator editing~~ — moot while orchestration is deferred (D-019).
 5. **Application name** and branding.
-6. **EXP-1 specifics (§6.10):** the candidate repository and task set; the compute and wall-clock budget (rough ceiling about 1.8 h per run, see §6.10 Cost; the pilot measures it); whether a second model runs alongside Tiel Coder 35B-A3B, and which (one model halves the run count but also halves the evidence, and drops the "not negative for either model" check); and confirmation of the pre-registered thresholds. *Resolved:* a window larger than the 32k tier is available for Arm R (Tiel Coder at 128k).
+6. **EXP-1 specifics (§6.10)** — *approach resolved (D-027):* one model (Tiel Coder 35B-A3B); W1 starts by measuring Catalysta's own repository against the size rule; W2 app prompts and hidden acceptance suites are written and frozen before the pilot. Still to be done (work, not decisions): choosing the W1 tasks and the W2 apps, and sizing the run count from the pilot's measured cost.
 7. ~~Gate scope~~ — *Resolved (D-026):* only project memory is gated; everything else proceeds.
-8. **Git:** system `git` CLI (proposed default) versus libgit2/`gix`; and whether mutating Git tools are ever exposed to the model (`GIT-5`).
-9. **Project memory:** database only versus mirrored repository files (for example `.catalysta/memory/`); export format; whether the six types and status vocabularies are right; whether `ask_user` stays as a standalone tool now that orchestration is deferred.
-10. **Editor and edit visualization:** confirm CodeMirror 6 pending the Phase 5 spike, and confirm that `ED-7`, per-hunk revert in `ED-8`, and `ED-11` move from MUST to SHOULD.
-11. **Modes:** with the orchestrator deferred, keep three modes (Plan, Code, Debug) or collapse to one mode plus toggles.
-12. **Permission modes:** `DCG` is used in §2.1 without a definition elsewhere in this document; define it in §4.4 or rename.
+8. ~~Git~~ — *Resolved (D-027):* system `git` CLI; no mutating Git tools for the model in the MVP.
+9. ~~Project memory~~ — *Resolved (D-027):* SQLite only, Markdown/JSON export SHOULD; the six types stand; `ask_user` stays.
+10. ~~Editor and edit visualization~~ — *Resolved (D-027):* CodeMirror 6, subject to the Phase 5 spike; `ED-7`, per-hunk revert, and `ED-11` are SHOULD.
+11. ~~Modes~~ — *Resolved (D-027):* keep Plan, Code, and Debug; separate modes keep each prompt and tool list small.
+12. ~~Permission modes~~ — *Resolved (D-027):* DCG is the destructive command guard, defined in `PM-9`.
 13. **Credential storage:** K-009 (`keyring` integration) must be resolved before the first real API key is used. EXP-1 against local endpoints needs no key.
-14. ~~EXP-1 thresholds vs sample size~~ — *Resolved in part (D-026):* paired analysis and run-count thresholds (§6.10). Still open: whether total tokens become the primary measure for B vs C (`AC-EX-5`), which depends on item 21.
+14. ~~EXP-1 thresholds vs sample size~~ — *Resolved (D-026, D-027):* paired analysis and run-count thresholds; tokens are reported, never a GO route; W2's graded score carries the folding comparison.
 15. ~~EXP-1 decision-rule gaps~~ — *Resolved (D-026):* an `AC-EX-1` failure is a defect; unmatched outcomes go to ITERATE (§6.10).
 16. ~~EXP-1 token comparisons~~ — *Resolved (D-026):* tokens compared on blocks where both arms succeeded, all-runs totals reported alongside.
 17. ~~EXP-1 baseline strength~~ — *Resolved (D-026):* ingestion caps are shared by every arm; Arm D is required; the baseline is the better of A and D.
 18. ~~Tool-loop safety before the policy engine~~ — *Resolved (D-026):* path confinement (`PI-6` canonicalization and workspace-root confinement) moves into PB-015; the loop stays headless until PB-016.
 19. ~~Decision numbering~~ — *Resolved (D-026):* `docs/DECISIONS.md` is the single log; the former D1–D22 are PD-01–PD-22 there (§9.1).
 20. ~~Project memory validation~~ — *Resolved (D-026):* SHOULD checks added to `TI-8`.
-21. **What EXP-1 tests:** the PO's stated goal is not speed: it is that users with small context windows can work on very large projects, and can do a whole project in one chat. The protocol above tests single tasks at a fixed 32k window and offers a token-saving route to GO. A reframe is proposed (compare C at a small window with the same model at a large window; add a multi-task "one chat" campaign; demote tokens to a reported cost) and awaits PO confirmation before §6.10 is rewritten.
+21. ~~What EXP-1 tests~~ — *Resolved (D-027):* the two product claims (small window ≈ large window; a whole project in one chat), tested by W1 and W2 in §6.10.
 
 ---
 

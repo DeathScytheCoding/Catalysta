@@ -183,8 +183,11 @@ fidelity (K-017), persisting user messages (K-015 minimal fix), the live smoke t
 **PO decisions recorded 2026-12-09 (D-026):** only project memory waits for EXP-1; EXP-1 analysis is
 paired, Arm D is required, the baseline is the better of A and D, and the decision-rule gaps are closed;
 path confinement moves into PB-015; `docs/DECISIONS.md` is the single log (spec D1–D22 → PD-01–PD-22).
-**Still open:** what EXP-1 should test (spec §9.2 item 21, Q-016; reframe proposed), a second model (Q-009),
-and the older Q-004, Q-006–Q-008.
+**Then (D-027):** EXP-1 rewritten around the two product claims, small window ≈ large window on an
+existing large project (W1) and a whole app built in one chat from one prompt (W2, the PO's idea), on one
+model (Tiel Coder 35B-A3B) with Arm R at 128k as the reference; DCG = destructive command guard (`PM-9`);
+Git CLI with no mutating model tools; memory in SQLite only; three modes; D-020–D-024 accepted. **No PO
+decisions are open.** Backlog total 259 points (PB-055 added).
 
 **Do NOT:** start Sprint 4 work; implement orchestration, subagents, the knowledge base, or scrum views
 (all deferred); build a chat path that bypasses the request queue or the future preflight guard; use a
