@@ -3,7 +3,7 @@ Catalysta
 <p align="center">
   <strong>Smaller models. Bigger projects. Smarter context.</strong>
   <br />
-  An open-source AI coding environment built around proactive context management, persistent project knowledge, and remote agent supervision.
+  A local-first, Windows-first AI coding environment built around proactive context management, structured project memory, and a lightweight IDE with Git tools.
   <br /><br />
   <a href="https://www.gnu.org/licenses/gpl-3.0">
     <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="GPL-3.0 License" />
@@ -29,66 +29,69 @@ Most coding agents rely heavily on their available context window. As projects g
 
 Catalysta takes a different approach.
 
-Rather than relying on increasingly large context windows, Catalysta treats context as a resource that must be actively managed. Through proactive context folding, selective retrieval, and structured information management, the goal is to allow models to work on projects far larger than their immediate context window.
+Rather than relying on increasingly large context windows, Catalysta treats context as a resource that must be actively managed. Through proactive context folding, selective truncation, and structured information management, the goal is to allow models to work on projects far larger than their immediate context window.
 
-The longer-term vision extends beyond context management with a persistent project knowledgebase and a mobile interface for monitoring and interacting with agents remotely.
+Catalysta is a desktop app made of five parts: a chat window with tool calling, an integrated IDE surface (an embedded editor component, file explorer, and terminal), Git tools, context folding and intelligent truncation, and a structured project memory. Larger ideas (a full knowledge base, multi-agent orchestration, and mobile supervision) are deferred, not dropped; see the roadmap.
 
 Catalysta isn’t designed to make AI coding faster. It’s designed to make smaller models capable of doing more with the resources they have.
 
 Key Features
 
-Intelligent Context Management
+Status markers: **Implemented (early)** means the project documents record it as built, and it is not a claim of release quality; **MVP** means planned for the first release; **v2** means a planned later layer; **Deferred** means intentionally postponed and kept in the plans.
 
-Treat context as a limited resource rather than an ever-growing conversation history.
+Chat with Tool Calling
+
+Talk to a local or remote model that can act on your project.
+
+* Streaming chat with any OpenAI-compatible endpoint, with a serialized request queue, cancellation, and conversation resume: Implemented (early).
+* Model and provider configuration: Implemented (early).
+* Tool-calling loop for reading, searching, editing, and running commands: MVP.
+* Configurable tool permissions and approval workflows: MVP.
+
+Intelligent Context Management (the core feature)
+
+Treat context as a limited resource rather than an ever-growing conversation history. All of this is MVP.
 
 * Proactive context management: Continuously manage the information available to the model before the context window becomes full.
 * Context folding: Consolidate completed investigations and work into structured summaries.
 * Selective truncation: Remove information that is no longer immediately relevant without permanently losing it.
 * Context recovery: Preserve previously removed information so it can be retrieved when needed.
-* Context inspection: Understand what information is currently being sent to the model and why.
+* Context inspection: A basic view of what is being sent to the model and why.
+* Early validation: before the rest is built, an experiment compares outcomes with and without folding and truncation on a repository larger than the model's context window. Its result decides how much of the rest gets built.
 
-Agent Orchestration
+Integrated Development Environment (MVP)
 
-Coordinate multiple specialized agent conversations to handle complex development tasks.
+A light IDE surface built on existing components. Catalysta does not build an editor from scratch.
 
-* Dedicated orchestrator, planning, coding, and debugging workflows.
-* Subagents with independent context windows.
-* Task delegation and completion reporting.
-* Automatic detection of stalled or unproductive agents.
-* Escalation of unresolved problems back to the orchestrator.
+* An embedded editor component (CodeMirror 6 is the current recommendation, pending a spike) for viewing, light editing, and diffs.
+* File explorer, tabs, search, and an integrated terminal.
+* A changed-files list with revert for agent edits.
+* Usable with no model configured.
 
-Integrated Development Environment
+Git Tools (MVP)
 
-A desktop development environment that combines traditional coding workflows with AI-assisted development.
+* Status, diff, stage/unstage, commit, and branch.
+* This is not a full Git client. Anything more is done in the terminal.
 
-* Code editor with live agent-edit visualization.
-* Integrated terminal and file explorer.
-* AI chat with tool-calling support.
-* File search, diffs, and change management.
-* Model and provider configuration.
-* Configurable tool permissions and approval workflows.
+Project Memory (MVP)
 
-Persistent Project Knowledgebase (Planned)
+A structured, agent-maintained store that persists what the project has concluded, outside the model's context.
 
-Give agents access to project knowledge beyond their active conversation history.
+* Typed entries: decisions, architecture notes, known issues, dead ends, backlog items, and plans.
+* Revision history, links between entries, and provenance back to the work that produced them. You can read and edit everything.
+* Structured and keyword lookup only. No semantic indexing or embeddings in the MVP.
 
-* Persistent architectural and technical documentation.
-* Semantic search and information retrieval.
-* Source code indexing and discovery.
-* Historical conversation knowledge.
-* Relevant context retrieval across development sessions.
+Scrum-style Views (Planned for v2)
 
-Remote Mobile Supervision (Planned)
+* Backlog, Sprint, and Task tabs built as views over project memory, not as a separate system. The memory schema is designed now so this is possible later.
 
-Take your coding sessions with you without moving the development environment off your computer.
+Post-MVP / Deferred
 
-* Monitor active conversations from a phone.
-* Send messages and instructions to running agents.
-* Approve or reject tool calls remotely.
-* Follow agent activity and execution progress.
-* Interact with multiple running sessions.
+Intentionally postponed. The designs are kept in the project documents and can be reinstated.
 
-The intended approach is a mobile-friendly web interface that communicates with the desktop application over a local network.
+* Full persistent knowledge base: semantic search, source code indexing, and historical conversation retrieval.
+* Multi-agent orchestration and subagents, including detection of stalled agents and escalation.
+* Mobile / remote agent supervision: a mobile-friendly web interface for monitoring sessions, messaging agents, and approving tool calls over a local network.
 
 ⸻
 
@@ -96,7 +99,7 @@ Architecture
 
 Catalysta uses a modular architecture designed to separate the application interface, agent orchestration, context management, and infrastructure.
 
-The core is written in Rust and remains independent of the desktop UI. This allows the same application logic and event infrastructure to support additional interfaces in the future, including the planned mobile web interface.
+The core is written in Rust and remains independent of the desktop UI. This allows the same application logic and event infrastructure to support additional interfaces in the future, including a possible future mobile web interface (deferred).
 
 Technology Stack
 
@@ -106,12 +109,13 @@ Async runtime	Tokio
 Desktop framework	Tauri 2
 Frontend	React + TypeScript
 Frontend tooling	Vite
-Code editor	CodeMirror 6
+Code editor	CodeMirror 6 (embedded; recommended, spike pending)
 Terminal	xterm.js + portable-pty
 Database	SQLite (WAL)
 HTTP client	reqwest
 Token estimation	tiktoken-rs
-Code indexing	tree-sitter
+Code outlines (optional)	tree-sitter
+Git	System git CLI (proposed)
 Testing	Cargo, proptest, Playwright
 
 High-Level Architecture
@@ -121,12 +125,14 @@ flowchart TB
     subgraph APP["Tauri Desktop Application"]
         API["Command & Event Interface"]
         subgraph CORE["Rust Application Core"]
-            ORCH["Agent Orchestration"]
+            ORCH["Agent Loop & Tool Calling"]
             CTX["Context Manager"]
             PROVIDER["Model Providers"]
             TOOLS["Tool Execution"]
             PERM["Permissions & Approvals"]
             WORKSPACE["Workspace & File Services"]
+            MEMORY["Project Memory"]
+            GITSVC["Git Service"]
             PERSIST["Persistence Layer"]
         end
     end
@@ -143,6 +149,10 @@ flowchart TB
     CTX <--> PERSIST
     PERSIST <--> DB
     WORKSPACE <--> FS
+    ORCH <--> MEMORY
+    MEMORY <--> PERSIST
+    TOOLS <--> GITSVC
+    GITSVC <--> FS
     PROVIDER <--> MODEL
 
 The architecture is designed around a few important boundaries:
@@ -159,7 +169,7 @@ Design Philosophy
 
 Principle	Description
 Context over context windows	Better information management is more valuable than simply increasing context capacity.
-Knowledge persists	Agents should build on previous work rather than continually rediscovering project information.
+Memory persists	Agents record decisions, dead ends, and plans in structured project memory instead of rediscovering them.
 Hardware accessibility	Useful AI development shouldn’t require expensive GPUs or enormous models.
 Model agnostic	Avoid unnecessary dependence on a specific model or provider.
 User control	Users remain in control of permissions, tool execution, and important actions.
@@ -181,49 +191,43 @@ The ambition is to make project complexity less dependent on model size.
 
 Roadmap
 
-Catalysta is currently in early development. The following roadmap represents the broader development vision.
+Catalysta is currently in early development. The roadmap follows the rescoped MVP (specification v3.0, 2026-12-09). Boxes are checked only for work the project documents record as delivered.
 
-* [ ]	Phase 1 — Core Application
-    * [ ]	Desktop application foundation
-    * [ ]	Project and workspace management
-    * [ ]	Code editor, file explorer, and terminal
-    * [ ]	OpenAI-compatible model integration
-    * [ ]	Agent tool-calling workflow
-    * [ ]	Session persistence
-* [ ]	Phase 2 — Context Management
-    * [ ]	Context tracking and token accounting
-    * [ ]	Context ledger and branch management
-    * [ ]	Proactive context folding
+* [x]	Phase 0 — Foundation
+    * [x]	Desktop application foundation, command/event interface, SQLite event log, settings, logging
+    * [x]	OpenAI-compatible provider connectivity
+* [x]	Phase 1 — Streaming chat
+    * [x]	Streaming transport, cancellation, retries, and a serialized request queue
+    * [x]	Basic chat UI with context meter and conversation resume
+    * [ ]	Live smoke test against a local model server (not yet recorded)
+* [ ]	Phase 2 — Context core
+    * [ ]	Context ledger and token accounting
+    * [ ]	Preflight guard that never sends an over-limit request
+    * [ ]	Secure credential storage
+    * [ ]	Tool-calling loop
     * [ ]	Selective truncation and recovery
+    * [ ]	Branch management and proactive context folding
     * [ ]	Last-resort conversation compaction
-    * [ ]	Context inspection interface
-* [ ]	Phase 3 — Agent Orchestration
-    * [ ]	Orchestrator workflow
-    * [ ]	Planning, coding, and debugging agents
-    * [ ]	Subagent delegation
-    * [ ]	Completion reporting and escalation
-    * [ ]	Loop detection and recovery
-* [ ]	Phase 4 — Application Refinement
-    * [ ]	Settings and provider management
-    * [ ]	Permission and approval workflows
-    * [ ]	Workspace checkpoints and recovery
-    * [ ]	Security and reliability testing
-    * [ ]	Performance and usability improvements
-* [ ]	Phase 5 — Persistent Knowledgebase
-    * [ ]	Project knowledge storage
-    * [ ]	Semantic search and retrieval
-    * [ ]	Source code indexing
-    * [ ]	Historical session knowledge extraction
-    * [ ]	Knowledge-aware agent workflows
-* [ ]	Phase 6 — Remote Mobile Supervision
-    * [ ]	Desktop communication service
-    * [ ]	Mobile-friendly web interface
-    * [ ]	Real-time conversation monitoring
-    * [ ]	Remote messaging and agent interaction
-    * [ ]	Remote tool approvals
-    * [ ]	Authentication and secure remote access
+    * [ ]	Basic context inspection
+* [ ]	Phase 3 — Validation experiment (gate)
+    * [ ]	Compare outcomes with and without folding and truncation on a repository larger than the context window
+    * [ ]	Record the result and decide how much of the rest to build
+* [ ]	Phase 4 — Project memory and safe tool use
+    * [ ]	Typed, revisioned project memory with agent tools and a viewer
+    * [ ]	Permission and approval workflows, workspace trust, path confinement
+* [ ]	Phase 5 — IDE surface and Git
+    * [ ]	Embedded editor, file explorer, tabs, search, terminal
+    * [ ]	Diffs, checkpoints, and revert for agent edits
+    * [ ]	Git tools: status, diff, stage/unstage, commit, branch
+* [ ]	Phase 6 — Hardening and release
+    * [ ]	Crash recovery, security and reliability testing, performance, packaging
+* [ ]	Planned v2 — Scrum-style Backlog / Sprint / Task views over project memory
+* [ ]	Post-MVP / Deferred
+    * [ ]	Persistent knowledge base (semantic search, indexing, historical retrieval)
+    * [ ]	Multi-agent orchestration and subagents
+    * [ ]	Remote mobile supervision
 
-See SCRUM.md and the project documentation for detailed development tasks and sprint progress.
+See docs/MASTER-SPEC.md (authoritative), docs/DYNAMIC-SCRUM.md, and docs/DECISIONS.md for the specification, detailed development tasks, and sprint progress.
 
 ⸻
 
@@ -237,7 +241,7 @@ Contributing
 
 Catalysta is an open-source project. Contributions, suggestions, bug reports, and feedback are welcome as development progresses.
 
-If you’re interested in local AI development, context engineering, agent orchestration, or making smaller models more useful for software development, contributions in these areas are particularly valuable.
+If you’re interested in local AI development, context engineering, agent tooling, or making smaller models more useful for software development, contributions in these areas are particularly valuable.
 
 License
 

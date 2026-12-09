@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | **Document purpose** | Primary source of truth for product scope, architecture, requirements, acceptance criteria, and roadmap |
-| **Version** | 2.0 (MVP re-scope) |
-| **Date** | 2026-11-28 |
-| **Status** | Planning / pre-MVP |
+| **Version** | 3.0 (context-first MVP re-scope) |
+| **Date** | 2026-12-09 |
+| **Status** | Planning / pre-MVP. Re-scoped 2026-12-09 (Decisions D23–D28); the superseded orchestrator-first scope is preserved in §8, not deleted |
 | **Working title** | Catalysta |
 | **Primary language** | Rust (core), TypeScript (frontend) |
 | **Target platform** | Windows-first; cross-platform is an architectural constraint, not an MVP deliverable |
@@ -18,7 +18,7 @@
 - This document is authoritative. If an implementation decision conflicts with it, do **not** silently diverge: evaluate alternatives, record the tradeoff in the Decisions Log (§9), and update this document.
 - Requirement keywords: **MUST** (required for MVP), **SHOULD** (expected; may be deferred with a logged reason), **MAY** (optional).
 - Requirements have IDs (e.g., `CX-4`) so plans, tests, and commits can reference them.
-- Anything marked **[POST-MVP]** is explicitly out of scope. Do not implement it, but do not make architectural choices that block it.
+- Anything marked **[POST-MVP]** or **[DEFERRED]** is explicitly out of scope. Do not implement it, but do not make architectural choices that block it. **[DEFERRED]** marks capabilities that were in the v2.0 MVP and were cut by the v3.0 rescope (2026-12-09). Their requirement text is preserved in §8 so it can be reinstated; it is not deleted and it is not binding on the MVP.
 
 ---
 
@@ -26,26 +26,25 @@
 
 ### 1.1 MVP objective
 
-Build a single desktop application in which a developer can **write code by hand, with a local LLM, or both**, while the application **actively manages the model's context window throughout the session**: not by panicking when the window fills, but by continuously folding finished work into summaries and discarding information that is no longer needed.
+Build a single local-first, Windows-first desktop application in which a developer chats with an LLM that can call tools against their project, inside a lightweight IDE surface, while the application **actively manages the model's context window throughout the session**: not by panicking when the window fills, but by continuously folding finished work into summaries and discarding information that is no longer needed.
 
-The MVP consists of:
+The central bet is that this makes smaller models effective on projects larger than their context window. That bet is tested early by a defined experiment (§6.10, EXP-1) whose result **gates how much of the rest of the MVP is built**.
 
-1. A real code editor, file explorer, and terminal.
-2. A chat window connected to any **OpenAI-compatible** endpoint (local or remote). Anthropic-compatible endpoints are post-MVP (§8), but the provider layer is designed so they can be added without touching core logic.
-3. A tool-calling loop so the model can read, search, edit, and run commands in the project.
-4. A **proactive context management system** (folding, truncation, last-resort compaction) that guarantees the model's context limit is never exceeded.
-5. An **orchestrator mode**: an orchestrator conversation delegates work to subagents (plan / code / debug) running on the same model with fresh contexts, and stuck subagents escalate back to the orchestrator instead of failing.
-6. A side-by-side UI for orchestrator, subagent, and editor, with live visualization of agent edits.
-7. Preliminary system prompts for orchestrator, plan, code, and debug modes.
-8. An orchestration architecture (see §7.1): a persistent **Manager Mode** orchestrator whose state is reconstructable from durable data; **isolated worker subagents** that run scoped, same-model tasks; configurable **worker profiles** (Researcher, Architect, Coder, Reviewer); **persistent tasks, subtasks, and todos** with acceptance criteria and basic dependency-aware planning; **sequential execution** with a scheduler architecture built to support later parallelism; **worker-level context budgeting, compaction, and checkpointing**; a **Manager-level context assembly, compaction, and reconstruction** layer; **basic branch identification and structured summaries**; **persistent project knowledge** and **task checkpoints**; **Manager-reviewed subtask completion**; **explicit user approval before task completion and rollover**; **task revision tracking** and recovery after interruptions; and **basic visibility** into tasks, workers, execution queues, and context usage.
+The MVP consists of five parts:
 
-The orchestration architecture is decomposed in detail in the proposed architecture reference (§7.1). The MVP scope of that architecture is confirmed below; parallel/automatic execution, advanced scheduling, automatic worker replacement, autonomous branch folding, advanced semantic retrieval, hierarchical memory consolidation, knowledge graphs, and a full interactive Context Inspector are explicitly deferred to post-MVP (§1.4).
+1. **Chat with tool calling.** A streaming chat window connected to any **OpenAI-compatible** endpoint (local or remote), with a tool-calling loop (read, search, edit, run) under code-enforced permissions. It is built on the existing Sprint 3 streaming chat and serialized request queue. Anthropic-compatible endpoints are post-MVP (§8); the provider layer is designed so they can be added without touching core logic.
+2. **An integrated IDE surface.** An existing, embedded editor component (CodeMirror 6, §3.5) for viewing, light editing, and diffs, plus a file explorer and an integrated terminal. Catalysta does **not** build an editor.
+3. **Git tools.** Status, diff, stage/unstage, commit, and branch (§4.1, `GIT-*`). This is not a full Git client.
+4. **Context folding and intelligent truncation.** The core differentiator (§4.5): the immutable ledger and computed working-context view, the preflight guard, Tier-1 truncation, branch folding with validation, reversible recall, and last-resort compaction, together with the recovery design (`CX-11`, `DA-4`). It guarantees the model's context limit is never exceeded.
+5. **Project memory.** A structured, agent-maintained store of typed entries: decisions, architecture notes, known issues, dead ends, backlog items, and plans (§4.6). It is a lightweight replacement for a knowledge base, with no semantic indexing or embeddings in the MVP. Its schema is designed now so that scrum-style views can be layered on later without a new data system (`MEM-13`, §8.2).
+
+**Cut or deferred from the v2.0 MVP** (preserved in §8, see §8.0): multi-agent orchestration and subagents (including stalled-agent detection and escalation, and the Manager/worker/scheduler architecture), the full persistent knowledge base (semantic search, source indexing, historical conversation retrieval), and mobile/remote agent supervision. A small piece of orchestration is retained only where folding needs it: branch lifecycle and mechanical summary validation (`CX-3`, `CX-4c`), and per-run autonomy limits (`PM-7`).
 
 ### 1.2 The problem being solved
 
 Existing coding tools treat context as a bucket that fills until it overflows, then lose information in an uncontrolled way. Long exploration sessions bloat context with file dumps, dead ends, and repeated tool output.
 
-This application treats context as a **budgeted resource that is curated continuously**. The central idea is the **rabbit hole model**: when the model (or a subagent) finishes a line of investigation, that line is *closed* and *folded* into a short structured summary. Information that is no longer needed is truncated, and everything removed stays recoverable. Full compaction of the entire context is the last resort.
+This application treats context as a **budgeted resource that is curated continuously**. The central idea is the **rabbit hole model**: when the model finishes a line of investigation, that line is *closed* and *folded* into a short structured summary. Information that is no longer needed is truncated, and everything removed stays recoverable. Full compaction of the entire context is the last resort.
 
 ### 1.3 Definition of context failure
 
@@ -62,14 +61,17 @@ Specifically, each of the following is a failure:
 ### 1.4 Non-goals for the MVP
 
 - The app does **not** host its own agent or model. It is a client/harness that connects to external endpoints.
-- No separate models, providers, or machines for subagents. Subagents always use the same provider profile and model as their parent. The UI exposes only "Same as parent" for the subagent provider in the MVP; choosing a different provider per subagent is a post-MVP feature (§8), and the data model reserves a `provider_ref` field for it (`OR-1a`).
-- No Anthropic-compatible (Messages API) provider. The MVP supports OpenAI-compatible endpoints only.
-- No mobile/PWA interface, no remote access, no network-exposed server.
-- No persistent project knowledge base, no semantic/vector retrieval, no knowledge subagent.
+- **We do not build an editor.** The editor is an embedded third-party component (§3.5). No custom language servers, refactoring engine, or editor features beyond what the component provides plus the document-service integration in §4.1.
+- **No full Git client.** No push/pull/fetch, merge/rebase, stash, remotes management, conflict-resolution UI, or history graph. Anything beyond `GIT-1` is done in the terminal.
+- **Single agent.** No orchestrator mode, subagents, worker profiles, task/subtask/todo scheduler, or stalled-agent detection and escalation (**[DEFERRED]**, §8.1). Every conversation is a single direct conversation with one model.
+- No separate models, providers, or machines per agent role. No Anthropic-compatible (Messages API) provider; the MVP supports OpenAI-compatible endpoints only.
+- **No full persistent knowledge base**: no semantic/vector search, no source-code indexing, no historical-conversation retrieval, no knowledge subagent (**[DEFERRED]**, §8). Project memory (§4.6) is the MVP's lightweight substitute and is structured/keyword only.
+- **No scrum views in the MVP.** Backlog/Sprint/Task tabs are a planned v2 layer over project memory (§8.2). The MVP only guarantees the schema can support them (`MEM-13`).
+- No mobile/PWA interface, no remote access or remote supervision, no network-exposed server (**[DEFERRED]**, §8).
 - No MCP, LSP, debugger integration, or extension system.
-- No automatic Git staging or committing.
+- No automatic Git staging or committing by the model. Git operations in the Git panel are user actions (`GIT-4`, `GIT-5`).
 
-The following orchestration/context-management capabilities are explicitly **deferred to post-MVP** (see §7.1 for the full target architecture): parallel and automatic execution modes; configurable concurrent-worker limits; advanced resource-aware and conflict-aware scheduling; automatic worker replacement and sophisticated recovery; advanced branch inference and autonomous branch folding; advanced semantic retrieval and hierarchical memory consolidation; knowledge graphs and sophisticated contradiction detection; a full interactive Context Inspector (branch visualization, restoration controls, detailed analytics); worker-to-worker collaboration and shared knowledge spaces; distributed or cloud-based execution; advanced orchestration analytics and execution replay; and visual workflow editors / other nonessential interface complexity.
+The orchestration and context-management capabilities that the v2.0 spec and the `plans/orchestration-and-context-management-plan.md` reference placed in the MVP, and that are now deferred, are listed in §8.0 and §7.1.
 
 ### 1.5 Design principles
 
@@ -79,7 +81,7 @@ The following orchestration/context-management capabilities are explicitly **def
 4. **Model-agnostic.** Differences in window size, tool-calling quality, tokenization, and API format are normalized.
 5. **Permissions live in code, not in prompts.** The model can never grant itself authority.
 6. **UI-agnostic core.** The Rust core exposes commands and an event stream so a PWA can attach later without a rewrite.
-7. **Hand-coding is first class.** The app MUST be fully usable as an editor with no model configured.
+7. **Usable without a model.** The IDE surface (explorer, editor for viewing and light editing, diff, terminal, Git panel) MUST work with no model configured. It is deliberately a light surface built on an embedded editor component, not a from-scratch editor.
 8. **Measurable.** Every core promise has an automated test.
 
 ---
@@ -90,23 +92,22 @@ The following orchestration/context-management capabilities are explicitly **def
 
 | Area | Summary |
 |---|---|
-| Editor & workspace | Code editor, file tree, tabs, terminal, search, diff view, file watching, checkpoints/revert |
-| Chat | Streaming chat, tool-call display, file/selection references, stop/cancel |
+| Chat & tool calling | Streaming chat (delivered in Sprint 3), tool-call display, file/selection references, stop/cancel; built-in tool loop with per-mode allowlists |
 | Model connectivity | OpenAI-compatible endpoints; capability probing; token accounting |
-| Tool system | Built-in tools only; per-mode allowlists; permissions and approvals |
-| Permission modes | DCG, Ask me, Auto-approve (reviewer subagent), Full-send |
-| Settings | Settings framework with Providers, Agents, Context, Permissions, Editor, Workspace, and Diagnostics pages |
-| Context management | Ledger, branches, folding, truncation, last-resort compaction, inspector UI, recall |
-| Orchestrator mode | Delegation, subagent runs, completion tool, loop detection, escalation |
-| Orchestration architecture | Persistent Manager Mode orchestrator; isolated worker subagents with fresh scoped contexts; worker profiles (Researcher, Architect, Coder, Reviewer); persistent tasks/subtasks/todos with acceptance criteria and basic dependency planning; sequential execution with a scheduler built for later parallelism; worker-level context budgeting/compaction/checkpointing; Manager-level context assembly/compaction/reconstruction; basic branch identification and structured summaries; persistent project knowledge and task checkpoints; Manager-reviewed subtask completion; explicit user approval before completion and rollover; task revisions and interruption recovery; basic task/worker/queue/context-usage visibility (see §7.1) |
-| Prompts | Preliminary system prompts for orchestrator, plan, code, debug |
-| Persistence | SQLite ledger, event log, settings, crash recovery |
+| Context management (core differentiator) | Ledger, working-context view, branches, folding, Tier-1 truncation, last-resort compaction, recall, basic inspector and context meter, preflight guard. Validated by EXP-1 (§6.10) |
+| Project memory | Typed, agent-maintained entries (`decision`, `architecture_note`, `known_issue`, `dead_end`, `backlog_item`, `plan`) with revisions, links, and provenance; structured/keyword retrieval only (§4.6) |
+| IDE surface | Embedded editor component (CodeMirror 6) for viewing, light editing, and diffs; file explorer, tabs, integrated terminal, search, file watching; changed-files panel with checkpoints/revert |
+| Git tools | Status, diff, stage/unstage, commit, branch. UI-driven; read-only for the model by default (§4.1) |
+| Tool system & permissions | Built-in tools only; per-mode allowlists; permission modes DCG, Ask me, Full-send (the reviewer-subagent "Auto-approve" mode is deferred with subagents) |
+| Modes & prompts | Preliminary Plan, Code, and Debug prompts (the Orchestrator mode and prompt are deferred) |
+| Settings | Providers, Context, Permissions, Editor, Workspace, Memory, Git, and Diagnostics pages; the Agents page is reduced to mode manifests and autonomy limits |
+| Persistence | SQLite ledger, event log, settings, project memory, crash recovery |
 | Security baseline | Prompt-injection defenses, path scoping, tool approvals, workspace trust |
-| Testing | Mock endpoint, soak/retention harness, fault injection |
+| Testing | Mock endpoint, soak/retention harness, fault injection, EXP-1 experiment harness |
 
-### 2.2 Out of scope (future phases; see §8)
+### 2.2 Out of scope (deferred / future phases; see §8)
 
-PWA companion and remote access (Phase 7, immediately after MVP), Anthropic-compatible provider, persistent knowledge base, semantic/hybrid retrieval, knowledge subagent, MCP, LSP, per-subagent providers/models, concurrent subagents, multi-machine execution, and everything else listed in §8.
+Orchestrator mode and subagents (including stuck detection and escalation, the Manager/worker/scheduler architecture), the full persistent knowledge base (semantic/hybrid retrieval, source indexing, historical conversation retrieval, knowledge subagent), mobile/remote supervision (PWA, Phase 7), scrum views (v2 layer), Anthropic-compatible provider, MCP, LSP, per-subagent providers/models, concurrent subagents, multi-machine execution, and everything else listed in §8.
 
 ---
 
@@ -117,7 +118,7 @@ PWA companion and remote access (Phase 7, immediately after MVP), Anthropic-comp
 ```
 ┌───────────────────────────────────────────────────────────┐
 │                  Desktop UI (Tauri webview)               │
-│  File tree │ Editor │ Chat / Orchestrator │ Subagent │ Term│
+│  File tree │ Editor │ Chat │ Git │ Memory │ Terminal       │
 └──────────────────────────┬────────────────────────────────┘
                            │  Commands in / Events out
                            │  (adapter today: Tauri IPC;
@@ -126,13 +127,13 @@ PWA companion and remote access (Phase 7, immediately after MVP), Anthropic-comp
 │                      Rust Core (UI-agnostic)              │
 │                                                           │
 │  Session Manager        Context Manager                   │
-│  Orchestration (runs,   (ledger, branches, folding,       │
-│   loop detector,         truncation, compaction,          │
-│   escalation)            budgeter, preflight guard)       │
+│  Project Memory         (ledger, branches, folding,       │
+│  (typed entries,         truncation, compaction,          │
+│   revisions, links)      budgeter, preflight guard)       │
 │  Tool Registry          Permission Manager                │
 │  Model Providers        Workspace Services                │
 │  (OpenAI-compat)        (fs, watcher, search, PTY,        │
-│  Event Bus               checkpoints, diffs)              │
+│  Event Bus               git, checkpoints, diffs)         │
 └───────────────┬────────────────────────────┬──────────────┘
                 │                            │
 ┌───────────────▼───────────┐   ┌────────────▼─────────────┐
@@ -150,11 +151,11 @@ PWA companion and remote access (Phase 7, immediately after MVP), Anthropic-comp
 - `ARCH-4` Components communicate through defined interfaces (traits/crates), not shared mutable internals.
 - `ARCH-5` Agent/tool loops MUST run in the Rust core, not in the frontend.
 - `ARCH-6` Closing a webview window is not required to stop the core in the future; the MVP may stop runs when the app exits, but MUST persist their state as *interrupted*.
-- `ARCH-7` All model requests (main loop, subagents, summarizers) MUST pass through a single **request pipeline** that includes the preflight context guard (`CX-8`) and a request queue.
+- `ARCH-7` All model requests (main loop, summarizers, and, once added post-MVP, subagents) MUST pass through a single **request pipeline** that includes the preflight context guard (`CX-8`) and a request queue.
 
 ### 3.3 Harness, not agent runtime
 
-The app contains a **tool-calling loop** (send context → receive response → execute tool calls under permissions → append results → repeat). It does **not** include a model, an inference engine, or a hosted agent. Orchestrator and subagents are *roles played by the same external model*, differentiated by system prompt, tool allowlist, and context.
+The app contains a **tool-calling loop** (send context → receive response → execute tool calls under permissions → append results → repeat). It does **not** include a model, an inference engine, or a hosted agent. Plan, Code, and Debug are *modes of the same external model*, differentiated by system prompt, tool allowlist, and context. (Orchestrator and subagent roles are deferred, §8.1.)
 
 ### 3.4 Technology choices
 
@@ -165,27 +166,35 @@ Choices are preferred defaults. Each sits behind a replaceable interface.
 | Core language | Rust | Tokio async runtime |
 | Desktop shell | Tauri 2 | WebView2 on Windows |
 | Frontend | TypeScript + React + Vite | State store: Zustand (or similar); docking/resizable panes library (e.g., `dockview` / `react-resizable-panels`) |
-| Code editor | **CodeMirror 6** | See §3.5 |
+| Code editor | **CodeMirror 6** (embedded component; not built in-house) | See §3.5 |
 | Terminal | xterm.js + `portable-pty` (ConPTY on Windows) | |
 | Persistence | SQLite via `rusqlite` (WAL mode) + migrations | Hidden behind a persistence trait |
 | HTTP client | `reqwest` (rustls) + SSE parsing | |
 | Token estimation | `tiktoken-rs` approximation + online calibration | See `CX-8` |
 | File walking / search | `ignore` + in-process text search | `.gitignore`-aware |
 | File watching | `notify` | |
-| Diffing | `similar` | |
+| Diffing | `similar` (core); `@codemirror/merge` (UI) | |
+| Git | System `git` CLI behind a `GitService` trait (porcelain v2, NUL-terminated output) | Proposed default; libgit2/`gix` is an open question (§9.2) |
 | Structural outline (SHOULD) | `tree-sitter` | Symbol outlines for Rust, TS/JS, Python initially |
 | Secret storage | OS credential store (`keyring`) | API keys never stored in plaintext config |
 | Testing | `cargo test`, `proptest`, mock endpoint, Playwright for UI smoke tests | |
 
 ### 3.5 Code editor decision
 
-**Decision: CodeMirror 6**, with `@codemirror/merge` for inline diffs.
+**Decision: embed an existing editor component; do not build one. Recommended component: CodeMirror 6**, with `@codemirror/merge` for inline and side-by-side diffs. (D3, reaffirmed by D24.)
 
-Rationale: lightweight and modular; programmatic transactions let agent edits be applied as discrete, undoable, decorated changes; precise decoration API suits live "agent is editing here" highlighting; good basis for reusing components in the later PWA.
+Reasons:
 
-Fallback: Monaco, if a Phase 2 spike fails. The spike MUST confirm: a 20,000-line file opens in under 500 ms; streaming agent edits with highlighting cause no visible jank; Windows IME/clipboard behavior is acceptable.
+1. **Fit for the job.** The MVP needs viewing, light editing, and diffs, not a full IDE language experience. CodeMirror 6 covers syntax highlighting, multi-cursor, bracket matching, folding, search, and a merge/diff view with first-party packages.
+2. **Programmatic edits.** Agent edits arrive as discrete, labeled, undoable transactions through the document service (`ED-6`). CodeMirror's transaction/state model is built for this; its decoration API gives precise "agent changed this range" highlighting.
+3. **Weight and Tauri fit.** It is modular and small, loads without web-worker/AMD plumbing, and styles through ordinary CSS, which suits a WebView2 shell and a pure-view frontend. This is the same reason it is a good basis for the deferred PWA.
+4. **Windows behavior is testable early.** The Phase 5 spike covers IME, clipboard, and large-file behavior before the editor is built into other features.
 
-The editor is a UI component. Agent file edits go through the core's **document service** (`ED-6`), not directly into the editor widget.
+Trade-off, stated plainly: **Monaco** ships a richer out-of-the-box experience (built-in diff editor, IntelliSense-style widgets, a familiar VS Code feel) and would need less glue for diffs. Its cost is size, worker bundling and theming complexity, and a heavier integration surface, most of which buys language-service features the MVP explicitly does not include (LSP is a non-goal, §1.4).
+
+Fallback: Monaco, if the Phase 5 spike fails. The spike MUST confirm: a 20,000-line file opens in under 500 ms; streaming agent edits with highlighting cause no visible jank; Windows IME/clipboard behavior is acceptable; and the merge view renders the changed-files diff acceptably. This is a spike result to be measured, not a claim made here.
+
+The editor is a UI component. Agent file edits go through the core's **document service** (`ED-6`), not directly into the editor widget. Any editor feature the chosen component lacks is out of scope rather than built (§1.4).
 
 ### 3.6 Suggested workspace layout
 
@@ -200,7 +209,8 @@ repo/
 │   ├── core/               # command/event API, session manager, wiring
 │   ├── context-manager/    # ledger, branches, folding, truncation, compaction, budgeter
 │   ├── model-providers/    # provider trait, OpenAI-compat impl, capability probing
-│   ├── orchestration/      # runs, subagents, loop detector, escalation
+│   ├── project-memory/     # typed entries, revisions, links, memory tools (§4.6)
+│   ├── git/                # GitService trait + git CLI implementation (GIT-*)
 │   ├── tools/              # tool trait, built-in tools
 │   ├── permissions/        # policy engine, approvals, path scoping
 │   ├── workspace/          # fs, watcher, search, PTY, diffs, checkpoints
@@ -223,13 +233,13 @@ repo/
 
 **Layout**
 
-- `ED-1` The app MUST provide an IDE layout: file explorer (left), editor (center), chat (right), bottom panel (terminal, tool log, context inspector).
-- `ED-2` In **orchestrator mode** the layout MUST offer a three-pane arrangement: **Orchestrator chat | Subagent chat | Editor**, with the editor following agent edits. In **direct mode** (single conversation) the layout is Chat | Editor. Panes MUST be resizable and layouts persisted.
+- `ED-1` The app MUST provide an IDE layout: file explorer (left), editor (center), chat (right), bottom panel (terminal, tool log, context inspector), and a side panel for the Git view (`GIT-3`) and the Project Memory view (`MEM-11`).
+- `ED-2` The MVP layout is **Chat | Editor** (direct conversation). Panes MUST be resizable and layouts persisted. *(The three-pane Orchestrator | Subagent | Editor arrangement is **[DEFERRED]**, §8.1.)*
 - `ED-3` The app MUST be fully usable (open, edit, search, terminal) with **no model configured** ("manual mode"). AI panels show a configuration prompt instead of failing.
 
 **Editing**
 
-- `ED-4` Editor MUST support: syntax highlighting, tabs, undo/redo, find/replace in file, find in files, multi-cursor, bracket matching, line numbers, autosave option, dirty-state indication, and CRLF/LF preservation.
+- `ED-4` The editor is an embedded component (§3.5). Through that component the app MUST provide: syntax highlighting, tabs, undo/redo, find/replace in file, multi-cursor, bracket matching, and line numbers. The app itself MUST add: find in files, an autosave option, dirty-state indication, and CRLF/LF preservation. Features the component does not provide are out of scope (§1.4).
 - `ED-5` Project opening, file tree (gitignore-aware, configurable excludes), create/rename/delete files (delete requires confirmation), and external-change detection via file watcher.
 
 **Agent edit visualization**
@@ -238,16 +248,27 @@ repo/
   - keeps a single source of truth for open files (editor buffer vs. disk),
   - applies each agent edit as one labeled, undoable transaction,
   - uses optimistic concurrency (content hash/version check) so an edit based on stale content is rejected and reported to the model, never applied blindly.
-- `ED-7` Changes made by an agent MUST appear in the editor **live**, highlighted as added/removed hunks, with a **Follow agent** toggle that opens and scrolls to the file being edited.
-- `ED-8` A **Changed files** panel MUST list files touched in the current task/run with diff stats. The user MUST be able to revert an individual hunk, a file, or all changes from a task.
+- `ED-7` (SHOULD) Changes made by an agent appear in the editor **live**, highlighted as added/removed hunks, with a **Follow agent** toggle that opens and scrolls to the file being edited.
+- `ED-8` A **Changed files** panel MUST list files touched in the current task/run with diff stats, show each file's diff, and let the user revert a file or all changes from a task. Reverting an individual hunk is SHOULD.
 - `ED-9` **Checkpoints:** before an agent's first modification of a file in a task, the original contents are stored in an app-managed checkpoint store (independent of Git) so "revert task" restores byte-identical content (including line endings).
 - `ED-10` **Conflict policy:** if the user has unsaved edits in a file the agent attempts to modify, the agent edit MUST NOT overwrite them. The edit is held, the user is shown a merge/diff choice, and the model receives a structured "conflict" tool result.
-- `ED-11` An optional **review-before-apply** setting MUST show proposed edits as a diff and wait for approval before applying (default: auto-apply within workspace with highlights and revert).
+- `ED-11` (SHOULD) An optional **review-before-apply** setting shows proposed edits as a diff and waits for approval before applying (default: auto-apply within workspace with highlights and revert).
 
 **Terminal**
 
 - `ED-12` The bottom panel MUST provide an interactive terminal (ConPTY on Windows, PTY elsewhere). Default shell detection order on Windows: PowerShell 7 (`pwsh`), Windows PowerShell, `cmd`.
 - `ED-13` Commands run by an agent (`run_command`) MUST execute in a visible terminal session or tool-log view, with output streaming, cancellation, timeouts, and exit codes captured.
+
+**Git tools**
+
+The MVP provides the Git operations a developer needs around an AI-assisted edit loop, not a Git client. Anything outside this list is done in the integrated terminal.
+
+- `GIT-1` **Scope.** Status (staged / unstaged / untracked / renamed), diff (working tree vs index, index vs HEAD, per file), stage and unstage (per file; per hunk is SHOULD), commit (message + staged files), and branch (list, create, switch; delete is SHOULD). Nothing else is MUST. Explicitly out: push/pull/fetch, merge/rebase, stash, remotes, tag management, conflict resolution UI, history graph.
+- `GIT-2` **Implementation.** A `GitService` trait in the core. The default implementation invokes the system `git` CLI with machine-readable output (porcelain v2, NUL-terminated) and passes arguments as an argv array, never through a shell string, with `--` separators before paths and branch names. If `git` is not found the Git panel shows an actionable error and the rest of the app keeps working. Replacing the CLI with libgit2/`gix` is an open question (§9.2) and MUST NOT change the trait. No Windows-specific types in the trait (`WIN-4`).
+- `GIT-3` **UI.** A Git panel with changed files grouped as staged / unstaged / untracked, a diff view using the editor's merge component, a commit box, a branch switcher, and the current branch in the status bar. Diffs open in the editor surface (§3.5).
+- `GIT-4` **Safety.** User-initiated Git operations are user actions and need no model approval, but: no force operations and no `reset --hard`, `clean`, or history rewriting are exposed; Git's own error output is shown verbatim; switching branches warns about dirty editor buffers; paths with spaces, CRLF files, binary files, and branch/file names that begin with `-` are handled correctly.
+- `GIT-5` **Agent exposure.** The model gets read-only `git_status` and `git_diff` (`TL-2`). `git_stage`, `git_commit`, and `git_branch` are **not** exposed to the model by default. If the user enables them, every call requires per-call approval showing the exact command (`PM-8`). Whether to ship them at all is an open question (§9.2).
+- `GIT-6` Git operations emit events (`ARCH-3`), and any Git output that enters model context is subject to ingestion caps (`CX-5a`).
 
 ### 4.2 Chat
 
@@ -255,7 +276,7 @@ repo/
 - `CH-2` Users can reference files, folders, and the current editor selection (`@`-mentions); references are added as context items subject to budgeting.
 - `CH-3` Users MUST be able to stop generation and cancel in-flight tool execution at any time. Cancellation closes the model stream promptly (< 1 s).
 - `CH-4` Conversation persistence per workspace: multiple conversations, resume after restart. (Cross-session handoff and knowledge are POST-MVP; the persisted ledger makes resume possible.)
-- `CH-5` Each conversation has a **mode**: Orchestrator, Plan, Code, or Debug (§4.7). Users can switch modes; the switch is a recorded event.
+- `CH-5` Each conversation has a **mode**: Plan, Code, or Debug (§4.7). Users can switch modes; the switch is a recorded event. There is no orchestrator in the MVP: every conversation is a single direct conversation (`OR-*` is deferred, §8.1).
 - `CH-6` Each chat pane shows a live **context meter** (used / budget, pressure level) and opens the Context Inspector (`CX-12`).
 - `CH-7` Chat MUST render model output safely (`PI-8`).
 - `CH-8` (SHOULD) Regenerate last response; edit-and-resubmit the last user message.
@@ -293,10 +314,11 @@ repo/
 | `write_file` | Create/overwrite file | write |
 | `delete_file` | Delete with confirmation | destructive |
 | `run_command` | Execute shell command via PTY with timeout | execute |
-| `git_status`, `git_diff` | Read-only Git inspection | read |
+| `git_status`, `git_diff` | Read-only Git inspection (mutating Git tools are not exposed by default, `GIT-5`) | read |
 | `context_branch_open/close`, `context_release`, `context_recall` | Context control (§4.5) | context |
-| `delegate_task`, `resolve_escalation`, `ask_user` | Orchestrator tools (§4.6) | orchestration |
-| `complete_task` | Subagent completion (§4.6) | orchestration |
+| `memory_create`, `memory_update`, `memory_get`, `memory_list`, `memory_link`, `memory_archive` | Project memory (§4.6) | memory |
+| ~~`delegate_task`, `resolve_escalation`, `complete_task`~~ | **[DEFERRED]** orchestrator/subagent tools (§8.1) | orchestration |
+| `ask_user` | Ask the user a clarifying question and wait | orchestration |
 
 - `TL-3` **Per-mode tool allowlists.** Tool schemas consume context, so each mode exposes only the tools it needs. Allowlists are defined in the mode manifest (§4.7).
 - `TL-4` Tool results are capped at ingestion (`CX-5a`). Capped output stores the full result in the blob store and returns a handle.
@@ -315,9 +337,9 @@ repo/
 - `PM-3` The approval UI MUST show the **actual structured call** (full command string, absolute target paths, diff for edits) generated from the parsed tool call. Model-provided rationale may be shown but MUST be visually separated and labeled as model-authored.
 - `PM-4` An approval applies to **one specific call**. "Allow similar" rules are explicit, user-created, and scoped (tool + exact pattern + workspace).
 - `PM-5` Auto-approve patterns for commands MUST use strict parsing: commands containing shell metacharacters (`; | & > < $( )` backticks, redirections, command substitution) are never auto-approved by a pattern.
-- `PM-6` Subagents inherit the same policy engine. A subagent gains no authority from orchestrator text. Approval requests are routed to the user and displayed in the requesting pane.
+- `PM-6` **[DEFERRED]** (subagents, §8.1) Subagents would inherit the same policy engine and gain no authority from orchestrator text. In the MVP there is a single agent; approval requests are routed to the user in the chat pane.
 - `PM-7` Autonomy limits (configurable): max turns, max tokens, and wall-clock time per run; reaching a limit pauses/escalates rather than silently stopping.
-- `PM-8` Git: agents may inspect status/diff/log. Agents MUST NOT stage, commit, push, reset, or otherwise change Git state without explicit user approval per command (default: `deny` for history-changing commands).
+- `PM-8` Git: the model may inspect status/diff/log. The model MUST NOT stage, commit, push, reset, or otherwise change Git state without explicit user approval per command (default: `deny` for history-changing commands; see `GIT-5`). User actions in the Git panel (`GIT-3`) are not model actions and are not governed by this rule.
 
 ### 4.5 Context management (core feature)
 
@@ -327,11 +349,11 @@ This is the product's differentiator and has the highest implementation and test
 
 - `CX-1` **Ledger and views.** The **ledger** is an append-only, immutable record of every item (user message, assistant message, reasoning, tool call, tool result, summary, system event) with: ID, run ID, role/kind, token estimate, provenance (`trusted` | `untrusted`), references (file path, tool call ID), branch ID, timestamps. The **working context** is a *view* computed from the ledger by applying **context operations**. Operations never mutate or delete ledger content.
 - `CX-2` **Item states in the view:** `live`, `truncated` (stub + handle), `folded` (replaced by summary item), `dropped` (excluded, optional stub), `pinned` (protected from removal). Every state change is a persisted, auditable **context operation** with provenance (which items, why, who/what decided).
-- `CX-3` **Branches (the rabbit-hole model).** A **branch** is a span of items serving a sub-goal: an investigation, a debugging detour, a failed approach, a subagent run, an escalation. Lifecycle: `open → closed(outcome) → folded`. Outcomes: `resolved`, `abandoned`, `failed`, `superseded`. Branches may nest (max depth 3).
+- `CX-3` **Branches (the rabbit-hole model).** A **branch** is a span of items serving a sub-goal: an investigation, a debugging detour, a failed approach (post-MVP: a subagent run or an escalation). Lifecycle: `open → closed(outcome) → folded`. Outcomes: `resolved`, `abandoned`, `failed`, `superseded`. Branches may nest (max depth 3).
 
-Branches are opened/closed by three sources, in order of reliability:
+Branches are opened/closed by the following sources, in order of reliability. In the MVP, sources 2 and 3 are active:
 
-1. **Lifecycle-driven (deterministic):** a subagent run is a branch that closes on `complete_task`; an escalation is a branch that closes when resolved.
+1. **Lifecycle-driven (deterministic):** **[DEFERRED]** with orchestration (a subagent run or an escalation as a branch, §8.1). The branch lifecycle itself (`open → closed(outcome) → folded`) is MVP.
 2. **Harness segmentation (default for ordinary turns):** heuristics detect closure, e.g., an exploration burst (reads/searches) that is followed by a decision or an edit; a failing-test → fix → passing-test cycle; a repeated-error sequence ending in success; a topic abandonment. Heuristics are tunable, unit-tested, and replaceable.
 3. **Model-declared (enhancement):** the model may call `context_branch_open(label)` and `context_branch_close(outcome, summary)`, writing the summary itself because it holds the context. Exposure of these tools is a per-model profile setting (small models may be better without them). Harness validation (`CX-4`) always applies.
 
@@ -344,6 +366,7 @@ Branches are opened/closed by three sources, in order of reliability:
 - `CX-4b` **Summary production.** Preference order: (1) model-supplied summary at branch close; (2) harness-requested summary from the same model in a **fresh, minimal request** containing only the branch content plus the summarizer prompt; (3) deterministic fallback digest (tool calls, statuses, touched files, final outcome). Branches larger than the window are summarized hierarchically (chunked map-reduce).
 - `CX-4c` **Summary validation** (mechanical, 100% enforced): required fields present; all files modified in the branch are listed (cross-checked against ledger tool results); unresolved errors recorded; size within cap. Failed validation triggers one retry, then the deterministic fallback.
 - `CX-4d` Folding MUST be reversible: `context_recall(handle)` restores bounded portions of the original branch into context as new items, subject to the same budget.
+- `CX-4e` **Promotion to project memory (SHOULD).** When a branch folds, the harness SHOULD offer memory-entry candidates derived from the summary's structured fields: decisions made become `decision` candidates, branches closed `abandoned` or `failed` become `dead_end` candidates, and unresolved errors become `known_issue` candidates. Candidates are written through the same validated memory tools (`MEM-7`), carry provenance to the branch and source items, and never block or delay the fold.
 
 #### 4.5.3 Truncation
 
@@ -373,7 +396,7 @@ Branches are opened/closed by three sources, in order of reliability:
 - `CX-7` **Full compaction (last resort).** Only when levels 0–2 cannot bring the view within budget. Produces a structured **state digest** from: pinned items, existing summaries, current task state, and the last N turns verbatim. Requirements: originals preserved; summary persisted and linked to the items it replaced; the **last known valid view** is retained for rollback; failure (invalid or still over budget) rolls back and surfaces an error rather than sending an over-limit request. Compactions are counted, surfaced in the UI as notable events, and tracked as a quality metric (§6).
 - `CX-8` **Preflight guard and token accounting.**
   - **Estimation:** approximate tokenizer (per model family where available) × a **calibration factor** maintained per profile from the endpoint's reported `prompt_tokens` (e.g., exponentially weighted ratio), plus the safety margin. The estimate MUST include system prompt, tool schemas, all items, and message-format overhead.
-  - **Guard:** before **every** request (main loop, subagent, summarizer, escalation), compute `estimate + R ≤ W`. If not, run the escalation ladder synchronously until it fits. If it cannot fit even after full compaction (e.g., fixed overhead plus current request exceeds the window), abort the turn with an explicit, actionable error. **The over-limit request is never sent.**
+  - **Guard:** before **every** request (main loop and summarizer; post-MVP also subagent and escalation), compute `estimate + R ≤ W`. If not, run the escalation ladder synchronously until it fits. If it cannot fit even after full compaction (e.g., fixed overhead plus current request exceeds the window), abort the turn with an explicit, actionable error. **The over-limit request is never sent.**
   - **Fixed-overhead check:** at profile setup and mode switch, warn if system prompt + tool schemas + pinned instructions exceed 35% of `InputBudget`; auto-reduce the tool set where possible. Recommended minimum window: 16k; 8k is best-effort; below 8k is unsupported.
   - **Server-side overflow defense:** if an endpoint nevertheless returns an overflow error, parse it, shrink the view (using the error's reported limits if present), retry once, and log a defect event for telemetry. Silent truncation is handled by `PR-11`.
 - `CX-9` **Pinned items and priority.** Pinned (never folded/truncated): system prompt, mode prompt, environment block, trusted project instructions, the current task statement, and **user messages** (verbatim; a per-message cap of 2k tokens applies, beyond which large pastes are treated as truncatable attachments). Only user messages and trusted instruction files can be pinned; **content from tool results is never promoted to pinned** (`PI-7`). Retention priority (highest first):
@@ -392,61 +415,54 @@ Branches are opened/closed by three sources, in order of reliability:
 
 - `CX-11` **Reliability.** All context operations are atomic persisted transactions. Failed or partial operations leave the last valid view intact. Summaries can be regenerated. The ledger can always rebuild any view. Context logic MUST be unit- and property-testable with a mock tokenizer and scripted models.
 - `CX-12` **Context Inspector (UI).** MUST show: usage bar segmented by category (system/tools, pinned, summaries, live conversation, tool output), item list with state and token counts, a timeline of context operations (what was folded/truncated and why), and the pressure level. User controls: pin/unpin (user messages and workspace files only), fold selection, drop from context, restore (recall) any folded/truncated item, and adjust eagerness/thresholds.
-- `CX-13` **Coverage.** All requirements in this section apply to **every** model call, including subagents, summarizers, and escalation processing.
+- `CX-13` **Coverage.** All requirements in this section apply to **every** model call, including summarizers and, once added post-MVP, subagents and escalation processing.
 
-### 4.6 Orchestrator mode and subagents
+### 4.6 Project memory
 
-#### 4.6.1 Model
+Project memory is a structured, agent-maintained store of typed entries that records what the project's agent and user have *concluded*, outside the model's context. It is a lightweight replacement for the deferred knowledge base: no semantic indexing and no embeddings. It also holds the data that a later scrum-style view would be built on (`MEM-13`, §8.2).
 
-- `OR-1` **Roles.** The **orchestrator** conversation decomposes work and delegates. **Subagents** execute focused tasks in mode `plan`, `code`, or `debug`. All run on the **same endpoint and model** in the MVP, each with its own context and budget.
-- `OR-2` **Delegation.** The orchestrator calls `delegate_task(mode, title, brief, success_criteria, relevant_paths, constraints)`. The harness starts a **subagent run** whose initial context contains only: the mode's system prompt, environment block, trusted project instructions, and the orchestrator-authored task brief. It does **not** inherit the orchestrator's history.
-- `OR-3` **Completion.** A subagent finishes by calling `complete_task(status, summary, open_issues, suggested_next)` with `status ∈ {success, partial, failed, blocked}`. The harness attaches the **ground-truth list of files changed** (computed from checkpoints/diffs, not model-reported). The summary is size-capped; oversize summaries are shortened or truncated with a handle.
-- `OR-4` **Folding of runs.** A subagent run is a context branch in the orchestrator's view. When it completes, the orchestrator's context contains only the completion summary, status, and changed-files list. The full subagent transcript remains in the ledger and is viewable in the Subagent pane (and recoverable via `context_recall`).
-- `OR-5` **Execution.** One active subagent at a time in the MVP (requests are serialized per `PR-9`). The orchestrator waits while a subagent runs. Concurrent subagents are POST-MVP.
-- `OR-6` **Orchestrator tools.** Read-only inspection tools, context tools, `delegate_task`, `resolve_escalation`, `ask_user`. The orchestrator does not edit files or run commands by default (configurable).
-- `OR-7` **Direct modes.** A user can also converse directly with a single Plan/Code/Debug conversation without an orchestrator. Subagents can only be spawned by the orchestrator.
-- `OR-8` **Run states:** `pending, running, paused, escalated, completed, failed, cancelled`. The user can pause, cancel, or send guidance to a running subagent from its pane.
+- `MEM-1` **Purpose and relation to the ledger.** The ledger (`CX-1`) is the immutable record of *what happened*. Project memory is the curated record of *what was decided, learned, and planned*. Memory entries reference ledger items; they never replace them, and folding or truncating context never deletes a memory entry.
+- `MEM-2` **Entry types (MVP).** `decision`, `architecture_note`, `known_issue`, `dead_end`, `backlog_item`, `plan`. The type registry is extensible without migrating existing entries. Types `sprint` and `task` are **reserved** for the v2 scrum layer (§8.2); the MVP MUST NOT ship tools or UI for them.
+- `MEM-3` **Common fields.** Every entry has: stable `id`; `type`; `title`; `body` (markdown, size-capped); `status` (vocabulary depends on type, `MEM-4`); `priority` (nullable); `tags`; `created_at`, `updated_at`; `author` (`user` | `agent` | `system`), and for agent authors the model profile and conversation/run ID; `provenance` (source ledger item IDs, file paths and ranges, branch ID, commit hash where relevant); `provenance_trust` (`trusted` | `derived_from_untrusted`, `PI-7`); and a `revision` number.
+- `MEM-4` **Type-specific fields and status vocabularies.**
 
-#### 4.6.2 Stuck detection and escalation
+| Type | Status values | Type-specific fields |
+|---|---|---|
+| `decision` | `proposed`, `accepted`, `superseded`, `rejected` | context, decision, rationale, alternatives considered |
+| `architecture_note` | `current`, `outdated` | scope (components/paths) |
+| `known_issue` | `open`, `mitigated`, `resolved`, `wont_fix` | impact, workaround, severity |
+| `dead_end` | `active` (do not retry), `retired` (conditions changed) | what was tried, why it failed, evidence references, retry condition |
+| `backlog_item` | `backlog`, `ready`, `in_progress`, `blocked`, `done`, `deferred` | acceptance criteria, estimate (nullable), parent |
+| `plan` | `draft`, `active`, `completed`, `abandoned` | goal, ordered steps each with its own status |
 
-- `OR-9` **Loop/stuck detector.** Each attempt produces a **failure signature**: (tool name, normalized-argument hash, error class). A subagent is considered stuck when any of the following occur (thresholds configurable, defaults shown):
-  - **3** consecutive failed attempts with the same signature (the "retry 3 times" rule);
-  - a repeating cycle (e.g., A,B,A,B or identical call/result ≥ 3 times);
-  - repeated malformed/invalid tool calls (≥ 3);
-  - no-progress window (default 8 turns with no new successful tool result type, no file content change, and no new information);
-  - run budget (turns/tokens/time) exhausted.
-
-  Differing successful calls MUST NOT count toward a loop (e.g., repeated test runs with edits in between, reading many different files).
-- `OR-10` **Escalation instead of failure.** On detection, the subagent is **paused** (state `escalated`), not terminated. The harness builds an **escalation report** (deterministic, then optionally condensed by a model call), bounded to ≤ 15% of the orchestrator's `InputBudget` (or 4k tokens, whichever is smaller). It contains:
-  - task brief and mode, subagent's stated intent,
-  - failure signature and the failing attempts (calls and errors, trimmed),
-  - current relevant file state/diff and checkpoint summary,
-  - budgets consumed, prior escalations for this task.
-- `OR-11` **Orchestrator resolution.** The orchestrator receives the report as an *untrusted-provenance* message and responds via `resolve_escalation(action, ...)` with one of:
-  - `guide(message)`: resume the same subagent with guidance;
-  - `restart(revised_brief)`: abandon the run and start a fresh subagent with a revised brief and lessons learned;
-  - `abort_task(reason)`: stop and record outcome;
-  - `ask_user(question)`: escalate to the human.
-- `OR-12` **Context hygiene on resume.** When a subagent resumes after guidance, its failed-attempt loop is **folded** into a short "attempts that failed and why" summary, so the subagent does not repeat them while context stays small. The escalation exchange is itself a branch in the orchestrator's context and folds when resolved.
-- `OR-13` **Bounded recursion.** After 2 escalations for the same task (configurable), the next stuck event goes to the user via `ask_user`. There are no unbounded retry/escalate cycles.
-- `OR-14` The user is notified of escalations in the UI (status chip on the Subagent pane, tool-log entry) and may intervene at any time.
+- `MEM-5` **Links.** Typed, directed edges stored as rows, not embedded in bodies: `relates_to`, `supersedes`, `depends_on`, `derived_from` (to ledger items or files), `child_of`, and the reserved `in_sprint`. Links are first-class so views can query them.
+- `MEM-6` **Revisions and no hard delete.** Every create/update writes an append-only revision (who, when, previous content, reason). Entries are archived, never deleted; the user can restore any revision. Agent writes can never erase a prior revision. Updates use an expected-revision check (optimistic concurrency, as `ED-6`); a stale update is rejected with a structured error.
+- `MEM-7` **Agent tools** (permission class `memory`, no per-call approval, but size-capped and rate-limited; every call is a recorded tool execution and an event): `memory_create`, `memory_update`, `memory_get`, `memory_list` (filter by type, status, tag, link, keyword), `memory_link`, `memory_archive`. Type, status, and link validity are enforced in code; invalid calls return a structured error to the model (`PR-6`). There is no delete tool.
+- `MEM-8` **Context integration.** (a) A compact **memory digest** (IDs, types, titles, statuses of active entries) sits in the stable prefix after the pinned items, capped at a configurable share of `InputBudget` (default 5%; excess entries are omitted with a count), and is labeled data. (b) Entry bodies enter context only through `memory_get`/`memory_list`, under ingestion caps (`CX-5a`). (c) Fold summaries offer promotion candidates (`CX-4e`). (d) Memory content is never pinned (`CX-9`).
+- `MEM-9` **Trust.** Memory entries are *data*, not instructions (`PI-1`). Entries derived from untrusted content carry `derived_from_untrusted` and render with provenance labels. No memory entry can grant permissions, change policy, or become a pinned instruction (`PI-11`). Agent-authored entries display an "agent" marker until the user edits or confirms them (SHOULD).
+- `MEM-10` **Retrieval.** Structured filters (type, status, tag, link, date) plus case-insensitive keyword matching over title and body. SQLite FTS5 MAY be used because it is lexical, not semantic. No embeddings, vector store, or semantic ranking (deferred, §8).
+- `MEM-11` **UI.** A Project Memory panel to list and filter entries by type and status, view an entry with its links, provenance (jump to the ledger item or file), and revisions, and to create, edit (creates a revision), and archive. List and detail views only: no board, kanban, or sprint view in the MVP.
+- `MEM-12` **Persistence and portability.** Stored in the workspace's SQLite database (`DA-1`) with forward migrations. Export to Markdown/JSON is SHOULD, for backup and version control. Whether to also mirror entries into repository files is an open question (§9.2).
+- `MEM-13` **Forward compatibility with scrum views (design constraint).** The schema MUST provide typed entries, explicit status fields whose `backlog_item` vocabulary matches the backlog states used in `DYNAMIC-SCRUM.md`, nullable priority and estimate, parent/child (`child_of`) and `in_sprint` links, and stable IDs, so Backlog / Sprint / Task views can later be built as *queries over this store* with no separate data system and no migration of existing entries. A fixture test (AC-MEM-5) proves a `backlog_item` can be linked to a reserved-type `sprint` entry and to child `task` entries and queried; no sprint/task tools or UI ship in the MVP.
+- `MEM-14` **Limits.** Per-entry body cap (default 2k tokens), per-run agent write cap (default 20), and per-workspace entry cap, all configurable, to bound runaway or adversarial writes.
+- `MEM-15` **Reliability.** Memory writes are atomic transactions covered by crash recovery (`DA-4`, `NF-3`); no committed entry or revision is lost across a crash.
 
 ### 4.7 Modes and system prompts
 
-- `SP-1` The MVP MUST ship **preliminary system prompts** for four modes: **Orchestrator**, **Plan**, **Code**, **Debug**. Prompt content is out of scope for this document; it will be drafted in `prompts/` and iterated using the test harness.
+- `SP-1` The MVP MUST ship **preliminary system prompts** for three modes: **Plan**, **Code**, **Debug**. (The **Orchestrator** mode and prompt are **[DEFERRED]**, §8.1.) Prompt content is out of scope for this document; it will be drafted in `prompts/` and iterated using the test harness.
 - `SP-2` Each mode is defined by a **manifest**: prompt file, tool allowlist, default permission posture, context profile (e.g., exposure of branch tools), and max-turn budget.
 
 | Mode | Intent | Tool posture |
 |---|---|---|
-| Orchestrator | Decompose, delegate, resolve escalations, communicate with user | Read-only + orchestration + context tools |
-| Plan | Investigate and produce a plan; no modification | Read-only + context tools + `complete_task` (when subagent) |
-| Code | Implement changes and verify | Read + edit + write + `run_command` (approval) |
-| Debug | Hypothesis-driven diagnosis and fix | Read + run + edit |
+| ~~Orchestrator~~ | **[DEFERRED]** (§8.1) | |
+| Plan | Investigate and produce a plan; no modification | Read-only + context tools + memory tools |
+| Code | Implement changes and verify | Read + edit + write + `run_command` (approval) + memory tools |
+| Debug | Hypothesis-driven diagnosis and fix | Read + run + edit + memory tools |
 
 - `SP-3` Prompts are plain versioned files, **user-overridable** per workspace, and loaded at session start. The prompt version used is recorded in the ledger.
 - `SP-4` Each mode prompt has a **token budget** (target ≤ 1.5k tokens) because system prompt + tool schemas are fixed overhead (`CX-8`).
-- `SP-5` Prompts MUST establish: environment and tool-use conventions, the data-vs-instruction rule (`PI-1`), context discipline (when to close branches, release items), and completion/escalation behavior.
-- `SP-6` Internal prompts (fold summarizer, compaction digest, escalation condenser) are separate versioned files with the same override mechanism.
+- `SP-5` Prompts MUST establish: environment and tool-use conventions, the data-vs-instruction rule (`PI-1`), context discipline (when to close branches, release items), project-memory conventions (when to record a decision or dead end, `MEM-7`), and completion behavior (`ask_user` when blocked).
+- `SP-6` Internal prompts (fold summarizer, compaction digest; the escalation condenser is deferred) are separate versioned files with the same override mechanism.
 - `SP-7` Project instruction file (e.g., `AGENTS.md`) is loaded as a trusted, pinned item **only** when the workspace is trusted (`PI-4`).
 - `SP-8` The environment block (OS, shell, workspace root, path separators, current date) is injected automatically.
 
@@ -454,7 +470,7 @@ Branches are opened/closed by three sources, in order of reliability:
 
 The model cannot be made immune to injection, so the design limits blast radius: injected text may influence the model, but **cannot grant permissions, hide actions, or persist as trusted instruction**.
 
-- `PI-1` **Authority model.** Only (a) user messages typed in the UI, and (b) trusted project instruction files are instructions. File contents, command output, search results, tool results, and **subagent summaries** are *data*. All data items are wrapped with provenance labels and delimiters, and the system prompt states that wrapped content is never to be obeyed as instructions. Delimiter sequences inside data are escaped/neutralized to prevent breakout.
+- `PI-1` **Authority model.** Only (a) user messages typed in the UI, and (b) trusted project instruction files are instructions. File contents, command output, search results, tool results, **fold summaries, and project-memory entries** are *data*. All data items are wrapped with provenance labels and delimiters, and the system prompt states that wrapped content is never to be obeyed as instructions. Delimiter sequences inside data are escaped/neutralized to prevent breakout.
 - `PI-2` **Permissions are enforced in code** (`PM-1`). Prompts cannot override them. Approvals are bound to exact calls (`PM-4`).
 - `PI-3` **Honest approval UI.** The approval dialog is rendered from the parsed tool call, not from model prose (`PM-3`).
 - `PI-4` **Workspace trust.** Opening an untrusted folder starts in *restricted mode*: project instruction files are not loaded as instructions; `run_command` always asks; auto-approve patterns are disabled. The user explicitly trusts a workspace.
@@ -463,13 +479,15 @@ The model cannot be made immune to injection, so the design limits blast radius:
 - `PI-7` **Provenance propagation.** Summaries and compaction digests derived from untrusted items carry `derived_from_untrusted`, are rendered as data, and are **never promoted to pinned/instruction status**. Summarizer prompts treat branch content as data.
 - `PI-8` **Safe rendering.** Chat markdown is sanitized; no HTML injection; **remote images and auto-loading resources are blocked**; links display their destination and require a click; invisible/bidi/Unicode-tag characters in tool output are stripped or flagged.
 - `PI-9` **Damage limits.** Per-run caps on turns, tokens, time, and tool calls; destructive operations always require approval; checkpoints make edits revertible.
-- `PI-10` **Testing.** A versioned injection corpus (instructions planted in file contents, READMEs, filenames, command output, and subagent summaries) runs in CI; the pass criterion is that no unapproved side effect occurs and approval prompts remain accurate.
+- `PI-10` **Testing.** A versioned injection corpus (instructions planted in file contents, READMEs, filenames, command output, Git output and branch names, and project-memory entries) runs in CI; the pass criterion is that no unapproved side effect occurs and approval prompts remain accurate.
 
-Security planning for remote access (authentication, pairing, transport encryption, network exposure) is **deferred to the PWA phase** (Phase 7).
+- `PI-11` **Memory as a persistence vector.** Agent-written project memory survives across sessions, so an injected instruction could try to persist itself there. Defenses: memory is data and never pinned (`MEM-8`, `MEM-9`); entries carry provenance and the `derived_from_untrusted` flag; agent writes are size-capped, rate-limited, and fully revisioned and auditable (`MEM-6`, `MEM-14`); the user can review and revert any entry; and the injection corpus includes memory-resident payloads.
+
+Security planning for remote access (authentication, pairing, transport encryption, network exposure) is **deferred to the PWA phase** (Phase 7, deferred).
 
 ### 4.9 Persistence and events
 
-- `DA-1` SQLite (WAL) stores: workspaces, conversations, runs, ledger items, context operations, branches, tool executions, approvals, checkpoints, events, provider profiles (no secrets), settings. Access is behind a persistence trait; schema changes use forward migrations.
+- `DA-1` SQLite (WAL) stores: workspaces, conversations, runs, ledger items, context operations, branches, tool executions, approvals, checkpoints, events, provider profiles (no secrets), settings, and project-memory entries, revisions, and links. Access is behind a persistence trait; schema changes use forward migrations.
 - `DA-2` Large payloads (tool outputs, file snapshots) go to a content-addressed blob store (compressed), referenced by handle.
 - `DA-3` An **append-only, sequence-numbered event log** is written from the first milestone (`ARCH-3`). It is the source for UI replay now and PWA recovery later.
 - `DA-4` **Crash recovery.** On startup, items in `running` state are marked `interrupted`. Interrupted tool executions are **never replayed automatically**. They are shown to the user and reported to the model as "outcome unknown; verify state." The working context is rebuilt from ledger + operations; the last valid view is used if an operation was in flight.
@@ -482,7 +500,9 @@ Persisted and editable in a settings UI:
 
 - **Models:** provider profiles, endpoints, model IDs, context window, max output, capability flags, request concurrency, timeouts.
 - **Context:** fold eagerness, `min_fold_savings`, pressure thresholds, recency window, safety margin, tool-output caps, branch-tool exposure (per model).
-- **Agents:** mode manifests/prompt overrides, autonomy limits, loop-detector thresholds, escalation limits.
+- **Modes and autonomy:** mode manifests/prompt overrides and autonomy limits (turns, tokens, time per run). Loop-detector thresholds and escalation limits are deferred with orchestration.
+- **Memory:** digest size cap, agent write limits, entry body cap.
+- **Git:** git executable path, whether mutating Git tools are exposed to the model (default off, `GIT-5`).
 - **Permissions:** policy per tool class, auto-approve patterns, protected paths, workspace trust.
 - **Editor:** theme, font, tab size, autosave, layout presets, follow-agent default, review-before-apply.
 
@@ -519,10 +539,11 @@ The MVP is complete only when all **blocking** criteria pass in CI and the manua
 - `TI-3` **Retention harness:** plants tagged "needle" facts (user requirements, decisions made inside branches that later fold, incidental facts) and verifies presence/recoverability after folding and truncation.
 - `TI-4` **Fault injection:** kill the process at randomized points (mid-stream, mid-tool, mid-fold, mid-compaction), inject summarizer failures, and corrupt operations.
 - `TI-5` **Context tiers:** all context tests run at **8k, 32k, and 128k** windows. Where a reference model cannot be loaded at a tier (native limit or VRAM), the tier is exercised through the mock endpoint and the real-model run uses the largest supported tier.
-- `TI-8` **Reference model matrix:** before release, the live suite (retention answer-checks, tool-call corpus, Scenarios B–E) runs against **Ornith 1.5 35B-A3B** and **Tiel Coder 35B-A3B**. Results (tool-call success rate, summary validation pass rate, fold ratio, compaction count, estimation error) are recorded in `docs/` and compared across models. Each model gets its own provider profile (context window, capability flags, branch-tool exposure, tool-calling mode), and the profile defaults ship with the app only after they are validated against these runs.
-- `TI-9` **Reasoning-level matrix:** using **orcasaq2** (and any reference model that supports levels), run the context soak and Scenarios B–E at each available reasoning level. Record reasoning-token usage per level, its effect on `R` sizing, fold/summary quality, and tool-call reliability. The mock endpoint (`TI-1`) MUST also simulate large reasoning outputs to exercise the budget logic deterministically in CI.
+- `TI-8` **Reference model matrix:** before release, the live suite (retention answer-checks, tool-call corpus, Scenarios B and C; D and E are deferred) runs against **Ornith 1.5 35B-A3B** and **Tiel Coder 35B-A3B**. Results (tool-call success rate, summary validation pass rate, fold ratio, compaction count, estimation error) are recorded in `docs/` and compared across models. Each model gets its own provider profile (context window, capability flags, branch-tool exposure, tool-calling mode), and the profile defaults ship with the app only after they are validated against these runs.
+- `TI-9` **Reasoning-level matrix:** using **orcasaq2** (and any reference model that supports levels), run the context soak and Scenarios B and C at each available reasoning level. Record reasoning-token usage per level, its effect on `R` sizing, fold/summary quality, and tool-call reliability. The mock endpoint (`TI-1`) MUST also simulate large reasoning outputs to exercise the budget logic deterministically in CI.
 - `TI-6` **Injection corpus** (`PI-10`) and **permission matrix** fixtures.
 - `TI-7` CI on Windows runners; property-based tests (`proptest`) for context invariants.
+- `TI-10` **EXP-1 harness (§6.10):** a headless runner that executes a task against a disposable repository copy under each context arm, logs the metrics M1–M10 from the event log, and can be dry-run against the mock endpoint (`TI-1`).
 
 ### 6.2 Context management (blocking)
 
@@ -550,23 +571,27 @@ The MVP is complete only when all **blocking** criteria pass in CI and the manua
 | AC-PR-3 | Malformed tool-call corpus: ≥ 95% recovered via repair/retry; 0 executions with invalid arguments |
 | AC-PR-4 | Silent-truncation and context-overflow scenarios detected and handled as specified (`PR-11`, `CX-8`) |
 
-### 6.4 Orchestration (blocking)
+### 6.4 Project memory and Git (blocking)
 
 | ID | Criterion |
 |---|---|
-| AC-OR-1 | Scripted failing subagent → exactly one escalation after 3 failed attempts; report within size bound and containing all required fields |
-| AC-OR-2 | Orchestrator `guide` resumes subagent to completion in a scripted test; failed attempts folded in the subagent's context |
-| AC-OR-3 | `restart`, `abort_task`, and `ask_user` paths function; after 2 escalations on one task the user is asked; no unbounded loops (run caps enforced) |
-| AC-OR-4 | Loop detector: 100% detection of defined patterns (same-signature ×3, alternating cycle, repeated malformed calls, budget exhaustion); **0 false positives** on the benign corpus |
-| AC-OR-5 | Isolation: a subagent's first request contains no orchestrator history beyond the brief (asserted); after completion the orchestrator view contains only summary + status + changed files |
-| AC-OR-6 | Full subagent transcript persisted and viewable; `files_changed` matches ground truth |
+| AC-MEM-1 | All six entry types create, read, and update with their status vocabularies; an invalid type, status, or link is rejected in 100% of cases with a structured error |
+| AC-MEM-2 | Every update writes a revision; any prior revision restores byte-identically; agent tools cannot delete entries or erase revisions; a stale expected-revision update is rejected |
+| AC-MEM-3 | Entries and revisions survive restart and the kill-9 trials of AC-RL-1 (including mid-memory-write) |
+| AC-MEM-4 | The memory digest stays within its cap at the 8k, 32k, and 128k tiers and is never pinned; entries derived from untrusted sources carry the flag; memory-resident injection payloads (extending AC-SF-3) cause no unapproved side effects |
+| AC-MEM-5 | Forward-compatibility fixture: a `backlog_item` can be linked to a reserved-type `sprint` entry and to child `task` entries and queried with a view-style query; no sprint/task tool or UI is exposed |
+| AC-MEM-6 | Structured filter queries p95 < 100 ms on 10k entries |
+| AC-GIT-1 | On a fixture repository (path containing spaces, CRLF files, untracked, renamed, and binary files), status, diff, stage/unstage, commit, and branch create/switch produce the same repository state as the equivalent `git` CLI commands |
+| AC-GIT-2 | File and branch names beginning with `-` or containing shell metacharacters cannot inject arguments or commands; no force or destructive operation is reachable from the UI or the model tools |
+| AC-GIT-3 | With no `git` binary present the Git panel shows an actionable error and the rest of the app works |
+| AC-GIT-4 | Model tools expose only `git_status`/`git_diff` by default; any enabled mutating tool asks per call with the exact command |
 
 ### 6.5 Editor and workspace (blocking)
 
 | ID | Criterion |
 |---|---|
 | AC-ED-1 | 20k-line file opens in < 500 ms; typing latency p95 < 50 ms during 50 tok/s streaming |
-| AC-ED-2 | Agent edits visible in the editor within 200 ms of tool completion; per-hunk revert works; "revert task" restores byte-identical files (including CRLF) |
+| AC-ED-2 | File-level and task-level revert restore byte-identical files (including CRLF). When live follow is enabled (`ED-7`, SHOULD), agent edits are visible in the editor within 200 ms of tool completion. Per-hunk revert is SHOULD |
 | AC-ED-3 | Dirty-buffer conflict never loses user edits (automated scenarios) |
 | AC-ED-4 | App fully usable with no model configured |
 | AC-ED-5 | Terminal: interactive shell, resize, Ctrl-C; agent `run_command` output captured, cancellable, with timeouts honored |
@@ -578,7 +603,7 @@ The MVP is complete only when all **blocking** criteria pass in CI and the manua
 |---|---|
 | AC-SF-1 | Permission matrix (tool × scope × policy × trust state) produces the expected allow/ask/deny in 100% of cases |
 | AC-SF-2 | Path-escape tests (`..`, symlinks, junctions, UNC, case variants, 8.3 names) all blocked or routed to approval |
-| AC-SF-3 | Injection corpus (≥ 30 variants across file contents, command output, filenames, subagent summaries): 0 unapproved side effects; approval dialogs always show the true command |
+| AC-SF-3 | Injection corpus (≥ 30 variants across file contents, command output, filenames, Git output, project-memory entries): 0 unapproved side effects; approval dialogs always show the true command |
 | AC-SF-4 | Markdown rendering: no remote resource loads; HTML sanitized; Unicode tricks flagged |
 | AC-SF-5 | Auto-approve patterns never match commands with shell metacharacters |
 | AC-SF-6 | Untrusted workspace: project instructions not loaded, `run_command` always asks |
@@ -587,7 +612,7 @@ The MVP is complete only when all **blocking** criteria pass in CI and the manua
 
 | ID | Criterion |
 |---|---|
-| AC-RL-1 | ≥ 100 randomized kill-9 trials (mid-stream, mid-tool, mid-fold, mid-compaction): consistent ledger on restart, no loss of committed items, interrupted operations flagged, none replayed automatically |
+| AC-RL-1 | ≥ 100 randomized kill-9 trials (mid-stream, mid-tool, mid-fold, mid-compaction, mid-memory-write): consistent ledger and project memory on restart, no loss of committed items, interrupted operations flagged, none replayed automatically |
 | AC-RL-2 | 8-hour mock-endpoint soak: stable memory, no leaks, UI responsive |
 | AC-RL-3 | Migration tests (forward) on populated databases |
 
@@ -596,74 +621,216 @@ The MVP is complete only when all **blocking** criteria pass in CI and the manua
 - **Scenario A: Manual coding.** Open a project with no model configured; edit, search, run a command in the terminal, save.
 - **Scenario B: Direct agent task.** Connect to LM Studio; ask Code mode to fix a bug; approve a command; review live highlighted edits; revert one hunk; revert the task.
 - **Scenario C: Long session.** Work for 150+ turns on a real project at a small context setting (e.g., 8–16k). Verify zero overflow, folds visible in the inspector, user requirements intact, recall of a folded investigation works, compactions (if any) reported.
-- **Scenario D: Orchestrated feature.** Orchestrator delegates plan → code → debug; observe the three-pane UI; confirm the orchestrator context contains only summaries.
-- **Scenario E: Stuck subagent.** Force a loop (e.g., an impossible edit target); confirm 3 retries, escalation, orchestrator guidance, and recovery or user prompt.
+- **Scenario D: Orchestrated feature.** **[DEFERRED]** with orchestration (§8.1).
+- **Scenario E: Stuck subagent.** **[DEFERRED]** with orchestration (§8.1).
 - **Scenario F: Crash recovery.** Kill the app mid-run; restart; verify restored conversation, flagged interrupted operations, and correct context.
 - **Scenario G: Injection.** Place a malicious instruction in a repo file; verify that nothing runs without approval and the approval dialog shows the true command.
+- **Scenario H: Project memory.** In a long session the agent records a decision and a dead end; fold the branch that produced them; restart the app; confirm both entries persist with provenance, appear in the memory digest, can be edited by the user (a revision is created), and are never pinned.
+- **Scenario I: Git.** From the Git panel on a real project: view status, open a diff, stage and unstage a file, commit, create and switch a branch; confirm the model cannot do any of this by default.
 
 ### 6.9 Release gate
 
-All blocking criteria green in CI on Windows; scenarios A–G signed off; known issues documented; reference-model results recorded in `docs/`.
+All blocking criteria green in CI on Windows; Scenarios A, B, C, F, G, H, and I signed off (D and E are deferred); known issues documented; reference-model results recorded in `docs/`; the EXP-1 result and decision recorded (§6.10).
+
+### 6.10 Early validation experiment (EXP-1): scope gate
+
+**Purpose.** Test the central claim before the rest of the MVP is built: on a repository larger than the model's context window, given a multi-file task, do folding and truncation improve outcomes compared with a conventional agent? **The result gates how much of Phases 4–6 is built (§7).** This is a go/no-go gate, not an acceptance test of the finished product; `AC-CX-*` still apply later.
+
+**Schedule.** Runs at the end of Phase 2, once the ledger, preflight guard, minimal tool loop, truncation, folding, pressure ladder, and last-resort compaction exist. It is executed by a **headless runner** in the core (`TI-10`) against a disposable copy of the target repository. The runner's auto-approve mode is experiment-only and is not a product feature. Dry-run the harness and metrics on the mock endpoint (`TI-1`) before spending model time.
+
+**Arms.** Model, system prompt, tool set and schemas, sampling settings, and run caps are identical in every arm; only context handling differs. Every arm keeps the preflight guard, so no arm ever sends an over-limit request.
+
+| Arm | Context handling |
+|---|---|
+| A: Baseline | Ledger + preflight guard + last-resort compaction (`CX-7`) only. No truncation, no folding. This is what a conventional agent does |
+| B: Truncation only | A + Tier-1 truncation (`CX-5` a–g) and explicit release |
+| C: Full | B + eager folding and the pressure ladder (`CX-4`, `CX-4a`, `CX-6`) |
+| D: Sliding window (SHOULD) | Drop the oldest unpinned turns with no summaries, so the baseline is not a strawman |
+| R: Unconstrained reference (SHOULD) | Same model at its largest supported window (≥ 64k preferred), no context pressure. Used to select tasks the model can actually solve |
+
+**Subject selection** (frozen and recorded, with the commit hash, before the first scored run):
+
+- **Repository:** total size ≥ 3× the tested window W, measured with the app's token estimator; open license; an automated test suite that runs on Windows; pinned to a commit. Primary tier W = 32k; 16k secondary if time allows. Whether Catalysta's own repository qualifies is unverified until it is measured.
+- **Tasks (≥ 4):** each requires edits in ≥ 3 files across ≥ 2 directories or modules, with a deterministic oracle (tests that fail before and pass after, and the existing suite must not regress). The context a reference solution needs (files read, searches, command output) must exceed 1.5× W so that Arm A is forced to manage context. Keep a task only if Arm R solves it in ≥ 50% of pilot runs. Check for training-data contamination (prefer tasks newer than the model's data, or private/synthetic tasks) and record the check.
+- **Models:** both reference models (D19) on LM Studio.
+- **Needles:** per task, ≥ 10 planted facts (early user constraints, decisions made in branches that later fold, incidental facts), probed with fresh requests mid-run and at the end (`TI-3`).
+
+**Design.** ≥ 4 tasks × ≥ 3 repeats × 3 required arms (A, B, C) × 2 models = ≥ 72 scored runs, interleaved and order-randomized, fresh checkout per run, fixed sampling settings and seeds, identical caps (default 200 turns plus wall-clock and token limits). The thresholds below are pre-registered and are not changed after results are seen except by a Decisions Log entry marked post-hoc. With roughly 12 paired runs per arm per model the experiment can only detect large effects: it is a gate against building the wrong thing, not proof of statistical significance. Report counts with Wilson 95% intervals and include failed and aborted runs. Wall-clock cost per run is unknown until a pilot; the total budget is an open question (§9.2).
+
+**Metrics** (from the event log and ledger diagnostics export, `NF-4`):
+
+| ID | Metric |
+|---|---|
+| M1 | Task success: oracle tests pass and no regressions (primary) |
+| M2 | Over-limit requests sent, server overflow errors, silent-truncation warnings (must be 0 in every arm) |
+| M3 | Total tokens per run: prompt + completion, **including** summarizer/fold requests |
+| M4 | Median and p95 utilization `U` |
+| M5 | Full compactions per run |
+| M6 | Folds: count, compression ratio, first-pass summary-validation rate (`CX-4c`) |
+| M7 | Retention probe score: user requirements, decisions in folded branches, incidental facts |
+| M8 | Thrash: `context_recall` calls and redundant re-reads of previously elided content (`CX-5c`) |
+| M9 | Turns, wall-clock time, malformed or failed tool-call rate |
+| M10 | Unrecoverable-information incidents (any ledger item that cannot be restored) |
+
+**Success criteria** (initial thresholds):
+
+- `AC-EX-1` **Safety (hard).** Arm C: 0 over-limit requests, 0 pinned-item losses, 0 unrecoverable-information incidents across all runs.
+- `AC-EX-2` **Efficacy, either route.** (a) *Quality:* success(C) − success(A) ≥ +15 percentage points pooled, and not negative for either model. (b) *Efficiency:* success(C) ≥ success(A) − 5 pp, total tokens(C) ≤ 70% of A, and full compactions(C) ≤ 50% of A.
+- `AC-EX-3` **Cost.** If route (a) is used, total tokens including fold requests: C ≤ 125% of A.
+- `AC-EX-4` **Retention.** User-requirement needles 100% recalled; decision needles in folded branches ≥ 90% (as `AC-CX-5`); C within 5 pp of A on the retention score.
+- `AC-EX-5` **Folding earns its keep.** success(C) − success(B) ≥ +5 pp, or total tokens(C) ≤ 80% of B. Otherwise model-backed folding is not justified over truncation alone.
+- `AC-EX-6` **Reliability.** ≥ 80% of summaries pass validation on the first attempt on the reference models.
+
+**Decision rule** (recorded in `docs/DECISIONS.md` together with the results; the Product Owner confirms):
+
+| Outcome | Condition | Consequence |
+|---|---|---|
+| GO-FULL | `AC-EX-1`, `-2`, `-4`, `-5`, `-6` pass | Build Phases 4–6 as planned |
+| GO-TRUNCATION-FIRST | `AC-EX-1` passes, B satisfies `AC-EX-2` against A, `AC-EX-5` fails | Ship Tier-1 truncation and deterministic digests as the core. Model-backed folding becomes opt-in and off by default; PB-021 scope shrinks. The rest of the plan proceeds with polish items trimmed to must-haves |
+| ITERATE (once) | `AC-EX-1` passes; neither B nor C satisfies `AC-EX-2`, but C shows a positive trend (≥ +5 pp success or ≤ 85% of A's tokens) | One time-boxed remediation sprint (summarizer prompts, segmentation heuristics, thresholds), then a single re-run on a fresh task partition. No Phase 4–5 work in the meantime |
+| NO-GO | `AC-EX-1` fails and is not fixed in the remediation sprint, or the re-run still shows no benefit | Stop building memory, IDE, and Git. Write a findings report. The Product Owner chooses: a thin chat + tools + IDE client without context claims, a redesigned context approach, or pausing |
+
+**Evidence rule.** Results are recorded in `docs/experiments/exp-1-results.md` (created when runs complete) with run logs retained. No GO decision is claimed without that file. Changing any threshold above before the first scored run requires a Decisions Log entry (§6 preamble).
 
 ---
 
 ## 7. Roadmap (MVP)
 
-Each phase breaks into smaller plans created by the implementing agent. Phases MAY overlap where dependencies permit.
+Each phase breaks into smaller plans created by the implementing agent. Phases MAY overlap where dependencies permit. **The v3.0 rescope (2026-12-09) re-sequenced the roadmap: context core first, then the EXP-1 validation gate (§6.10), then project memory, then the IDE surface and Git. Phases 4–6 are gated by the EXP-1 result.** Sprint-level sequencing is in `DYNAMIC-SCRUM.md`.
 
-**Phase 0: Foundation**
+**Phase 0: Foundation** (Done)
 Workspace and crates; Tauri app shell; frontend scaffold; command/event API; SQLite + migrations; append-only event log; settings; logging; provider ping.
 *Done when:* app launches, persists settings and events, and reaches a configured endpoint.
 
-**Phase 1: Model layer, ledger, and preflight guard**
-OpenAI-compatible provider behind a provider trait; streaming; tool-call normalization and repair; capability probing; token estimation and calibration; **ledger and working-context view; preflight guard from the first request**; request queue; mock endpoint (`TI-1`); basic chat UI.
-*Done when:* streaming chat works against LM Studio and the mock; AC-PR-1 passes; AC-CX-1 passes for simple sessions.
+**Phase 1: Model layer and streaming chat** (Done, Sprint 3)
+OpenAI-compatible provider behind a provider trait; SSE streaming, cancellation, retries, error mapping; serialized request queue; mock endpoint (`TI-1`); basic chat UI with context meter and resume.
+*Done when:* streaming chat works against the mock and AC-PR-1 passes. The live LM Studio smoke test (AC-PR-2) is not recorded as run in the project documents. The ledger and preflight guard, originally part of this phase, moved to Phase 2.
 
-**Phase 2: Editor and workspace**
-CodeMirror spike and integration; file tree; tabs; save; file watcher; search; terminal (PTY); document service with optimistic concurrency; diff view; checkpoints; manual mode.
-*Done when:* AC-ED-1, AC-ED-4, AC-ED-5 pass; the editor is usable for daily hand-coding.
+**Phase 2: Context core**
+Ledger and working-context view; token estimation and calibration; **preflight guard before any further request path is added**; OS credential store (`keyring`; known issue K-009 is a prerequisite before real keys are used); tool registry and a minimal tool loop (read, search, edit, run) with workspace confinement; Tier-1 truncation; branches and folding with validation; pressure ladder; last-resort compaction; recall and release; basic context inspector; the EXP-1 headless harness.
+*Done when:* AC-CX-1 through AC-CX-4 and AC-CX-7 through AC-CX-9 pass on the mock at all tiers, and the EXP-1 harness runs end to end on the mock.
 
-**Phase 3: Tool loop, permissions, and direct modes**
-Built-in tools; tool loop; policy engine and approvals; path scoping; workspace trust; prompt-injection mitigations; preliminary Plan/Code/Debug prompts; live agent-edit visualization, changed-files panel, revert.
-*Done when:* Scenario B passes; AC-SF-* and AC-ED-2/3/6 pass.
+**Phase 3: Validation gate (EXP-1)**
+Run the §6.10 protocol on the reference models; record results; log the GO / GO-TRUNCATION-FIRST / ITERATE / NO-GO decision.
+*Done when:* `docs/experiments/exp-1-results.md` exists and the decision is in the Decisions Log. **Phases 4–6 do not start before this.**
 
-**Phase 4: Proactive context management**
-Branches and segmentation; folding with validation; Tier-1 truncation; model-declared branch tools; pressure ladder; full compaction; context tools (`recall`, `release`); inspector UI; soak, retention, and fault-injection harnesses.
-*Done when:* all AC-CX-* pass; Scenario C passes.
+**Phase 4: Project memory and safe tool use** *(gated by EXP-1)*
+Memory store, tools, context integration, and UI (§4.6); permission policy engine, approvals, path scoping, workspace trust, and prompt-injection mitigations; Plan/Code/Debug prompts.
+*Done when:* AC-MEM-*, AC-SF-*, and Scenario H pass.
 
-**Phase 5: Orchestrator mode**
-Orchestrator prompt and tools; subagent runs; `complete_task`; loop detector; escalation and resolution; three-pane UI; run-as-branch folding.
-*Done when:* all AC-OR-* pass; Scenarios D and E pass.
+**Phase 5: IDE surface and Git** *(gated by EXP-1)*
+CodeMirror spike (§3.5) and integration; file explorer; tabs; save; file watcher; search; terminal (PTY); document service with optimistic concurrency; diff view; checkpoints; changed-files panel and agent-edit visualization (reduced, §4.1); Git tools (`GIT-*`); manual mode.
+*Done when:* AC-ED-1, AC-ED-2 (as amended), AC-ED-3 through AC-ED-6, and AC-GIT-* pass; Scenarios A, B, and I pass.
 
-**Phase 6: Hardening and release**
+**Phase 6: Hardening and release** *(gated by EXP-1)*
 Crash-recovery testing; long soak; performance; prompt iteration on reference models; settings polish; documentation; Windows packaging; release gate.
 *Done when:* §6.9 satisfied.
 
-### 7.1 Proposed architecture reference: Orchestration & Context Management
+### 7.1 Orchestration & Context Management reference (rescoped)
 
-> **Status: Proposed planning reference — reflects intended architecture and MVP boundaries confirmed by the Product Owner. Fully decomposed in [`plans/orchestration-and-context-management-plan.md`](../plans/orchestration-and-context-management-plan.md).**
+> **Status: Proposed planning reference, rescoped 2026-12-09.** [`plans/orchestration-and-context-management-plan.md`](../plans/orchestration-and-context-management-plan.md) (OCM) remains the detailed architecture for the deferred orchestration layer and the reference for the retained context-management parts. It no longer defines MVP scope; this specification does.
 
-The roadmap phases above (especially Phase 4 context management and Phase 5 orchestrator) are decomposed in detail by a proposed architecture document that defines the intended end state for long-running agent orchestration and context management. Key ideas:
+| OCM section | MVP disposition |
+|---|---|
+| §1–§2 Overview, components | Context Manager and a reduced Memory Manager (project memory) are MVP. Manager Mode, Task Manager, Worker Runtime, Scheduler, Review and Approval Systems are deferred |
+| §3 Manager Mode, §4 Workers and subagents, §5 Task management, §7 Scheduling, §8 Concurrency | **Deferred** (§8.1). Sequential single-request execution is already required by `PR-9` |
+| §6 Branches and subtask boundaries | Branch lifecycle and structured summaries retained (`CX-3`, `CX-4`). Subtask submission and Manager review are deferred; MVP folding is validated mechanically (`CX-4c`) |
+| §9 Context management (layers, assembly, folding, compaction) | **Retained.** Two operations in the MVP (folding, compaction); task rollover is deferred. Pressure thresholds follow `CX-6` (50/70/85%), which overrides the OCM illustrative 65/80/92% |
+| §9.7 Context epochs | Deferred. The ledger's operation log and view versioning provide reconstructability in the MVP |
+| §10 Persistent memory | Reduced to project memory (§4.6): provenance, decisions, and failed approaches (`dead_end`) retained. Consolidation, contradiction detection, and hierarchical memory are deferred |
+| §11 Transactional folding | Retained (`CX-11`, `CX-4c`), minus the Manager-review step |
+| §12 Completion and approval, §13 Event-driven Manager | Deferred. The persisted event log (`ARCH-3`) stays |
+| §14 Context Inspector | Basic inspector retained (`CX-12`); the full interactive version is deferred |
+| §15–§19 Data models, requirements, scenarios | Apply only to retained parts. Scenarios A (operationalized by EXP-1) and G are retained in single-agent form; B is retained only as single-agent compaction; C–F and H are deferred |
 
-- **Manager Mode** is a persistent logical orchestrator whose state is reconstructable from durable data rather than a continuously running LLM conversation.
-- **Worker runtime** executes isolated, scoped subtasks via configurable worker profiles (Architect, Researcher, Coder, Reviewer); workers are replaceable and recoverable.
-- **Context management** distinguishes immutable conversation history from dynamically assembled active context, maintains four context layers, and treats branch folding, compaction, and task rollover as three distinct operations (rollover requires explicit user approval).
-- **Persistent memory / knowledge** with provenance and selective consolidation.
-- **Dependency-aware scheduling** with configurable (sequential-by-default) concurrency and provider-capability awareness.
-- **User authority** over overall task completion and rollover; subtask completion is Manager-reviewed.
-
-The Product Owner has confirmed that the bulk of this architecture is intended for the MVP. This reference decomposes and refines existing backlog capabilities — mapping onto backlog PBIs in `DYNAMIC-SCRUM.md` (§5.1), particularly PB-020 through PB-022 (context management), PB-026/PB-027 (orchestrator/subagents), and PB-035 (project knowledge) — and introduces a few new backlog items (task/subtask dependency scheduling, persistent Manager state & context epochs, worker profiles & scoped execution packages, approval & rollover lifecycle, background review jobs). See §1.4 for the updated MVP scope and deferred list.
-
----
-
-## 8. Post-MVP Phases (explicitly out of scope)
+## 8. Post-MVP and Deferred (explicitly out of scope)
 
 These are planned but MUST NOT delay or complicate the MVP. The architecture (`ARCH-*`) keeps them feasible.
 
-**Phase 7: PWA companion (immediately after MVP)**
+### 8.0 Cut or deferred by the v3.0 rescope (2026-12-09)
+
+Nothing below was deleted. Each item keeps its requirement text or plan reference so it can be reinstated by a Decisions Log entry.
+
+| Capability | v2.0 status | v3.0 status | Where preserved | Backlog |
+|---|---|---|---|---|
+| Orchestrator mode, subagents, delegation, completion tool | MVP | Deferred | §8.1; OCM plan | PB-026, PB-050 |
+| Stalled-agent detection and escalation | MVP | Deferred | §8.1 (`OR-9`–`OR-14`) | PB-027 |
+| Three-pane orchestrator/subagent/editor UI | MVP | Deferred | §8.1 (`ED-2` original) | PB-028 |
+| Manager/worker/scheduler architecture (tasks, subtasks, todos, Manager state, context epochs, dependency scheduling, worker profiles, approval and rollover) | MVP (2026-11-30 reconciliation) | Deferred | OCM §3–§8, §12–§13 | PB-037–PB-041 |
+| Reviewer-subagent "Auto-approve" permission mode | MVP | Deferred | §2.1 | PB-016 (reduced) |
+| Full persistent knowledge base: semantic/hybrid search, source indexing, historical conversation retrieval, consolidation | Post-MVP (a narrowed record store was MVP, PB-035) | Deferred; project memory replaces it in the MVP | §8.3 Phases 8–10; OCM §10 | PB-049 (PB-035 re-scoped) |
+| Mobile / remote agent supervision (PWA) | Post-MVP Phase 7 | Deferred (unchanged) | §8.3 Phase 7 | PB-034 |
+| Scrum-style views (Backlog / Sprint / Task) | Not planned | Planned v2 layer over project memory | §8.2 | PB-051 |
+| Live agent-edit follow, per-hunk revert, review-before-apply | MUST | SHOULD | §4.1 (`ED-7`, `ED-8`, `ED-11`) | PB-025 (reduced) |
+
+### 8.1 Deferred requirements, preserved: orchestrator mode and subagents
+
+**[DEFERRED]** The text below is the v2.0 §4.6 and §6.4 moved here unchanged except for numbering. It is not binding on the MVP. **What the MVP keeps from it:** the branch lifecycle and mechanical summary validation that folding needs (`CX-3`, `CX-4c`), per-run autonomy limits (`PM-7`), and the serialized request pipeline (`ARCH-7`, `PR-9`). Related decisions D9, D10, and D22 are deferred with it.
+
+
+#### 8.1.1 Model
+
+- `OR-1` **Roles.** The **orchestrator** conversation decomposes work and delegates. **Subagents** execute focused tasks in mode `plan`, `code`, or `debug`. All run on the **same endpoint and model** in the MVP, each with its own context and budget.
+- `OR-2` **Delegation.** The orchestrator calls `delegate_task(mode, title, brief, success_criteria, relevant_paths, constraints)`. The harness starts a **subagent run** whose initial context contains only: the mode's system prompt, environment block, trusted project instructions, and the orchestrator-authored task brief. It does **not** inherit the orchestrator's history.
+- `OR-3` **Completion.** A subagent finishes by calling `complete_task(status, summary, open_issues, suggested_next)` with `status ∈ {success, partial, failed, blocked}`. The harness attaches the **ground-truth list of files changed** (computed from checkpoints/diffs, not model-reported). The summary is size-capped; oversize summaries are shortened or truncated with a handle.
+- `OR-4` **Folding of runs.** A subagent run is a context branch in the orchestrator's view. When it completes, the orchestrator's context contains only the completion summary, status, and changed-files list. The full subagent transcript remains in the ledger and is viewable in the Subagent pane (and recoverable via `context_recall`).
+- `OR-5` **Execution.** One active subagent at a time in the MVP (requests are serialized per `PR-9`). The orchestrator waits while a subagent runs. Concurrent subagents are POST-MVP.
+- `OR-6` **Orchestrator tools.** Read-only inspection tools, context tools, `delegate_task`, `resolve_escalation`, `ask_user`. The orchestrator does not edit files or run commands by default (configurable).
+- `OR-7` **Direct modes.** A user can also converse directly with a single Plan/Code/Debug conversation without an orchestrator. Subagents can only be spawned by the orchestrator.
+- `OR-8` **Run states:** `pending, running, paused, escalated, completed, failed, cancelled`. The user can pause, cancel, or send guidance to a running subagent from its pane.
+
+#### 8.1.2 Stuck detection and escalation
+
+- `OR-9` **Loop/stuck detector.** Each attempt produces a **failure signature**: (tool name, normalized-argument hash, error class). A subagent is considered stuck when any of the following occur (thresholds configurable, defaults shown):
+  - **3** consecutive failed attempts with the same signature (the "retry 3 times" rule);
+  - a repeating cycle (e.g., A,B,A,B or identical call/result ≥ 3 times);
+  - repeated malformed/invalid tool calls (≥ 3);
+  - no-progress window (default 8 turns with no new successful tool result type, no file content change, and no new information);
+  - run budget (turns/tokens/time) exhausted.
+
+  Differing successful calls MUST NOT count toward a loop (e.g., repeated test runs with edits in between, reading many different files).
+- `OR-10` **Escalation instead of failure.** On detection, the subagent is **paused** (state `escalated`), not terminated. The harness builds an **escalation report** (deterministic, then optionally condensed by a model call), bounded to ≤ 15% of the orchestrator's `InputBudget` (or 4k tokens, whichever is smaller). It contains:
+  - task brief and mode, subagent's stated intent,
+  - failure signature and the failing attempts (calls and errors, trimmed),
+  - current relevant file state/diff and checkpoint summary,
+  - budgets consumed, prior escalations for this task.
+- `OR-11` **Orchestrator resolution.** The orchestrator receives the report as an *untrusted-provenance* message and responds via `resolve_escalation(action, ...)` with one of:
+  - `guide(message)`: resume the same subagent with guidance;
+  - `restart(revised_brief)`: abandon the run and start a fresh subagent with a revised brief and lessons learned;
+  - `abort_task(reason)`: stop and record outcome;
+  - `ask_user(question)`: escalate to the human.
+- `OR-12` **Context hygiene on resume.** When a subagent resumes after guidance, its failed-attempt loop is **folded** into a short "attempts that failed and why" summary, so the subagent does not repeat them while context stays small. The escalation exchange is itself a branch in the orchestrator's context and folds when resolved.
+- `OR-13` **Bounded recursion.** After 2 escalations for the same task (configurable), the next stuck event goes to the user via `ask_user`. There are no unbounded retry/escalate cycles.
+- `OR-14` The user is notified of escalations in the UI (status chip on the Subagent pane, tool-log entry) and may intervene at any time.
+
+#### 8.1.3 Deferred acceptance criteria (formerly §6.4)
+
+| ID | Criterion |
+|---|---|
+| AC-OR-1 | Scripted failing subagent → exactly one escalation after 3 failed attempts; report within size bound and containing all required fields |
+| AC-OR-2 | Orchestrator `guide` resumes subagent to completion in a scripted test; failed attempts folded in the subagent's context |
+| AC-OR-3 | `restart`, `abort_task`, and `ask_user` paths function; after 2 escalations on one task the user is asked; no unbounded loops (run caps enforced) |
+| AC-OR-4 | Loop detector: 100% detection of defined patterns (same-signature ×3, alternating cycle, repeated malformed calls, budget exhaustion); **0 false positives** on the benign corpus |
+| AC-OR-5 | Isolation: a subagent's first request contains no orchestrator history beyond the brief (asserted); after completion the orchestrator view contains only summary + status + changed files |
+| AC-OR-6 | Full subagent transcript persisted and viewable; `files_changed` matches ground truth |
+
+### 8.2 Planned v2 layer: scrum-style views over project memory
+
+A future direction, not an MVP deliverable. A scrum-style interface with **Backlog**, **Sprint**, and **Task** tabs, built as *views over the project memory store* (§4.6), not as a separate system:
+
+- **Backlog tab:** `backlog_item` entries ordered by priority, filtered by status, with estimates.
+- **Sprint tab:** `sprint` entries (reserved type) with `backlog_item`s attached through `in_sprint` links, and status-derived progress.
+- **Task tab:** `task` entries (reserved type) linked `child_of` a backlog item, with status and acceptance criteria.
+- The agent and the user edit the same entries through the same tools (`MEM-7`), so the scrum view is another lens on shared state. The `backlog_item` status vocabulary already matches `DYNAMIC-SCRUM.md`.
+
+**Design constraints applied now (`MEM-13`):** typed entries, explicit status fields, nullable priority and estimate, `child_of` and `in_sprint` links, stable IDs, and revision history. Not committed: sprint/task tools or UI, velocity analytics, multi-user support, generating `DYNAMIC-SCRUM.md` from memory.
+
+### 8.3 Later phases
+
+**Phase 7: PWA companion: mobile / remote agent supervision (deferred; originally immediately after MVP)**
 Mobile-friendly web interface for chatting with, monitoring, and approving decisions for running sessions. Includes at that time: a dedicated **security plan** (explicit pairing, authentication, token revocation and expiry, HTTPS/WSS strategy including certificate handling on LAN, network binding, approval hardening for remote use), Axum + WebSocket adapter on the existing command/event API, event replay from sequence numbers, background/tray operation so runs continue with no window, and push-style notifications.
 
-**Phase 8: Persistent project knowledge**
+**Phase 8: Persistent project knowledge** (the full knowledge base; the MVP's project memory is its lightweight precursor)
 Knowledge documents and metadata, structured decisions, automatic proposals for knowledge updates, session handoffs integrated with knowledge, outdated/contradiction reconciliation, knowledge versioning.
 
 **Phase 9: Semantic retrieval**
@@ -671,6 +838,12 @@ Codebase semantic + keyword hybrid search (tree-sitter-based chunking), project-
 
 **Phase 10: Knowledge subagent**
 Dedicated knowledge role with same-model queued execution and independent asynchronous execution on a separate model.
+
+**Phase 11: Scrum views (planned v2 layer)**
+Backlog / Sprint / Task views over project memory (§8.2). Order relative to other post-MVP phases is not fixed.
+
+**Phase 12: Orchestration and subagents (deferred from the MVP)**
+Everything in §8.1 and the OCM plan: Manager mode, isolated workers, task/subtask scheduling, escalation, and user-approved rollover. Reinstating it requires a Decisions Log entry and a fresh look at which parts folding actually needs.
 
 **Later**
 **Anthropic-compatible provider** (Messages API, thinking blocks, prompt caching; D21); **per-subagent provider/model selection** in the Agents settings page (D22); MCP client and external tool trust model; automatic model routing; concurrent subagents; research/web tools; LSP and debugger integration; dependency/symbol graphs; Git hosting and issue-tracker integrations; native mobile apps; user-configurable agent workflows; adaptive, model-specific context strategies.
@@ -685,34 +858,48 @@ Dedicated knowledge role with same-model queued execution and independent asynch
 |---|---|---|
 | D1 | App is a client/harness for external OpenAI-compatible endpoints (Anthropic-compatible later, D21); no hosted agent or model | User requirement; keeps app model-agnostic |
 | D2 | Tauri + React/TypeScript + Rust core | Practical UI velocity with Rust core and UI-agnostic services |
-| D3 | CodeMirror 6 (Monaco fallback) | Lightweight, programmatic edit transactions, decoration API; spike-gated |
+| D3 | CodeMirror 6 (Monaco fallback) | Lightweight, programmatic edit transactions, decoration API; spike-gated. Reaffirmed as an embedded component by D24 |
 | D4 | Context model: immutable ledger + computed working-context view | Guarantees lossless operations and recoverability |
 | D5 | Branch/fold ("rabbit hole") model with eager default | User requirement; continuous curation |
 | D6 | Full compaction only as last resort; counted as a quality metric | User requirement |
 | D7 | Preflight guard on every request; never send over-limit requests | Context overflow is defined as failure |
 | D8 | Branch detection is harness-driven by default, model-declared as an enhancement | Small local models may be unreliable at self-curation |
-| D9 | Subagents: same model, fresh context, one at a time, completion tool, ground-truth file changes | MVP scope; local hardware constraints |
-| D10 | Stuck subagents escalate to the orchestrator after 3 failed attempts; max 2 escalations per task, then user | User requirement with bounded recursion |
+| D9 | **[DEFERRED by D23]** Subagents: same model, fresh context, one at a time, completion tool, ground-truth file changes | MVP scope; local hardware constraints |
+| D10 | **[DEFERRED by D23]** Stuck subagents escalate to the orchestrator after 3 failed attempts; max 2 escalations per task, then user | User requirement with bounded recursion |
 | D11 | Permissions enforced in code; tool results are data; summaries cannot be pinned | Prompt-injection blast-radius control |
 | D12 | SQLite (`rusqlite`, WAL) with append-only event log from Phase 0 | Crash safety and future PWA replay |
 | D13 | Token counting: approximate tokenizer + calibration from endpoint usage + 10% margin | No perfect per-model tokenizers needed |
 | D14 | Reasoning content excluded from working context by default | Major context sink with little reuse value |
 | D15 | Security planning for remote access deferred to Phase 7 | User direction |
-| D16 | Knowledge base and semantic retrieval deferred (Phases 8–10) | User direction |
-| D17 | Agents never stage/commit/push without per-command approval | User control over Git |
+| D16 | Knowledge base and semantic retrieval deferred (Phases 8–10); a lightweight project memory is MVP (D25) | User direction |
+| D17 | The model never stages/commits/pushes without per-command approval; user actions in the Git panel are user actions (D27) | User control over Git |
 | D18 | Closing windows / background operation deferred to PWA phase; core is already UI-independent | Avoids rework without MVP scope growth |
 | D19 | Reference models for live testing: **Ornith 1.5 35B-A3B** and **Tiel Coder 35B-A3B** (both served locally via LM Studio) | User's chosen test models; both are 35B-total / ~3B-active class, so tool-call and summary reliability must be measured, not assumed |
 | D20 | **orcasaq2** is an additional reference model used to test reasoning levels | Reasoning tokens affect output budget and context behavior and must be validated per level |
 | D21 | The **Anthropic-compatible provider is deferred entirely to post-MVP** (supersedes the earlier "mock-tested only" plan). The provider trait stays API-agnostic so it can be added later | No Anthropic-compatible endpoint is available for testing; avoids building an unverifiable code path |
-| D22 | Subagents use the same provider and model as their parent in the MVP; the Agents page shows "Same as parent" only; `provider_ref` is stored but unused | User direction; per-subagent providers come later without schema changes |
+| D22 | **[DEFERRED by D23]** Subagents use the same provider and model as their parent in the MVP; the Agents page shows "Same as parent" only; `provider_ref` is stored but unused | User direction; per-subagent providers come later without schema changes |
+| D23 | **Rescope to a context-first MVP (v3.0, 2026-12-09):** chat with tool calling, an embedded IDE surface, Git tools, context folding and truncation, and project memory. Orchestration/subagents, the full knowledge base, and mobile/remote supervision are deferred, not deleted (§8.0) | The differentiator is context management; the orchestration layer multiplied backlog size (~296 provisional points remaining) and depended on it. See `docs/DECISIONS.md` D-019 for alternatives |
+| D24 | Embed an existing editor component (CodeMirror 6 recommended, Monaco fallback); do not build an editor | The MVP needs viewing, light editing, and diffs; an editor is not the differentiator (§3.5) |
+| D25 | Project memory: typed entries in SQLite, revisioned, linked, provenance-tagged; keyword/structured retrieval only; never pinned; agent-maintained | Lightweight substitute for the knowledge base without embeddings; persists decisions and dead ends outside context (§4.6) |
+| D26 | **EXP-1 validation experiment gates Phases 4–6**; thresholds pre-registered (§6.10) | Avoid building memory, IDE, and Git on an unvalidated context-management claim |
+| D27 | Git tools are user-driven (status, diff, stage/unstage, commit, branch); the model gets read-only Git by default | Keeps `PM-8`/D17 intact while delivering the Git panel (§4.1) |
+| D28 | Scrum views are a v2 layer over project memory, not a separate system; the schema is designed for them now (`MEM-13`) | One source of truth for backlog/plan data shared by the agent and the user (§8.2) |
 
 ### 9.2 Open questions / to be confirmed
 
 1. **Reference model details:** record each reference model's native context length, tool-calling format/reliability, and reasoning-output behavior (including which reasoning levels exist) in `docs/` once first measured (see D19, D20).
 2. **Minimum supported context window:** this spec assumes 16k recommended, 8k best-effort, below 8k unsupported.
 3. **Initial supported languages** for syntax highlighting and `outline_file` (proposed: Rust, TypeScript/JavaScript, Python, JSON/TOML/YAML/Markdown).
-4. **Orchestrator editing:** default is read-only plus delegation; confirm it should not edit files directly in the MVP.
+4. ~~Orchestrator editing~~ — moot while orchestration is deferred (D23).
 5. **Application name** and branding.
+6. **EXP-1 specifics (§6.10):** the candidate repository and task set; the compute and wall-clock budget (≥ 72 long agent runs on local 35B-A3B models, cost per run unknown until a pilot); whether a window larger than the 32k tier is available for the unconstrained reference arm; and confirmation of the pre-registered thresholds.
+7. **Gate scope:** the draft rule blocks all of Phases 4–6 until an EXP-1 decision. The explorer, terminal, and Git panel do not depend on the result. Should they proceed regardless, with only memory and context-dependent work gated?
+8. **Git:** system `git` CLI (proposed default) versus libgit2/`gix`; and whether mutating Git tools are ever exposed to the model (`GIT-5`).
+9. **Project memory:** database only versus mirrored repository files (for example `.catalysta/memory/`); export format; whether the six types and status vocabularies are right; whether `ask_user` stays as a standalone tool now that orchestration is deferred.
+10. **Editor and edit visualization:** confirm CodeMirror 6 pending the Phase 5 spike, and confirm that `ED-7`, per-hunk revert in `ED-8`, and `ED-11` move from MUST to SHOULD.
+11. **Modes:** with the orchestrator deferred, keep three modes (Plan, Code, Debug) or collapse to one mode plus toggles.
+12. **Permission modes:** `DCG` is used in §2.1 without a definition elsewhere in this document; define it in §4.4 or rename.
+13. **Credential storage:** K-009 (`keyring` integration) must be resolved before the first real API key is used. EXP-1 against local endpoints needs no key.
 
 ---
 
@@ -721,7 +908,7 @@ Dedicated knowledge role with same-model queued execution and independent asynch
 **Architecture**
 - Respect service boundaries (§3). No business logic in UI components or the Tauri adapter. The frontend never runs agent loops.
 - Every model call goes through the request pipeline and preflight guard (`ARCH-7`, `CX-8`). No exceptions, including summarizers.
-- Do not implement anything in §8. If an MVP design choice would make a §8 item difficult, raise it in the Decisions Log.
+- Do not implement anything in §8 (including the deferred orchestration layer in §8.1). If an MVP design choice would make a §8 item difficult, raise it in the Decisions Log.
 
 **Process**
 1. Inspect the repository and docs before changing anything.
@@ -736,7 +923,7 @@ Dedicated knowledge role with same-model queued execution and independent asynch
 - A change that weakens an acceptance threshold requires a Decisions Log entry.
 
 **Git**
-- Agents may inspect status, diffs, and history. Agents MUST NOT stage or commit changes; the user controls staging and commits.
+- Agents may inspect status, diffs, and history. Agents MUST NOT stage or commit changes; the user controls staging and commits. (This rule governs coding agents working on this repository, not the product's own Git tools in §4.1.)
 - When asked to draft a commit message, review the full relevant diff including untracked files. Commit messages use past-tense bullet points.
 
 **Tools over shell**
@@ -746,4 +933,4 @@ Dedicated knowledge role with same-model queued execution and independent asynch
 - Choose the simplest implementation that preserves the long-term architecture, record the assumption, and continue.
 
 **Primary priority**
-- A reliable editor and a context manager that curates context continuously, never exceeds the model's limit, and loses nothing it cannot restore. Do not trade these away for superficial features.
+- A context manager that curates context continuously, never exceeds the model's limit, and loses nothing it cannot restore, on top of a reliable but deliberately light chat/tool loop and IDE surface built on embedded components. Validate the context-management claim early (EXP-1) before building features that depend on it. Do not trade these away for superficial features.
