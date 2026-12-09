@@ -46,14 +46,14 @@ export interface Profile {
 
 type ChatStatus = 'idle' | 'streaming' | 'error' | 'cancelled';
 
-/** Rebuild a conversation from persisted `kind === "assistant"` events. */
+/** Rebuild a conversation from persisted `user` and `assistant` events. */
 function reconstructMessages(events: PersistedChatEvent[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   for (const event of events) {
-    if (event.kind !== 'assistant') {
+    if (event.kind !== 'assistant' && event.kind !== 'user') {
       continue;
     }
-    const role = (event.payload.role ?? 'assistant') as ChatMessage['role'];
+    const role = (event.payload.role ?? event.kind) as ChatMessage['role'];
     const content = (event.payload.content ?? '') as string;
     messages.push({ role, content });
   }

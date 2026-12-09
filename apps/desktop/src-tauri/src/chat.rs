@@ -13,6 +13,8 @@
 //! The provider, request queue, cancellation, and persistence all live in
 //! `catalysta-core`; the adapter only converts argument and event shapes.
 
+use catalysta_core::conversation::history::{record_user_message, ASSISTANT_EVENT_KIND};
+use catalysta_core::conversation::models::Role;
 use catalysta_core::conversation::Message;
 use catalysta_core::event::Event;
 use catalysta_core::persistence_sqlite::SqliteEventStore;
@@ -66,6 +68,15 @@ pub async fn chat(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("provider profile '{profile_id}' not found"))?;
     let provider = OpenAiCompatibleProvider::from_profile(&profile).map_err(|e| e.to_string())?;
+
+    // Persist the new user turn (the last message the frontend sent) so resume
+    // restores the whole conversation, not only assistant turns (K-015).
+    if let Some(user_message) = messages.last().filter(|m| m.role == Role::User) {
+        let store = app.state::<SqliteEventStore>();
+        if let Err(e) = record_user_message(&*store, user_message) {
+            tracing::error!("failed to persist user turn: {e}");
+        }
+    }
 
     // Reserve a slot in the serialized request pipeline (ARCH-7). Scope the guard
     // in a block so the borrow ends before the blocking task starts.
@@ -128,7 +139,7 @@ pub async fn chat(
                 "tool_calls": response.tool_calls,
                 "usage": response.usage,
             });
-            let chat_event = Event::new("assistant", payload);
+            let chat_event = Event::new(ASSISTANT_EVENT_KIND, payload);
             let store = app.state::<SqliteEventStore>();
             if let Err(e) = store.append(&chat_event) {
                 tracing::error!("failed to persist assistant turn: {e}");

@@ -5,6 +5,7 @@
 //! provider boundary (see [`crate::provider`]). See [`models`] for the message,
 //! response, usage, and tool-call structures.
 
+pub mod history;
 pub mod models;
 
 pub use models::{Message, NormalizedResponse, ToolCall, Usage};

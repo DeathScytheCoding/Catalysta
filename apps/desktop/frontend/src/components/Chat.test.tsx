@@ -71,6 +71,29 @@ describe('Chat', () => {
     });
   });
 
+  it('resumes user and assistant turns in order', async () => {
+    resumeChatMock.mockResolvedValue([
+      { id: 1, kind: 'user', payload: { role: 'user', content: 'question one' }, createdAt: 0 },
+      {
+        id: 2,
+        kind: 'assistant',
+        payload: { role: 'assistant', content: 'answer one' },
+        createdAt: 1,
+      },
+    ]);
+
+    render(<Chat />);
+
+    await waitFor(() => {
+      expect(screen.getByText('question one')).toBeInTheDocument();
+      expect(screen.getByText('answer one')).toBeInTheDocument();
+    });
+    const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '');
+    expect(items.findIndex((t) => t.includes('question one'))).toBeLessThan(
+      items.findIndex((t) => t.includes('answer one')),
+    );
+  });
+
   it('streams assistant content from chat-event payloads', async () => {
     render(<Chat />);
 
