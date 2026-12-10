@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::runtime::Runtime;
 
-use crate::conversation::{Message, NormalizedResponse};
+use crate::conversation::{Message, NormalizedResponse, ToolCall};
 use crate::provider::capabilities::{Capability, ModelCapabilities};
 use crate::provider::errors::ProviderError;
 use crate::provider::traits::{Provider, ProviderFromProfile};
@@ -189,13 +189,21 @@ impl OpenAiCompatibleProvider {
                         return self.consume_stream(response, cancel, on_event).await;
                     }
                     let retry_after = retry_after_header(&response);
-                    if should_retry_status(status) && attempt < MAX_RETRIES {
+                    // A server asking for a longer wait than we are willing to
+                    // block a chat turn for gets its error surfaced instead of a
+                    // retry that would ignore its `Retry-After`.
+                    let wait_acceptable =
+                        retry_after.map_or(true, |seconds| seconds <= MAX_RETRY_AFTER_SECS);
+                    if should_retry_status(status) && attempt < MAX_RETRIES && wait_acceptable {
                         attempt += 1;
                         let delay = retry_delay(retry_after, attempt);
                         tracing::warn!(
                             "chat returned {status}; retrying in {delay:?} (attempt {attempt}/{MAX_RETRIES})"
                         );
-                        tokio::time::sleep(delay).await;
+                        if sleep_or_cancel(delay, cancel.as_ref()).await {
+                            tracing::info!("chat cancelled during retry wait");
+                            return Err(Self::cancelled_error());
+                        }
                         continue;
                     }
                     let body = response.text().await.unwrap_or_default();
@@ -209,7 +217,10 @@ impl OpenAiCompatibleProvider {
                         tracing::warn!(
                             "chat request failed: {e}; retrying in {delay:?} (attempt {attempt}/{MAX_RETRIES})"
                         );
-                        tokio::time::sleep(delay).await;
+                        if sleep_or_cancel(delay, cancel.as_ref()).await {
+                            tracing::info!("chat cancelled during retry wait");
+                            return Err(Self::cancelled_error());
+                        }
                         continue;
                     }
                     return Err(ProviderError::from(anyhow::Error::from(e)));
@@ -382,6 +393,35 @@ impl Provider for OpenAiCompatibleProvider {
 /// The maximum number of retries for a transient chat failure.
 const MAX_RETRIES: u32 = 4;
 
+/// The longest `Retry-After` the provider will wait out, in seconds. A longer
+/// requested wait surfaces the error to the caller instead of retrying.
+const MAX_RETRY_AFTER_SECS: u64 = 30;
+
+/// How often a retry wait re-checks for cancellation.
+const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Sleep for `delay`, waking early if `cancel` is flagged.
+///
+/// Returns `true` if the wait ended because of cancellation. Checking in short
+/// slices keeps cancellation sub-second even while honoring a long `Retry-After`.
+async fn sleep_or_cancel(delay: Duration, cancel: Option<&CancellationHandle>) -> bool {
+    let Some(cancel) = cancel else {
+        tokio::time::sleep(delay).await;
+        return false;
+    };
+    let deadline = tokio::time::Instant::now() + delay;
+    loop {
+        if cancel.is_cancelled() {
+            return true;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        tokio::time::sleep((deadline - now).min(CANCEL_POLL_INTERVAL)).await;
+    }
+}
+
 /// A single streamed chat-completion chunk, before normalization.
 ///
 /// Mirrors the OpenAI streaming wire contract: per-token `delta` and
@@ -419,6 +459,67 @@ struct ChatDelta {
     /// (`reasoning_content` on llama.cpp/vLLM/LM Studio, `reasoning` on others).
     #[serde(default, alias = "reasoning")]
     reasoning_content: Option<String>,
+    /// Incremental tool-call fragments. A call's `id` and `function.name` arrive
+    /// on its first fragment; `function.arguments` arrives as JSON text split
+    /// across any number of later fragments, keyed by `index` for parallel calls.
+    #[serde(default)]
+    tool_calls: Option<Vec<ToolCallDelta>>,
+}
+
+/// One streamed fragment of a tool call.
+#[derive(Debug, Default, Deserialize)]
+struct ToolCallDelta {
+    /// Which call this fragment belongs to. Some servers omit it when they send
+    /// one call per chunk; see [`ChatStreamState::push_tool_call_delta`].
+    #[serde(default)]
+    index: Option<usize>,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    function: Option<FunctionDelta>,
+}
+
+/// The function part of a streamed tool-call fragment.
+#[derive(Debug, Default, Deserialize)]
+struct FunctionDelta {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    arguments: Option<String>,
+}
+
+/// A tool call being assembled from streamed fragments.
+#[derive(Debug, Default, Clone)]
+struct PartialToolCall {
+    index: usize,
+    id: String,
+    name: String,
+    /// The raw argument JSON text received so far; it is incomplete until the
+    /// stream ends.
+    arguments: String,
+}
+
+impl PartialToolCall {
+    /// Normalize into a [`ToolCall`].
+    ///
+    /// Arguments that parse as JSON become that value; an empty string (a call
+    /// with no arguments) becomes `{}`. Anything else, such as arguments still
+    /// arriving mid-stream or malformed JSON from the model, is kept as a JSON
+    /// string holding the raw text, so nothing the model sent is lost.
+    fn to_tool_call(&self) -> ToolCall {
+        let trimmed = self.arguments.trim();
+        let arguments = if trimmed.is_empty() {
+            serde_json::Value::Object(serde_json::Map::new())
+        } else {
+            serde_json::from_str(trimmed)
+                .unwrap_or_else(|_| serde_json::Value::String(self.arguments.clone()))
+        };
+        ToolCall {
+            id: self.id.clone(),
+            function_name: self.name.clone(),
+            arguments,
+        }
+    }
 }
 
 /// The `usage` block reported on a streamed chunk.
@@ -455,6 +556,8 @@ struct ChatStreamState {
     ended: bool,
     /// The most recent `usage` block seen on the stream.
     usage: Option<crate::conversation::Usage>,
+    /// Tool calls assembled so far, in the order their first fragment arrived.
+    tool_calls: Vec<PartialToolCall>,
 }
 
 impl ChatStreamState {
@@ -466,7 +569,65 @@ impl ChatStreamState {
         if let Some(usage) = self.usage.clone() {
             response.usage = usage;
         }
+        response.tool_calls = self.normalized_tool_calls();
         response
+    }
+
+    /// The tool calls assembled so far, normalized.
+    fn normalized_tool_calls(&self) -> Vec<ToolCall> {
+        self.tool_calls
+            .iter()
+            .map(PartialToolCall::to_tool_call)
+            .collect()
+    }
+
+    /// Merge one streamed tool-call fragment into the call it belongs to.
+    ///
+    /// Fragments are matched by `index`. When a server omits `index`, a fragment
+    /// carrying a new `id` starts a new call and any other fragment continues the
+    /// most recent one, which covers servers that send each call whole.
+    fn push_tool_call_delta(&mut self, delta: &ToolCallDelta) {
+        let index = match delta.index {
+            Some(index) => index,
+            None => {
+                let starts_new = match (&delta.id, self.tool_calls.last()) {
+                    (Some(id), Some(last)) => !id.is_empty() && *id != last.id,
+                    (_, None) => true,
+                    (None, Some(_)) => false,
+                };
+                match self.tool_calls.last() {
+                    Some(last) if !starts_new => last.index,
+                    _ => self
+                        .tool_calls
+                        .iter()
+                        .map(|c| c.index + 1)
+                        .max()
+                        .unwrap_or(0),
+                }
+            }
+        };
+        let position = match self.tool_calls.iter().position(|c| c.index == index) {
+            Some(position) => position,
+            None => {
+                self.tool_calls.push(PartialToolCall {
+                    index,
+                    ..PartialToolCall::default()
+                });
+                self.tool_calls.len() - 1
+            }
+        };
+        let call = &mut self.tool_calls[position];
+        if let Some(id) = delta.id.as_deref().filter(|id| !id.is_empty()) {
+            call.id = id.to_string();
+        }
+        if let Some(function) = &delta.function {
+            if let Some(name) = function.name.as_deref().filter(|n| !n.is_empty()) {
+                call.name = name.to_string();
+            }
+            if let Some(arguments) = &function.arguments {
+                call.arguments.push_str(arguments);
+            }
+        }
     }
 }
 
@@ -564,7 +725,13 @@ fn parse_chunk(
         if let Some(reasoning) = &choice.delta.reasoning_content {
             state.reasoning.push_str(reasoning);
         }
-        if choice.finish_reason.as_deref() == Some("stop") {
+        for delta in choice.delta.tool_calls.iter().flatten() {
+            state.push_tool_call_delta(delta);
+        }
+        if matches!(
+            choice.finish_reason.as_deref(),
+            Some("stop" | "tool_calls" | "function_call")
+        ) {
             state.ended = true;
         }
     }
@@ -574,7 +741,7 @@ fn parse_chunk(
     let (answer, reasoning) = state.split(true);
     Ok(NormalizedResponse {
         message: Message::assistant(answer),
-        tool_calls: Vec::new(),
+        tool_calls: state.normalized_tool_calls(),
         usage: state.usage.clone().unwrap_or_default(),
         reasoning,
     })
@@ -593,8 +760,10 @@ fn should_retry_status(status: StatusCode) -> bool {
 
 /// Compute the backoff delay before the next retry.
 ///
-/// Honors a `Retry-After` header expressed in seconds when present; otherwise
-/// uses exponential backoff based on the attempt number.
+/// Honors a `Retry-After` header expressed in seconds when present (never
+/// retrying earlier than asked, with up to 250 ms of jitter on top); otherwise
+/// uses exponential backoff based on the attempt number. Callers only pass a
+/// `Retry-After` at or below [`MAX_RETRY_AFTER_SECS`].
 ///
 /// A small amount of uniform jitter is added so concurrent clients that all
 /// compute the same backoff do not wake at the same instant and retry
@@ -602,7 +771,7 @@ fn should_retry_status(status: StatusCode) -> bool {
 /// bounded to a fraction of the backoff so it never dominates the delay.
 fn retry_delay(retry_after: Option<u64>, attempt: u32) -> Duration {
     if let Some(seconds) = retry_after {
-        return Duration::from_secs(seconds);
+        return Duration::from_secs(seconds) + Duration::from_millis(jitter(1000));
     }
     // Exponential backoff: 100ms, 200ms, 400ms, 800ms, ...
     let base: u64 = 100;
@@ -827,9 +996,82 @@ mod tests {
     }
 
     #[test]
+    fn parse_chunk_assembles_parallel_tool_calls_from_partial_json() {
+        // Two calls interleaved by `index`, with the argument JSON split mid-token.
+        let mut state = ChatStreamState::default();
+        for payload in [
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":"read_file","arguments":""}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"call_b","type":"function","function":{"name":"list_dir","arguments":"{\"pa"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\": \"src/"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"arguments":"th\":\".\"}"}}]}}]}"#,
+        ] {
+            parse_chunk(payload, &mut state).expect("chunk should parse");
+        }
+        // Mid-stream, call 0's arguments are incomplete and kept as raw text.
+        let snapshot = parse_chunk(
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"lib.rs\"}"}}]}}]}"#,
+            &mut state,
+        )
+        .expect("chunk should parse");
+        assert_eq!(snapshot.tool_calls.len(), 2);
+        parse_chunk(
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+            &mut state,
+        )
+        .expect("chunk should parse");
+        assert!(state.ended, "tool_calls finish_reason ends the turn");
+
+        let calls = state.finalize().tool_calls;
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].id, "call_a");
+        assert_eq!(calls[0].function_name, "read_file");
+        assert_eq!(
+            calls[0].arguments,
+            serde_json::json!({"path": "src/lib.rs"})
+        );
+        assert_eq!(calls[1].id, "call_b");
+        assert_eq!(calls[1].function_name, "list_dir");
+        assert_eq!(calls[1].arguments, serde_json::json!({"path": "."}));
+    }
+
+    #[test]
+    fn parse_chunk_keeps_incomplete_tool_arguments_as_raw_text() {
+        let mut state = ChatStreamState::default();
+        let snapshot = parse_chunk(
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"f","arguments":"{\"a\":"}}]}}]}"#,
+            &mut state,
+        )
+        .expect("chunk should parse");
+        assert_eq!(
+            snapshot.tool_calls[0].arguments,
+            serde_json::Value::String("{\"a\":".to_string())
+        );
+    }
+
+    #[test]
+    fn tool_call_without_index_or_arguments_is_assembled() {
+        // Some servers omit `index` and send each call whole; empty arguments
+        // normalize to an empty object.
+        let mut state = ChatStreamState::default();
+        for payload in [
+            r#"{"choices":[{"delta":{"tool_calls":[{"id":"x","function":{"name":"now","arguments":""}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"id":"y","function":{"name":"echo","arguments":"{\"t\":1}"}}]}}]}"#,
+        ] {
+            parse_chunk(payload, &mut state).expect("chunk should parse");
+        }
+        let calls = state.finalize().tool_calls;
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].function_name, "now");
+        assert_eq!(calls[0].arguments, serde_json::json!({}));
+        assert_eq!(calls[1].function_name, "echo");
+        assert_eq!(calls[1].arguments, serde_json::json!({"t": 1}));
+    }
+
+    #[test]
     fn retry_delay_honors_retry_after_header() {
         let delay = retry_delay(Some(5), 1);
-        assert_eq!(delay, Duration::from_secs(5));
+        assert!(delay >= Duration::from_secs(5), "never earlier than asked");
+        assert!(delay < Duration::from_millis(5250), "jitter stays small");
     }
 
     #[test]
@@ -851,6 +1093,30 @@ mod tests {
         // Base backoff for attempt 4 is 800ms; jitter is bounded to a quarter of
         // that (200ms), so the delay must stay within 1000ms.
         assert!(attempt <= Duration::from_millis(1000));
+    }
+
+    #[test]
+    fn sleep_or_cancel_wakes_early_when_cancelled() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let cancel = CancellationHandle::new();
+        let canceller = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            canceller.cancel();
+        });
+        let start = std::time::Instant::now();
+        let cancelled = runtime.block_on(sleep_or_cancel(Duration::from_secs(30), Some(&cancel)));
+        assert!(cancelled);
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn sleep_or_cancel_runs_full_delay_when_not_cancelled() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let cancel = CancellationHandle::new();
+        let cancelled =
+            runtime.block_on(sleep_or_cancel(Duration::from_millis(120), Some(&cancel)));
+        assert!(!cancelled);
     }
 
     // The retry-recovery path is exercised end-to-end by the integration test

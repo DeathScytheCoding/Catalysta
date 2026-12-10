@@ -102,6 +102,18 @@ fn spawn_mock_with_flag(port: u16, flag: &str) -> MockEndpoint {
     MockEndpoint { child }
 }
 
+/// Launch the mock endpoint with any combination of flags.
+fn spawn_mock_with_args(port: u16, flags: &[&str]) -> MockEndpoint {
+    let binary = mock_binary_path();
+    let child = Command::new(&binary)
+        .args(["--host", "127.0.0.1", "--port"])
+        .arg(port.to_string())
+        .args(flags)
+        .spawn()
+        .expect("spawn the mock endpoint binary");
+    MockEndpoint { child }
+}
+
 /// Launch the mock endpoint with `--fail-models` (503 on `/v1/models`).
 fn spawn_mock_fail_models(port: u16) -> MockEndpoint {
     spawn_mock_with_flag(port, "--fail-models")
@@ -403,9 +415,112 @@ fn streamed_chat_is_cancellable_before_completion() {
         "expected a Connection error after cancellation, got {result:?}"
     );
     assert!(
-        elapsed < Duration::from_secs(2),
-        "cancellation was not responsive within 2s (elapsed {elapsed:?})"
+        elapsed < Duration::from_secs(1),
+        "cancellation was not sub-second (elapsed {elapsed:?})"
     );
+}
+
+#[test]
+fn cancellation_during_retry_after_wait_is_sub_second() {
+    // AC-PR-1: the mock fails the first attempt with `Retry-After: 20`. Cancelling
+    // while the provider waits that out must still return in under a second.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--fail-once", "--retry-after", "20"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+    let cancel = CancellationHandle::new();
+    let canceller = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        canceller.cancel();
+    });
+
+    let start = std::time::Instant::now();
+    let result = provider.chat(vec![Message::user("hello")], Some(cancel), &mut |_event| {
+        Ok(())
+    });
+    let elapsed = start.elapsed();
+
+    assert!(
+        matches!(result, Err(ProviderError::Connection(_))),
+        "expected a cancellation error, got {result:?}"
+    );
+    assert!(
+        elapsed < Duration::from_millis(1300),
+        "cancel at 300ms must land within a second (elapsed {elapsed:?})"
+    );
+}
+
+#[test]
+fn retry_after_beyond_the_cap_surfaces_the_error() {
+    // A `Retry-After` longer than the provider will wait is not retried early:
+    // the 503 surfaces as a Server error straight away.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--fail-once", "--retry-after", "120"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+    let start = std::time::Instant::now();
+    let result = provider.chat(vec![Message::user("hello")], None, &mut |_event| Ok(()));
+
+    assert!(
+        matches!(result, Err(ProviderError::Server(_))),
+        "expected a Server error, got {result:?}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn streamed_parallel_tool_calls_are_assembled_from_partial_json() {
+    // AC-PR-1: tool calls (single/parallel/partial JSON). The mock streams two
+    // calls whose argument fragments interleave and cut through JSON tokens.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--tool-calls"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+
+    let profile = connectable_profile("p1", &base_url);
+    let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
+
+    let mut saw_partial_arguments = false;
+    let response = provider
+        .chat(vec![Message::user("look around")], None, &mut |event| {
+            if event
+                .tool_calls
+                .iter()
+                .any(|call| call.arguments.is_string())
+            {
+                saw_partial_arguments = true;
+            }
+            Ok(())
+        })
+        .expect("tool-call stream should succeed");
+
+    assert!(
+        saw_partial_arguments,
+        "mid-stream snapshots should carry incomplete arguments as raw text"
+    );
+    assert_eq!(
+        response.tool_calls.len(),
+        catalysta_mock::STREAM_TOOL_CALLS.len()
+    );
+    for (call, (id, name, parts)) in response
+        .tool_calls
+        .iter()
+        .zip(catalysta_mock::STREAM_TOOL_CALLS)
+    {
+        assert_eq!(call.id, *id);
+        assert_eq!(call.function_name, *name);
+        let expected: serde_json::Value = serde_json::from_str(&parts.concat()).unwrap();
+        assert_eq!(call.arguments, expected);
+    }
+    assert!(response.message.content.is_empty());
+    assert_eq!(response.usage.total_tokens, 30);
 }
 
 #[test]

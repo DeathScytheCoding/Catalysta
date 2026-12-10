@@ -16,7 +16,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 /// The priority of a queued request.
@@ -123,6 +123,9 @@ pub struct RequestQueue {
     /// [`RequestQueue::cancel_entry`] can flag it without removing it from the
     /// waiting queue.
     in_flight_entry: std::sync::Arc<Mutex<Option<QueueEntry>>>,
+    /// Signalled (with the `in_flight` mutex) whenever the slot frees up or the
+    /// waiting list changes, so [`RequestQueue::wait_for_turn`] can re-check.
+    turn: Condvar,
     /// The maximum number of entries allowed to wait before a new entry is
     /// rejected. Bounds memory for long idle queues.
     max_waiters: usize,
@@ -145,6 +148,7 @@ impl RequestQueue {
             next_id: AtomicU64::new(1),
             in_flight: std::sync::Arc::new(Mutex::new(0)),
             in_flight_entry: std::sync::Arc::new(Mutex::new(None)),
+            turn: Condvar::new(),
             max_waiters,
         }
     }
@@ -225,18 +229,101 @@ impl RequestQueue {
             let mut entries = self.entries.lock().expect("queue entries lock poisoned");
             if let Some(pos) = entries.iter().position(|e| e.id == id) {
                 let entry = entries.remove(pos).expect("deque entry exists");
+                drop(entries);
                 entry.cancel.cancel();
+                // Wake its waiter (which must give up) and any entry behind it.
+                self.turn.notify_all();
                 return true;
             }
         }
         false
     }
 
+    /// Block until `id` is the next entry to run, then make it the in-flight entry.
+    ///
+    /// This is how a caller that owns an entry takes its turn. It promotes only
+    /// that entry, and only once the slot is free and no waiting entry outranks
+    /// it (higher priority, or equal priority and enqueued earlier). Returns
+    /// [`RequestQueueError::NotQueued`] if the entry left the waiting list
+    /// without running, which means it was cancelled while waiting; the caller
+    /// then does not hold the slot and must not call
+    /// [`RequestQueue::end_in_flight`].
+    pub fn wait_for_turn(&self, id: QueueEntryId) -> Result<(), RequestQueueError> {
+        let mut slot = self
+            .in_flight
+            .lock()
+            .expect("queue in-flight lock poisoned");
+        loop {
+            match self.try_begin_locked(&mut slot, id) {
+                Ok(()) => return Ok(()),
+                Err(RequestQueueError::Busy | RequestQueueError::NotNext) => {
+                    // The timeout is only a safety net; every state change that
+                    // could make this entry next notifies the condvar.
+                    slot = self
+                        .turn
+                        .wait_timeout(slot, Duration::from_millis(200))
+                        .expect("queue turn condvar poisoned")
+                        .0;
+                }
+                Err(other) => return Err(other),
+            }
+        }
+    }
+
+    /// Promote `id` into the in-flight slot if it is next, without blocking.
+    ///
+    /// Returns [`RequestQueueError::Busy`] while another entry is in flight,
+    /// [`RequestQueueError::NotNext`] while a waiting entry outranks it, and
+    /// [`RequestQueueError::NotQueued`] if `id` is not waiting.
+    pub fn try_begin_entry(&self, id: QueueEntryId) -> Result<(), RequestQueueError> {
+        let mut slot = self
+            .in_flight
+            .lock()
+            .expect("queue in-flight lock poisoned");
+        self.try_begin_locked(&mut slot, id)
+    }
+
+    /// [`RequestQueue::try_begin_entry`] with the `in_flight` lock already held.
+    fn try_begin_locked(
+        &self,
+        slot: &mut usize,
+        id: QueueEntryId,
+    ) -> Result<(), RequestQueueError> {
+        let mut entries = self.entries.lock().expect("queue entries lock poisoned");
+        let position = entries
+            .iter()
+            .position(|entry| entry.id == id)
+            .ok_or(RequestQueueError::NotQueued)?;
+        if *slot > 0 {
+            return Err(RequestQueueError::Busy);
+        }
+        // `min_by_key` returns the first of equally-ranked entries, so ties go
+        // to the entry enqueued earliest (FIFO within a priority).
+        let next = entries
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, entry)| entry.priority)
+            .map(|(index, _)| index);
+        if next != Some(position) {
+            return Err(RequestQueueError::NotNext);
+        }
+        let entry = entries.remove(position).expect("deque entry exists");
+        drop(entries);
+        *self
+            .in_flight_entry
+            .lock()
+            .expect("queue in-flight-entry lock poisoned") = Some(entry);
+        *slot = 1;
+        Ok(())
+    }
+
     /// Reserve an in-flight slot. Returns `Ok(())` if a slot was taken, or
     /// [`RequestQueueError::Busy`] if one is already in flight.
     ///
     /// Promotes the highest-priority waiting entry into the in-flight slot so
-    /// requests run one at a time in priority order.
+    /// requests run one at a time in priority order. A caller that runs the
+    /// work for a specific entry must use [`RequestQueue::wait_for_turn`]
+    /// instead: this method may promote a different entry than the caller's.
     pub fn begin_in_flight(&self) -> Result<(), RequestQueueError> {
         let mut slot = self
             .in_flight
@@ -271,6 +358,7 @@ impl RequestQueue {
             .in_flight
             .lock()
             .expect("queue in-flight lock poisoned") = 0;
+        self.turn.notify_all();
     }
 
     /// Cancel the entry currently in flight, if any, so a waiting request is
@@ -318,6 +406,10 @@ pub enum RequestQueueError {
     Busy,
     /// The queue has reached its maximum number of waiting entries.
     Full,
+    /// Another waiting entry outranks this one, so it is not next.
+    NotNext,
+    /// The entry is not waiting: it already ran, or was cancelled while waiting.
+    NotQueued,
 }
 
 impl std::fmt::Display for RequestQueueError {
@@ -325,6 +417,8 @@ impl std::fmt::Display for RequestQueueError {
         match self {
             RequestQueueError::Busy => write!(f, "a request is already in flight"),
             RequestQueueError::Full => write!(f, "the request queue is full"),
+            RequestQueueError::NotNext => write!(f, "another queued request runs first"),
+            RequestQueueError::NotQueued => write!(f, "the request is not waiting in the queue"),
         }
     }
 }
@@ -443,6 +537,99 @@ mod tests {
             background.id
         );
 
+        queue.end_in_flight();
+    }
+
+    #[test]
+    fn try_begin_entry_only_promotes_the_entry_that_is_next() {
+        let queue = RequestQueue::new(10);
+        let (first, _) = queue.enqueue(Priority::Foreground, "first").unwrap();
+        let (second, _) = queue.enqueue(Priority::Foreground, "second").unwrap();
+        assert_eq!(
+            queue.try_begin_entry(second.id),
+            Err(RequestQueueError::NotNext)
+        );
+        assert_eq!(queue.try_begin_entry(first.id), Ok(()));
+        assert_eq!(
+            queue.try_begin_entry(second.id),
+            Err(RequestQueueError::Busy)
+        );
+        // The in-flight entry is the caller's own, so cancelling it by id hits
+        // the running request.
+        assert!(queue.cancel_entry(first.id));
+        assert!(first.cancel.is_cancelled());
+        queue.end_in_flight();
+        assert_eq!(queue.try_begin_entry(second.id), Ok(()));
+        queue.end_in_flight();
+        assert_eq!(
+            queue.try_begin_entry(second.id),
+            Err(RequestQueueError::NotQueued)
+        );
+    }
+
+    #[test]
+    fn concurrent_waiters_run_in_fifo_order_and_stay_cancellable() {
+        // Regression: waiters used to race for the slot, so a later chat could run
+        // while the queue recorded an earlier one as in flight, leaving the
+        // running chat impossible to cancel by its own id.
+        use std::sync::Arc;
+        let queue = Arc::new(RequestQueue::new(10));
+        let (blocker, _) = queue.enqueue(Priority::Foreground, "blocker").unwrap();
+        queue.wait_for_turn(blocker.id).unwrap();
+
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut ids = Vec::new();
+        let mut workers = Vec::new();
+        for n in 0..5 {
+            let (entry, _) = queue
+                .enqueue(Priority::Foreground, format!("w{n}"))
+                .unwrap();
+            ids.push(entry.id);
+            let queue = Arc::clone(&queue);
+            let order = Arc::clone(&order);
+            workers.push(std::thread::spawn(move || {
+                queue.wait_for_turn(entry.id).unwrap();
+                let running = queue.in_flight_entry.lock().unwrap().as_ref().map(|e| e.id);
+                assert_eq!(
+                    running,
+                    Some(entry.id),
+                    "the slot holds this caller's entry"
+                );
+                order.lock().unwrap().push(entry.id);
+                std::thread::sleep(Duration::from_millis(5));
+                queue.end_in_flight();
+            }));
+        }
+        // Let every worker start waiting before the slot frees up.
+        std::thread::sleep(Duration::from_millis(50));
+        queue.end_in_flight();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        assert_eq!(*order.lock().unwrap(), ids);
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn wait_for_turn_returns_not_queued_when_cancelled_while_waiting() {
+        use std::sync::Arc;
+        let queue = Arc::new(RequestQueue::new(10));
+        let (blocker, _) = queue.enqueue(Priority::Foreground, "blocker").unwrap();
+        queue.wait_for_turn(blocker.id).unwrap();
+        let (waiting, _) = queue.enqueue(Priority::Foreground, "waiting").unwrap();
+        let waiter = {
+            let queue = Arc::clone(&queue);
+            std::thread::spawn(move || queue.wait_for_turn(waiting.id))
+        };
+        std::thread::sleep(Duration::from_millis(30));
+        let start = std::time::Instant::now();
+        assert!(queue.cancel_entry(waiting.id));
+        assert_eq!(waiter.join().unwrap(), Err(RequestQueueError::NotQueued));
+        assert!(
+            start.elapsed() < Duration::from_millis(150),
+            "woken, not timed out"
+        );
+        assert_eq!(queue.in_flight(), 1, "the blocker still holds the slot");
         queue.end_in_flight();
     }
 

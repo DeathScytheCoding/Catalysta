@@ -103,17 +103,18 @@ pub async fn chat(
         // and then promotes this waiting entry into the slot. Because the running
         // turn stops as soon as it is cancelled, a chat enqueued after steering
         // the in-flight turn runs at the next boundary — steering by default.
-        {
-            let queue = app.state::<RequestQueue>();
-            loop {
-                match queue.begin_in_flight() {
-                    Ok(()) => break,
-                    Err(_) => {
-                        // A request is already in flight; wait for it to end.
-                        std::thread::sleep(std::time::Duration::from_millis(20));
-                    }
-                }
+        //
+        // `wait_for_turn` promotes this chat's own entry, so the in-flight entry
+        // is always the one running here and `chat_cancel` with this id stops it.
+        if let Err(e) = app.state::<RequestQueue>().wait_for_turn(entry_id) {
+            // The entry left the queue without running: it was cancelled while
+            // waiting. This task never held the slot, so it must not release it.
+            tracing::info!("chat entry {entry_id} did not run: {e}");
+            let payload = json!({ "entryId": entry_id });
+            if let Err(err) = handle.emit(CHAT_CANCELLED_NAME, &payload) {
+                tracing::error!("failed to emit {CHAT_CANCELLED_NAME}: {err}");
             }
+            return;
         }
 
         let result = provider.chat(messages, Some(cancel), &mut |response| {

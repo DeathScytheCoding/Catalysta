@@ -25,6 +25,10 @@
 //! * `--fail-once` / `MOCK_FAIL_ONCE=1` — with `--stream`, fail the first
 //!   chat-completion attempt with a retryable status (503) and serve the stream
 //!   on the next attempt. Exercises the provider's retry loop.
+//! * `--retry-after SECONDS` / `MOCK_RETRY_AFTER=SECONDS` — with `--fail-once`,
+//!   send a `Retry-After` header on the failed attempt.
+//! * `--tool-calls` / `MOCK_TOOL_CALLS=1` — with `--stream`, stream two parallel
+//!   tool calls with partial-JSON argument fragments instead of text.
 //!
 use std::env;
 use std::io::Write;
@@ -36,7 +40,8 @@ use tiny_http::{Method, Request, Response, Server, StatusCode};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 use catalysta_mock::{
-    chat_completion_body, chat_completion_stream_body, model_detail_body, model_list_body,
+    chat_completion_body, chat_completion_stream_body, chat_completion_tool_call_stream_body,
+    model_detail_body, model_list_body,
 };
 
 /// The URL prefix the mock endpoint answers under.
@@ -56,6 +61,10 @@ struct Args {
     fail_once: bool,
     stream: bool,
     slow: bool,
+    /// Seconds to send in a `Retry-After` header on a `--fail-once` failure.
+    retry_after: Option<u64>,
+    /// Stream tool calls instead of text.
+    tool_calls: bool,
 }
 
 /// Delay between streamed tokens when `--slow` is enabled.
@@ -71,6 +80,8 @@ fn parse_args() -> Args {
         fail_once: false,
         stream: false,
         slow: false,
+        retry_after: None,
+        tool_calls: false,
     };
 
     let mut iter = env::args().skip(1);
@@ -99,8 +110,16 @@ fn parse_args() -> Args {
             "--fail-once" => args.fail_once = true,
             "--stream" => args.stream = true,
             "--slow" => args.slow = true,
+            "--tool-calls" => args.tool_calls = true,
+            "--retry-after" => {
+                let value = iter.next().unwrap_or_default();
+                args.retry_after = Some(u64::from_str(&value).unwrap_or_else(|_| {
+                    eprintln!("--retry-after requires a number of seconds");
+                    std::process::exit(2);
+                }));
+            }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--stream] [--slow]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--tool-calls]");
                 std::process::exit(0);
             }
             other => {
@@ -135,6 +154,18 @@ fn parse_args() -> Args {
     }
     if is_truthy(env::var("MOCK_SLOW").ok()) {
         args.slow = true;
+    }
+    if is_truthy(env::var("MOCK_TOOL_CALLS").ok()) {
+        args.tool_calls = true;
+    }
+    if let Ok(value) = env::var("MOCK_RETRY_AFTER") {
+        match value.parse::<u64>() {
+            Ok(seconds) => args.retry_after = Some(seconds),
+            Err(_) => {
+                eprintln!("MOCK_RETRY_AFTER is not numeric: {value}");
+                std::process::exit(2);
+            }
+        }
     }
 
     args
@@ -236,7 +267,8 @@ fn request_wants_stream(body: &str) -> bool {
 /// followed by one `data:` line per token, then the `[DONE]` sentinel. Each token
 /// is flushed; when `slow` is set a short delay is inserted between tokens so that
 /// contract tests can observe incremental arrival.
-fn stream_chat_completion(mut writer: Box<dyn Write + Send>, slow: bool) {
+fn stream_chat_completion(mut writer: Box<dyn Write + Send>, args: &Args) {
+    let slow = args.slow;
     let preamble = "HTTP/1.1 200 OK\r\n\
         Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n\
         Cache-Control: no-cache\r\n\
@@ -246,7 +278,11 @@ fn stream_chat_completion(mut writer: Box<dyn Write + Send>, slow: bool) {
         return;
     }
 
-    let body = chat_completion_stream_body();
+    let body = if args.tool_calls {
+        chat_completion_tool_call_stream_body()
+    } else {
+        chat_completion_stream_body()
+    };
     for line in body.lines() {
         if writer.write_all(line.as_bytes()).is_err() {
             return;
@@ -300,11 +336,21 @@ fn handle_post(mut req: Request, args: &Args) {
                         },
                     })
                     .to_string();
-                    let _ = req.respond(endpoint_error(body));
+                    let mut response = endpoint_error(body);
+                    if let Some(seconds) = args.retry_after {
+                        response = response.with_header(
+                            tiny_http::Header::from_bytes(
+                                b"retry-after",
+                                seconds.to_string().as_bytes(),
+                            )
+                            .expect("valid retry-after header"),
+                        );
+                    }
+                    let _ = req.respond(response);
                 } else if request_wants_stream(&body) {
                     tracing::debug!("serving streamed chat completion after retry");
                     let writer = req.into_writer();
-                    stream_chat_completion(writer, args.slow);
+                    stream_chat_completion(writer, args);
                 } else {
                     tracing::debug!("serving non-streaming chat completion after retry");
                     let body = chat_completion_body(7, 13);
@@ -313,7 +359,7 @@ fn handle_post(mut req: Request, args: &Args) {
             } else if request_wants_stream(&body) {
                 tracing::debug!("serving streamed chat completion");
                 let writer = req.into_writer();
-                stream_chat_completion(writer, args.slow);
+                stream_chat_completion(writer, args);
             } else {
                 tracing::debug!("serving non-streaming chat completion");
                 let body = chat_completion_body(7, 13);
@@ -371,6 +417,12 @@ fn main() {
     }
     if args.slow {
         println!("  (MOCK_SLOW: delay between streamed tokens)");
+    }
+    if args.tool_calls {
+        println!("  (MOCK_TOOL_CALLS: stream parallel tool calls)");
+    }
+    if let Some(seconds) = args.retry_after {
+        println!("  (MOCK_RETRY_AFTER: Retry-After {seconds}s on the failed attempt)");
     }
 
     for req in server.incoming_requests() {

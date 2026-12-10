@@ -207,6 +207,87 @@ pub fn chat_completion_stream_body() -> String {
     out
 }
 
+/// One tool call the mock streams with `--tool-calls`: `(id, function name,
+/// argument fragments)`. Joined, each call's fragments form valid JSON; split,
+/// they cut through keys and strings the way real servers do.
+pub const STREAM_TOOL_CALLS: &[(&str, &str, &[&str])] = &[
+    (
+        "call_mock_0",
+        "read_file",
+        &["{\"pa", "th\": \"src/", "lib.rs\"}"],
+    ),
+    (
+        "call_mock_1",
+        "list_dir",
+        &["{\"path\":", " \".\", \"depth\": 2}"],
+    ),
+];
+
+/// Build a deterministic streamed chat completion that requests two parallel
+/// tool calls instead of answering in text.
+///
+/// Mirrors the OpenAI wire contract: each call's first fragment carries its
+/// `index`, `id`, `type`, and `function.name`; later fragments carry only the
+/// `index` and a piece of `function.arguments`. Fragments of the two calls are
+/// interleaved, and the final chunk has `finish_reason: "tool_calls"` and usage.
+pub fn chat_completion_tool_call_stream_body() -> String {
+    let mut out = String::new();
+    let mut push = |delta: serde_json::Value, finish: Option<&str>| {
+        let chunk = serde_json::json!({
+            "id": "chatcmpl-mock-tools",
+            "object": "chat.completion.chunk",
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }],
+        });
+        out.push_str("data: ");
+        out.push_str(&chunk.to_string());
+        out.push('\n');
+    };
+    push(
+        serde_json::json!({ "role": "assistant", "content": null }),
+        None,
+    );
+    for (index, (id, name, _)) in STREAM_TOOL_CALLS.iter().enumerate() {
+        push(
+            serde_json::json!({ "tool_calls": [{
+                "index": index,
+                "id": id,
+                "type": "function",
+                "function": { "name": name, "arguments": "" },
+            }]}),
+            None,
+        );
+    }
+    let longest = STREAM_TOOL_CALLS
+        .iter()
+        .map(|(_, _, parts)| parts.len())
+        .max()
+        .unwrap_or(0);
+    for step in 0..longest {
+        for (index, (_, _, parts)) in STREAM_TOOL_CALLS.iter().enumerate() {
+            if let Some(part) = parts.get(step) {
+                push(
+                    serde_json::json!({ "tool_calls": [{
+                        "index": index,
+                        "function": { "arguments": part },
+                    }]}),
+                    None,
+                );
+            }
+        }
+    }
+    let final_chunk = serde_json::json!({
+        "id": "chatcmpl-mock-tools",
+        "object": "chat.completion.chunk",
+        "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }],
+        "usage": { "prompt_tokens": 9, "completion_tokens": 21, "total_tokens": 30 },
+    });
+    out.push_str("data: ");
+    out.push_str(&final_chunk.to_string());
+    out.push('\n');
+    out.push_str(STREAM_DONE_LINE);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,6 +378,21 @@ mod tests {
             })
             .collect();
         assert_eq!(joined, STREAM_WORDS.concat());
+    }
+
+    #[test]
+    fn tool_call_body_fragments_join_into_valid_json() {
+        let body = chat_completion_tool_call_stream_body();
+        assert!(body.ends_with(STREAM_DONE_LINE));
+        assert!(body.contains("\"finish_reason\":\"tool_calls\""));
+        for (_, _, parts) in STREAM_TOOL_CALLS {
+            let joined = parts.concat();
+            serde_json::from_str::<serde_json::Value>(&joined).expect("fragments join to JSON");
+            assert!(
+                serde_json::from_str::<serde_json::Value>(parts[0]).is_err(),
+                "the first fragment alone must be partial JSON"
+            );
+        }
     }
 
     #[test]
