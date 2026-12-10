@@ -238,11 +238,9 @@ async fn profiles_has_key(app: AppHandle, id: String) -> Result<bool, String> {
 /// reason no budget can be computed.
 #[tauri::command]
 async fn profiles_warnings(profile: ProviderProfile) -> Result<Vec<String>, String> {
-    use catalysta_core::context::{budget, estimate, pipeline};
-    Ok(match pipeline::profile_budget(&profile) {
-        Ok(b) => budget::profile_warnings(&b, estimate::REQUEST_OVERHEAD),
-        Err(e) => vec![e.to_string()],
-    })
+    Ok(catalysta_core::context::pipeline::profile_warnings(
+        &profile,
+    ))
 }
 
 /// Delete a provider profile by id.

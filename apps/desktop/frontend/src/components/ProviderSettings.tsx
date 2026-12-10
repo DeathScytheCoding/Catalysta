@@ -509,6 +509,30 @@ function ProfileEditor({
         </span>
       </div>
 
+      <div className="field">
+        <label htmlFor="profile-uncalibrated-margin">Safety allowance before calibration (%)</label>
+        <input
+          id="profile-uncalibrated-margin"
+          type="number"
+          min={0}
+          max={200}
+          value={profile.model.uncalibratedMarginPercent ?? 25}
+          aria-label="safety allowance before calibration percent"
+          onChange={(e) => {
+            const raw = Number(e.target.value);
+            onUpdateModel({
+              uncalibratedMarginPercent: Number.isNaN(raw) ? 0 : Math.max(0, Math.round(raw)),
+            });
+          }}
+        />
+        <span className="field__hint">
+          Catalysta counts tokens with its own tokenizer, which can differ from the model
+          server&apos;s. Until the server reports how many tokens a request used, estimates are
+          raised by this much so requests do not overflow the window. Default 25%. Once usage is
+          reported, Catalysta calibrates to the server and this no longer applies.
+        </span>
+      </div>
+
       {warnings.length > 0 && (
         <ul className="status status--warning" aria-label="budget warnings">
           {warnings.map((warning) => (

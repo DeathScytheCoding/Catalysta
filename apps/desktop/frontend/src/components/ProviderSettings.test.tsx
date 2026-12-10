@@ -35,6 +35,7 @@ vi.mock('../settings', () => ({
       maxOutputTokens: null,
       requestTimeoutMs: 30_000,
       reasoningLevel: 'medium',
+      uncalibratedMarginPercent: 25,
     },
     capabilities: {
       hasModelList: false,
@@ -59,6 +60,7 @@ const emptyProfile = (): ProviderProfile => ({
     maxOutputTokens: null,
     requestTimeoutMs: 30_000,
     reasoningLevel: 'medium',
+    uncalibratedMarginPercent: 25,
   },
   capabilities: {
     hasModelList: true,
@@ -130,6 +132,23 @@ describe('ProviderSettings', () => {
     expect(saved.baseUrl).toBe('http://localhost:1234');
     expect(saved.model.modelId).toBe('gpt-4o');
     expect(saved.name).toBe('Local OpenAI');
+  });
+
+  it('defaults the safety allowance to 25% and saves a changed value', async () => {
+    render(<ProviderSettings />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'New profile' })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
+
+    const allowance = screen.getByLabelText('safety allowance before calibration percent');
+    expect(allowance).toHaveValue(25);
+    fireEvent.change(allowance, { target: { value: '40' } });
+    fireEvent.submit(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(saveProfileMock).toHaveBeenCalledTimes(1));
+    const [saved] = saveProfileMock.mock.calls[0] as [ProviderProfile];
+    expect(saved.model.uncalibratedMarginPercent).toBe(40);
   });
 
   it('rejects saving a profile without a base URL', async () => {

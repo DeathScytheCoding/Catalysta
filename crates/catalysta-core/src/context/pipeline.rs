@@ -178,6 +178,26 @@ pub fn profile_budget(profile: &ProviderProfile) -> Result<Budget, BudgetError> 
     )
 }
 
+/// Warnings for a profile's settings, for the settings screen: the budget
+/// warnings (`CX-8`), or why no budget can be computed, plus a note when the
+/// uncalibrated allowance is below the default (D-031).
+pub fn profile_warnings(profile: &ProviderProfile) -> Vec<String> {
+    let mut warnings = match profile_budget(profile) {
+        Ok(budget) => budget::profile_warnings(&budget, estimate::REQUEST_OVERHEAD),
+        Err(e) => vec![e.to_string()],
+    };
+    let margin = profile.model.uncalibrated_margin_percent;
+    let default = super::calibration::DEFAULT_UNCALIBRATED_MARGIN_PERCENT;
+    if margin < default {
+        warnings.push(format!(
+            "the {margin}% allowance before calibration is below the default {default}%; until the \
+             server reports token usage, requests can exceed the context window if its tokenizer \
+             counts more tokens than Catalysta's"
+        ));
+    }
+    warnings
+}
+
 /// The calibrated estimate of the conversation's current view.
 pub fn context_usage(
     ledger: &dyn LedgerStore,
@@ -192,7 +212,7 @@ pub fn context_usage(
     let calibration = calibration.load_calibration(&profile.id)?;
     let budget = profile_budget(profile).ok();
     Ok(ContextUsage {
-        estimate: calibration.apply(raw),
+        estimate: calibration.apply(raw, profile.model.uncalibrated_margin_percent),
         input_budget: budget.map(|b| b.input_budget),
         window: budget.map(|b| b.window),
     })
@@ -205,11 +225,12 @@ pub fn preflight(
     operations: &[super::ContextOperation],
     new_message_tokens: u32,
     calibration: &Calibration,
+    uncalibrated_margin_percent: u32,
     budget: &Budget,
 ) -> Result<(u32, u32), GuardRefusal> {
     let view = view::compute(items, operations);
     let raw = view::raw_estimate(&view::sent_items(&view)) + new_message_tokens;
-    let estimate = calibration.apply(raw);
+    let estimate = calibration.apply(raw, uncalibrated_margin_percent);
     if estimate > budget.input_budget {
         return Err(GuardRefusal {
             estimate,
@@ -265,6 +286,7 @@ pub fn run_turn(
         &operations,
         user.token_estimate,
         &calibration,
+        deps.profile.model.uncalibrated_margin_percent,
         &budget,
     )
     .map_err(|refusal| {
@@ -572,6 +594,49 @@ mod tests {
         assert!(provider.sent.lock().unwrap().is_empty(), "nothing was sent");
         assert!(ledger.items(&conversation.id).unwrap().is_empty());
         assert_eq!(queue.in_flight(), 0);
+    }
+
+    #[test]
+    fn the_uncalibrated_allowance_is_the_users_setting() {
+        // A message that fits with no allowance is refused with a large one,
+        // until usage has been reported.
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            ..Default::default()
+        };
+        let mut generous = profile(Some(2_048));
+        generous.model.uncalibrated_margin_percent = 0;
+        let budget = profile_budget(&generous).unwrap();
+        // Words that are one token each, sized to sit between budget/2 and budget.
+        let text = "word ".repeat((budget.input_budget as usize * 3) / 4);
+        let mut strict = generous.clone();
+        strict.model.uncalibrated_margin_percent = 100;
+
+        for (profile, fits) in [(&strict, false), (&generous, true)] {
+            let deps = TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &provider,
+                profile,
+            };
+            let conversation = ledger.create_conversation("c").unwrap();
+            let (result, _) = send(&deps, &conversation.id, &text);
+            assert_eq!(
+                result.is_ok(),
+                fits,
+                "allowance {}%",
+                profile.model.uncalibrated_margin_percent
+            );
+        }
+        assert!(profile_warnings(&generous)
+            .iter()
+            .any(|w| w.contains("below the default 25%")));
+        assert!(!profile_warnings(&profile(Some(32_768)))
+            .iter()
+            .any(|w| w.contains("allowance")));
     }
 
     #[test]

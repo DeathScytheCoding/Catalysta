@@ -41,7 +41,8 @@ authorized by the PO with the plan's decisions S4-Q1–Q6 approved (D-029). Plan
   reject UPDATE/DELETE, one-time Sprint 3 event import), `view.rs` (working context: user/system pinned,
   reasoning dropped after its turn by a recorded operation), `estimate.rs` (`cl100k_base` + 4/message +
   3/request), `budget.rs` (`InputBudget = (W − R) × 0.9`, reasoning allowances), `calibration.rs`
-  (per-profile factor, 1.25 until the first usage report), `pipeline.rs` (`run_turn`: queue → guard →
+  (per-profile factor; until the first usage report, estimates are raised by the profile's
+  "safety allowance before calibration", default 25%, D-031), `pipeline.rs` (`run_turn`: queue → guard →
   provider → ledger; the only chat path).
 - `crates/catalysta-core/src/credentials.rs`: `KeyringCredentialStore` (Windows Credential Manager),
   `Secret` (redacts itself), legacy plain-text references migrated at startup and on save.

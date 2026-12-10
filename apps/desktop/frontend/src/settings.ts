@@ -32,7 +32,15 @@ export interface ModelConfig {
   requestTimeoutMs: number;
   /** Reasoning allowance reserved from the window (PR-12). */
   reasoningLevel: ReasoningLevel;
+  /**
+   * Percent added to token estimates until the server first reports usage
+   * (default 25). Lower values risk overflowing the window.
+   */
+  uncalibratedMarginPercent: number;
 }
+
+/** The default allowance before calibration, mirroring the core. */
+export const DEFAULT_UNCALIBRATED_MARGIN_PERCENT = 25;
 
 /** How much the model may reason; sets the reasoning share of the reply reserve. */
 export type ReasoningLevel = 'off' | 'low' | 'medium' | 'high';
@@ -139,6 +147,7 @@ export function createEmptyProfile(id: string): ProviderProfile {
       maxOutputTokens: null,
       requestTimeoutMs: 30_000,
       reasoningLevel: 'medium',
+      uncalibratedMarginPercent: DEFAULT_UNCALIBRATED_MARGIN_PERCENT,
     },
     capabilities: {
       hasModelList: false,

@@ -5,17 +5,20 @@
 //! exponentially weighted average. Responses without usage are counted and
 //! leave the factor alone.
 //!
-//! Until the first report, the factor is [`UNCALIBRATED_FACTOR`], not 1.0. The
-//! app's tokenizer is only an approximation of the server's, and the Sprint 4
-//! soak showed that the 10% safety margin alone does not absorb the difference
-//! (decision D-030). So an uncalibrated profile, including one whose server
-//! never reports usage, is estimated conservatively.
+//! Until the first report, estimates are raised by the profile's
+//! *uncalibrated allowance* (`ModelConfig::uncalibrated_margin_percent`,
+//! default [`DEFAULT_UNCALIBRATED_MARGIN_PERCENT`]). The app's tokenizer is only
+//! an approximation of the server's, and the Sprint 4 soak showed that the 10%
+//! safety margin alone does not absorb the difference (decisions D-030, D-031).
+//! So an uncalibrated profile, including one whose server never reports usage,
+//! is estimated conservatively.
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-/// The factor used before any usage has been reported (D-030).
-pub const UNCALIBRATED_FACTOR: f64 = 1.25;
+/// The default allowance, in percent, added to estimates before any usage has
+/// been reported (D-030, D-031). Each profile can change it.
+pub const DEFAULT_UNCALIBRATED_MARGIN_PERCENT: u32 = 25;
 
 /// Weight of each new report in the moving average.
 pub const ALPHA: f64 = 0.3;
@@ -48,7 +51,7 @@ pub struct Calibration {
 impl Default for Calibration {
     fn default() -> Self {
         Self {
-            factor: UNCALIBRATED_FACTOR,
+            factor: 1.0,
             samples: 0,
             no_usage_responses: 0,
             usage_option_rejected: false,
@@ -68,9 +71,21 @@ pub enum UsageObservation {
 }
 
 impl Calibration {
-    /// The calibrated estimate for a raw estimate, rounded up.
-    pub fn apply(&self, raw: u32) -> u32 {
-        (f64::from(raw) * self.factor).ceil() as u32
+    /// Whether any usage report has been folded in yet.
+    pub fn is_calibrated(&self) -> bool {
+        self.samples > 0
+    }
+
+    /// The estimate the guard uses for a raw estimate, rounded up: scaled by
+    /// the learned factor once calibrated, otherwise raised by
+    /// `uncalibrated_margin_percent`.
+    pub fn apply(&self, raw: u32, uncalibrated_margin_percent: u32) -> u32 {
+        let factor = if self.is_calibrated() {
+            self.factor
+        } else {
+            1.0 + f64::from(uncalibrated_margin_percent) / 100.0
+        };
+        (f64::from(raw) * factor).ceil() as u32
     }
 
     /// Fold one response's usage into the calibration.
@@ -83,7 +98,8 @@ impl Calibration {
             self.no_usage_responses += 1;
             return UsageObservation::NoUsage;
         };
-        let estimated = self.apply(raw_estimate);
+        // Only consulted once calibrated, so the allowance does not matter here.
+        let estimated = self.apply(raw_estimate, 0);
         if self.samples >= MIN_SAMPLES_FOR_TRUNCATION_CHECK
             && f64::from(reported) < f64::from(estimated) * TRUNCATION_THRESHOLD
         {
@@ -119,6 +135,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn uncalibrated_estimates_use_the_allowance_then_the_learned_factor() {
+        let mut calibration = Calibration::default();
+        assert_eq!(calibration.apply(1_000, 25), 1_250);
+        assert_eq!(calibration.apply(1_000, 40), 1_400);
+        assert_eq!(calibration.apply(1_000, 0), 1_000);
+        calibration.observe(1_000, Some(1_100));
+        assert_eq!(
+            calibration.apply(1_000, 25),
+            1_100,
+            "the allowance stops applying"
+        );
+    }
+
+    #[test]
     fn first_report_sets_the_factor_and_later_ones_average() {
         let mut calibration = Calibration::default();
         calibration.observe(100, Some(120));
@@ -135,7 +165,7 @@ mod tests {
             calibration.observe(raw, Some((f64::from(raw) * 1.3) as u32));
         }
         assert!((calibration.factor - 1.3).abs() < 0.02);
-        let error = (f64::from(calibration.apply(10_000)) - 13_000.0).abs() / 13_000.0;
+        let error = (f64::from(calibration.apply(10_000, 25)) - 13_000.0).abs() / 13_000.0;
         assert!(error < 0.05);
     }
 
@@ -144,7 +174,7 @@ mod tests {
         let mut calibration = Calibration::default();
         assert_eq!(calibration.observe(100, None), UsageObservation::NoUsage);
         assert_eq!(calibration.observe(100, Some(0)), UsageObservation::NoUsage);
-        assert_eq!(calibration.factor, UNCALIBRATED_FACTOR);
+        assert!(!calibration.is_calibrated());
         assert_eq!(calibration.no_usage_responses, 2);
     }
 

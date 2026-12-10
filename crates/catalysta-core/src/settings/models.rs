@@ -72,6 +72,15 @@ pub struct ModelConfig {
     /// reserve (`PR-12`, S4-Q3). Profiles saved before Sprint 4 read as medium.
     #[serde(default)]
     pub reasoning_level: crate::context::budget::ReasoningLevel,
+    /// Percent added to token estimates until the server first reports usage,
+    /// covering the difference between the app's tokenizer and the server's
+    /// (D-030, D-031). Default 25.
+    #[serde(default = "default_uncalibrated_margin_percent")]
+    pub uncalibrated_margin_percent: u32,
+}
+
+fn default_uncalibrated_margin_percent() -> u32 {
+    crate::context::calibration::DEFAULT_UNCALIBRATED_MARGIN_PERCENT
 }
 
 impl Default for ModelConfig {
@@ -83,6 +92,7 @@ impl Default for ModelConfig {
             max_output_tokens: None,
             request_timeout_ms: 30_000,
             reasoning_level: Default::default(),
+            uncalibrated_margin_percent: default_uncalibrated_margin_percent(),
         }
     }
 }
@@ -169,6 +179,14 @@ impl AppSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profiles_saved_before_the_setting_default_to_25_percent() {
+        let json = r#"{"modelId":"m","contextWindow":8192,"contextWindowSource":"user_configured","maxOutputTokens":null,"requestTimeoutMs":30000}"#;
+        let model: ModelConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(model.uncalibrated_margin_percent, 25);
+        assert_eq!(ModelConfig::default().uncalibrated_margin_percent, 25);
+    }
 
     #[test]
     fn api_style_serializes_to_snake_case() {

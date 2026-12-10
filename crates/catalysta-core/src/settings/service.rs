@@ -394,6 +394,7 @@ mod tests {
                 max_output_tokens: Some(4096),
                 request_timeout_ms: 30_000,
                 reasoning_level: Default::default(),
+                uncalibrated_margin_percent: 25,
             },
             capabilities: CapabilityFlags {
                 has_model_list: true,

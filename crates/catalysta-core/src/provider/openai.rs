@@ -1001,6 +1001,7 @@ mod tests {
                 max_output_tokens: None,
                 request_timeout_ms: 30_000,
                 reasoning_level: Default::default(),
+                uncalibrated_margin_percent: 25,
             },
             capabilities: crate::settings::CapabilityFlags::default(),
         }
