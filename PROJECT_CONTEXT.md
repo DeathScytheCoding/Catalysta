@@ -162,6 +162,18 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
   core's snake_case `NormalizedResponse`/`Usage` (`prompt_tokens`, `completion_tokens`,
   `total_tokens`), so `ChatUsage` in `settings.ts` must declare snake_case fields. Using camelCase
   (`promptTokens`) made `payload.usage` undefined at runtime and broke the context meter.
+- **Tauri capabilities must list `"windows": ["main"]`.** Without it core plugin commands such as
+  `event.listen` are denied ("not allowed on window main") while app commands still work, so the
+  backend streams and persists but the UI gets no events until you switch tabs and resume. Debug with
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222"` and drive the page over CDP.
+- **Cancel: leave `activeEntryIdRef` set** until the core's `chat-cancelled` event arrives; the handler
+  ignores events for other ids, so clearing it early leaves the UI stuck "streaming".
+- **Reasoning is display-only.** `NormalizedResponse.reasoning` is persisted on the assistant event but
+  `startChat` sends only `role` and `content`. Ledger and context exclusion (`CX-5`) are PB-011.
+- **Which reasoning format the reference model uses is unverified** (field vs inline `<think>`); both
+  are parsed. Check the first real thinking output.
+- **Launching on Windows:** `tauri dev` can fail with "Access is denied" on the incremental cache; run it
+  with `CARGO_INCREMENTAL=0`.
 - **Resume restores `user` and `assistant` events.** `chat` persists the new user turn before queueing
   and the completed assistant turn after streaming; `reconstructMessages` reads both kinds.
 - **A locked `target/debug/incremental/` dir can fail `cargo test`** with "Access is denied (os error 5)"
@@ -191,7 +203,12 @@ Done 2026-12-09: SSE parser fix committed (comments and `event:`/`id:`/`retry:` 
 diagnostics at `debug!`); `cargo fmt` applied and `rust-toolchain.toml` pinned to `1.100.1` (K-018);
 mock now emits comment/field lines and a contract test streams them (K-017); user messages persisted
 as `user` events and resume restores both roles in order via `conversation::history` (K-015 minimal
-fix). Gates: fmt and clippy clean, 97 Rust tests, frontend typecheck/lint/format/test (13)/build green.
+fix). **Also 2026-12-10 (user-testing fixes, all in PR 4):** app shell layout (composer pinned, only the
+message list scrolls); typed-out replies; `main-capability` scoped to the `main` window, which fixed
+streamed events never reaching the UI; streaming no longer blocks 200 ms per chunk; chat bubbles with
+plain assistant replies; safe markdown (minimal PB-053); a collapsed grey "Thought" block fed by
+`reasoning_content`/`reasoning`/`<think>`; a "User cancelled." note. Gates now: fmt and clippy clean,
+80 core + 13 contract + 9 mock Rust tests, frontend 18 tests, typecheck/lint/format/build green.
 **Sprint 4 comes after the close-out** and still needs explicit authorization.
 
 **PO decisions recorded 2026-12-09 (D-026):** only project memory waits for EXP-1; EXP-1 analysis is
