@@ -1,185 +1,173 @@
-//! Chat streaming command boundary.
+//! Chat command boundary.
 //!
-//! Thin Tauri adapter for the streaming chat entry point. Per `docs/MASTER-SPEC.md`
-//! §3 (ARCH-1–5), this module contains **no business logic**. It:
+//! Thin Tauri adapter over [`catalysta_core::context::pipeline::run_turn`]. Per
+//! `docs/MASTER-SPEC.md` §3 (ARCH-1–5) it holds **no business logic**: the core
+//! owns the conversation (the ledger), the request queue, the preflight guard,
+//! and calibration. The frontend sends only the new message (`ARCH-2`).
 //!
-//! * translates Tauri command arguments into [`catalysta_core`] calls,
-//! * runs the streaming chat on the provider side and forwards each
-//!   [`NormalizedResponse`](catalysta_core::conversation::NormalizedResponse) to
-//!   the frontend via [`CHAT_EVENT_NAME`],
-//! * routes every request through the single serialized [`RequestQueue`],
-//! * exposes cancellation and conversation resume.
+//! Events emitted during a turn, all tagged with the queue `entryId`:
 //!
-//! The provider, request queue, cancellation, and persistence all live in
-//! `catalysta-core`; the adapter only converts argument and event shapes.
+//! * [`CHAT_STARTED_NAME`]: the guard passed; carries the stored user item and
+//!   the estimate against the input budget.
+//! * [`CHAT_EVENT_NAME`]: a streamed `NormalizedResponse` snapshot, sent verbatim
+//!   (snake_case, K-013).
+//! * [`CHAT_WARNING_NAME`]: missing usage, rejected `stream_options`, or
+//!   suspected silent truncation (`PR-10`, `PR-11`).
+//! * [`CHAT_COMPLETE_NAME`], [`CHAT_ERROR_NAME`], [`CHAT_CANCELLED_NAME`]: how the
+//!   turn ended.
 
-use catalysta_core::conversation::history::{record_user_message, ASSISTANT_EVENT_KIND};
-use catalysta_core::conversation::models::Role;
-use catalysta_core::conversation::Message;
-use catalysta_core::event::Event;
-use catalysta_core::persistence_sqlite::SqliteEventStore;
+use catalysta_core::context::calibration::CalibrationStore;
+use catalysta_core::context::pipeline::{self, ContextUsage, TurnDeps, TurnError, TurnEvent};
+use catalysta_core::context::{Conversation, LedgerItem, LedgerStore, SqliteLedgerStore};
+use catalysta_core::credentials::{self, KeyringCredentialStore};
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
-use catalysta_core::provider::traits::ProviderFromProfile;
 use catalysta_core::request_queue::{Priority, RequestQueue};
-use catalysta_core::settings::{SettingsService, SqliteSettingsStore};
-use catalysta_core::EventStore;
+use catalysta_core::settings::{ProviderProfile, SettingsService, SqliteSettingsStore};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 
-/// The event name the adapter emits streamed chat responses to the frontend.
+/// A streamed reply snapshot.
 pub const CHAT_EVENT_NAME: &str = "chat-event";
-
-/// The terminal event name emitted once a streamed chat completes successfully.
+/// The guard passed and the user message was recorded.
+pub const CHAT_STARTED_NAME: &str = "chat-started";
+/// A non-fatal warning about the endpoint.
+pub const CHAT_WARNING_NAME: &str = "chat-warning";
+/// The turn completed.
 pub const CHAT_COMPLETE_NAME: &str = "chat-complete";
-
-/// The terminal event name emitted when a streamed chat fails.
+/// The turn failed (including a guard refusal).
 pub const CHAT_ERROR_NAME: &str = "chat-error";
-
-/// The terminal event name emitted when a streamed chat is cancelled.
-///
-/// Distinct from [`CHAT_ERROR_NAME`] so the frontend can show a neutral
-/// "Cancelled." message instead of an error state.
+/// The turn was cancelled.
 pub const CHAT_CANCELLED_NAME: &str = "chat-cancelled";
 
-/// Send a chat completion through the serialized request pipeline and stream the
-/// result back to the frontend.
-///
-/// Builds the provider from the selected profile, reserves a slot in the
-/// [`RequestQueue`] (ARCH-7), runs streaming chat on the provider side inside a
-/// blocking task, and emits each [`NormalizedResponse`] as a [`CHAT_EVENT_NAME`]
-/// event. Returns the assigned queue entry id so the frontend can cancel it.
-///
-/// The pipeline is strictly serialized (ARCH-7): only one chat runs at a time.
-/// When a chat is enqueued while another is in flight, this task waits until the
-/// current turn ends and then runs the queued chat at the next boundary. Because
-/// the streaming loop treats cancellation as a stop signal, enqueuing a chat
-/// after steering the in-flight one causes the queued chat to run immediately at
-/// the next boundary — steering by default.
-#[tauri::command]
-pub async fn chat(
-    app: AppHandle,
-    profile_id: String,
-    messages: Vec<Message>,
-) -> Result<u64, String> {
-    // Build the provider from the selected persisted profile (core owns this).
+fn emit(handle: &AppHandle, name: &str, payload: serde_json::Value) {
+    if let Err(e) = handle.emit(name, payload) {
+        tracing::error!("failed to emit {name}: {e}");
+    }
+}
+
+/// Load a profile and build its provider, with the key from the credential
+/// store.
+fn provider_for(
+    app: &AppHandle,
+    profile_id: &str,
+) -> Result<(ProviderProfile, OpenAiCompatibleProvider), String> {
     let service = app.state::<SettingsService<SqliteSettingsStore>>();
     let profile = service
-        .get_profile(&profile_id)
+        .get_profile(profile_id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("provider profile '{profile_id}' not found"))?;
-    let provider = OpenAiCompatibleProvider::from_profile(&profile).map_err(|e| e.to_string())?;
+    profile.validate_connectable()?;
+    let store = app.state::<KeyringCredentialStore>();
+    let key = credentials::resolve_key(&*store, &profile.credential_reference)
+        .map_err(|e| e.to_string())?;
+    let provider = OpenAiCompatibleProvider::with_api_key(profile.clone(), key);
+    Ok((profile, provider))
+}
 
-    // Persist the new user turn (the last message the frontend sent) so resume
-    // restores the whole conversation, not only assistant turns (K-015).
-    if let Some(user_message) = messages.last().filter(|m| m.role == Role::User) {
-        let store = app.state::<SqliteEventStore>();
-        if let Err(e) = record_user_message(&*store, user_message) {
-            tracing::error!("failed to persist user turn: {e}");
-        }
-    }
-
-    // Reserve a slot in the serialized request pipeline (ARCH-7). Scope the guard
-    // in a block so the borrow ends before the blocking task starts.
+/// Send `text` as the next user message of a conversation.
+///
+/// Returns the queue entry id at once; the turn runs in the background and
+/// reports through the events listed in the module documentation.
+#[tauri::command]
+pub async fn chat_send(
+    app: AppHandle,
+    profile_id: String,
+    conversation_id: String,
+    text: String,
+) -> Result<u64, String> {
+    let (profile, provider) = provider_for(&app, &profile_id)?;
     let (entry_id, cancel) = {
         let queue = app.state::<RequestQueue>();
-        let label = messages
-            .last()
-            .map(|m| m.content.clone())
-            .unwrap_or_else(|| "chat".to_string());
         let (entry, _depth) = queue
-            .enqueue(Priority::Foreground, label)
+            .enqueue(Priority::Foreground, "chat")
             .map_err(|e| e.to_string())?;
         (entry.id, entry.cancel)
     };
 
-    // Run the blocking streaming loop off the async runtime so it never blocks
-    // the UI thread. The streaming loop itself stays on the provider side inside
-    // `tokio::Runtime::block_on`, keeping the trait object-safe.
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        // Take the in-flight slot so requests run one at a time in priority order.
-        //
-        // When another chat is already in flight this waits until that turn ends
-        // and then promotes this waiting entry into the slot. Because the running
-        // turn stops as soon as it is cancelled, a chat enqueued after steering
-        // the in-flight turn runs at the next boundary — steering by default.
-        //
-        // `wait_for_turn` promotes this chat's own entry, so the in-flight entry
-        // is always the one running here and `chat_cancel` with this id stops it.
-        if let Err(e) = app.state::<RequestQueue>().wait_for_turn(entry_id) {
-            // The entry left the queue without running: it was cancelled while
-            // waiting. This task never held the slot, so it must not release it.
-            tracing::info!("chat entry {entry_id} did not run: {e}");
-            let payload = json!({ "entryId": entry_id });
-            if let Err(err) = handle.emit(CHAT_CANCELLED_NAME, &payload) {
-                tracing::error!("failed to emit {CHAT_CANCELLED_NAME}: {err}");
-            }
-            return;
-        }
-
-        let result = provider.chat(messages, Some(cancel), &mut |response| {
-            // Forward each streamed response to the frontend. Emit failures are
-            // non-fatal to the stream; log and continue.
-            if let Err(e) = handle.emit(CHAT_EVENT_NAME, &response) {
-                tracing::error!("failed to emit {CHAT_EVENT_NAME}: {e}");
-            }
-            Ok(())
-        });
-
-        // Release the in-flight slot so the next queued request can run.
-        {
-            let queue = app.state::<RequestQueue>();
-            queue.end_in_flight();
-        }
-
-        // Persist the completed assistant turn so the conversation can be resumed.
-        if let Ok(response) = &result {
-            let payload = json!({
-                "role": response.message.role,
-                "content": response.message.content,
-                "reasoning": response.reasoning,
-                "tool_calls": response.tool_calls,
-                "usage": response.usage,
-            });
-            let chat_event = Event::new(ASSISTANT_EVENT_KIND, payload);
-            let store = app.state::<SqliteEventStore>();
-            if let Err(e) = store.append(&chat_event) {
-                tracing::error!("failed to persist assistant turn: {e}");
-            }
-        }
-
-        // Emit a terminal event so the frontend can finalize the streaming UI.
-        // The streamed `chat-event` payloads never tell the frontend when the
-        // stream ends, so completion and failure each get their own event.
-        match &result {
-            Ok(response) => {
-                let payload = json!({ "entryId": entry_id, "usage": response.usage });
-                if let Err(e) = handle.emit(CHAT_COMPLETE_NAME, &payload) {
-                    tracing::error!("failed to emit {CHAT_COMPLETE_NAME}: {e}");
+        let ledger = handle.state::<SqliteLedgerStore>();
+        let queue = handle.state::<RequestQueue>();
+        let deps = TurnDeps {
+            ledger: &*ledger,
+            calibration: &*ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let result = pipeline::run_turn(
+            &deps,
+            &conversation_id,
+            &text,
+            entry_id,
+            cancel,
+            &mut |event| match event {
+                TurnEvent::Started {
+                    user_item,
+                    estimate,
+                    budget,
+                } => emit(
+                    &handle,
+                    CHAT_STARTED_NAME,
+                    json!({
+                        "entryId": entry_id,
+                        "item": user_item,
+                        "estimate": estimate,
+                        "inputBudget": budget.input_budget,
+                    }),
+                ),
+                TurnEvent::Delta(response) => {
+                    if let Err(e) = handle.emit(CHAT_EVENT_NAME, &response) {
+                        tracing::error!("failed to emit {CHAT_EVENT_NAME}: {e}");
+                    }
                 }
+                TurnEvent::Warning(warning) => emit(
+                    &handle,
+                    CHAT_WARNING_NAME,
+                    json!({
+                        "entryId": entry_id,
+                        "warning": warning,
+                        "message": warning.message(),
+                    }),
+                ),
+            },
+        );
+        match result {
+            Ok(outcome) => {
+                emit(
+                    &handle,
+                    CHAT_COMPLETE_NAME,
+                    json!({
+                        "entryId": entry_id,
+                        "usage": outcome.response.usage,
+                        "context": outcome.usage,
+                        "items": outcome.items,
+                    }),
+                );
                 tracing::info!("chat completed for entry {entry_id}");
             }
-            Err(e) => {
-                // A cancelled turn is not a failure; surface it distinctly so the
-                // frontend can show a neutral message instead of an error.
-                let cancelled = matches!(
-                    e,
-                    catalysta_core::provider::errors::ProviderError::Connection(ref msg)
-                        if msg.contains("cancelled")
+            Err(TurnError::Cancelled) => {
+                emit(&handle, CHAT_CANCELLED_NAME, json!({ "entryId": entry_id }));
+                tracing::info!("chat cancelled for entry {entry_id}");
+            }
+            Err(error) => {
+                let kind = match &error {
+                    TurnError::Guard(_) => "guard",
+                    TurnError::Budget(_) => "budget",
+                    TurnError::Provider(_) => "provider",
+                    TurnError::Storage(_) => "storage",
+                    TurnError::Cancelled => "cancelled",
+                };
+                emit(
+                    &handle,
+                    CHAT_ERROR_NAME,
+                    json!({
+                        "entryId": entry_id,
+                        "kind": kind,
+                        "error": error.to_string(),
+                    }),
                 );
-                if cancelled {
-                    let payload = json!({ "entryId": entry_id });
-                    if let Err(err) = handle.emit(CHAT_CANCELLED_NAME, &payload) {
-                        tracing::error!("failed to emit {CHAT_CANCELLED_NAME}: {err}");
-                    }
-                    tracing::info!("chat cancelled for entry {entry_id}");
-                } else {
-                    let payload = json!({ "entryId": entry_id, "error": e.to_string() });
-                    if let Err(err) = handle.emit(CHAT_ERROR_NAME, &payload) {
-                        tracing::error!("failed to emit {CHAT_ERROR_NAME}: {err}");
-                    }
-                    tracing::warn!("chat failed for entry {entry_id}: {e}");
-                }
+                tracing::warn!("chat failed for entry {entry_id}: {error}");
             }
         }
     });
@@ -188,10 +176,6 @@ pub async fn chat(
 }
 
 /// Cancel a queued or in-flight chat request by its queue entry id.
-///
-/// Cancelling an in-flight entry only flags its handle so the streaming loop
-/// stops; cancelling a waiting entry removes it. Either way the queue stays
-/// intact.
 #[tauri::command]
 pub async fn chat_cancel(app: AppHandle, entry_id: u64) -> Result<(), String> {
     let queue = app.state::<RequestQueue>();
@@ -202,13 +186,46 @@ pub async fn chat_cancel(app: AppHandle, entry_id: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// Resume a conversation by returning all persisted events.
-///
-/// The frontend reconstructs the conversation history from these events without
-/// owning persistence logic.
+/// A conversation's ledger items, for display and resume.
 #[tauri::command]
-pub async fn chat_resume(app: AppHandle) -> Result<Vec<Event>, String> {
-    let store = app.state::<SqliteEventStore>();
-    let events = store.read_all().map_err(|e| e.to_string())?;
-    Ok(events)
+pub async fn chat_resume(
+    app: AppHandle,
+    conversation_id: String,
+) -> Result<Vec<LedgerItem>, String> {
+    let ledger = app.state::<SqliteLedgerStore>();
+    ledger.items(&conversation_id).map_err(|e| e.to_string())
+}
+
+/// All conversations, oldest first.
+#[tauri::command]
+pub async fn conversations_list(app: AppHandle) -> Result<Vec<Conversation>, String> {
+    let ledger = app.state::<SqliteLedgerStore>();
+    ledger.conversations().map_err(|e| e.to_string())
+}
+
+/// Start a new conversation.
+#[tauri::command]
+pub async fn conversation_create(app: AppHandle, title: String) -> Result<Conversation, String> {
+    let ledger = app.state::<SqliteLedgerStore>();
+    ledger
+        .create_conversation(&title)
+        .map_err(|e| e.to_string())
+}
+
+/// How full a conversation's context is under a profile, for the meter.
+#[tauri::command]
+pub async fn context_usage(
+    app: AppHandle,
+    profile_id: String,
+    conversation_id: String,
+) -> Result<ContextUsage, String> {
+    let service = app.state::<SettingsService<SqliteSettingsStore>>();
+    let profile = service
+        .get_profile(&profile_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("provider profile '{profile_id}' not found"))?;
+    let ledger = app.state::<SqliteLedgerStore>();
+    let calibration: &dyn CalibrationStore = &*ledger;
+    pipeline::context_usage(&*ledger, calibration, &profile, &conversation_id)
+        .map_err(|e| e.to_string())
 }

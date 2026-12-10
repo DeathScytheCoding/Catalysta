@@ -29,6 +29,19 @@
 //!   send a `Retry-After` header on the failed attempt.
 //! * `--tool-calls` / `MOCK_TOOL_CALLS=1` — with `--stream`, stream two parallel
 //!   tool calls with partial-JSON argument fragments instead of text.
+//! * `--context-window TOKENS` / `MOCK_CONTEXT_WINDOW` — reject (400,
+//!   `context_length_exceeded`) any request whose true prompt tokens plus its
+//!   `max_tokens` exceed the window.
+//! * `--token-skew FACTOR` / `MOCK_TOKEN_SKEW` — scale the mock's true prompt
+//!   count, imitating a server whose tokenizer differs from the app's.
+//! * `--usage-factor FACTOR` / `MOCK_USAGE_FACTOR` — report `prompt_tokens` as
+//!   the true count times this factor (wrong usage reporting).
+//! * `--no-usage` / `MOCK_NO_USAGE=1` — never report usage, even when asked.
+//! * `--reject-stream-options` / `MOCK_REJECT_STREAM_OPTIONS=1` — reject requests
+//!   that carry `stream_options` with a 400.
+//!
+//! Streams report usage only when the request asks for it with
+//! `stream_options: {"include_usage": true}`, as OpenAI-compatible servers do.
 //!
 use std::env;
 use std::io::Write;
@@ -41,7 +54,8 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 
 use catalysta_mock::{
     chat_completion_body, chat_completion_stream_body, chat_completion_tool_call_stream_body,
-    model_detail_body, model_list_body,
+    context_overflow_body, count_prompt_tokens, model_detail_body, model_list_body,
+    stream_options_rejected_body,
 };
 
 /// The URL prefix the mock endpoint answers under.
@@ -65,6 +79,16 @@ struct Args {
     retry_after: Option<u64>,
     /// Stream tool calls instead of text.
     tool_calls: bool,
+    /// Reject requests over this many tokens (prompt plus `max_tokens`).
+    context_window: Option<u32>,
+    /// Multiplier on the true prompt count.
+    token_skew: f64,
+    /// Multiplier from the true count to the reported `prompt_tokens`.
+    usage_factor: f64,
+    /// Never report usage.
+    no_usage: bool,
+    /// Reject `stream_options` with a 400.
+    reject_stream_options: bool,
 }
 
 /// Delay between streamed tokens when `--slow` is enabled.
@@ -82,6 +106,11 @@ fn parse_args() -> Args {
         slow: false,
         retry_after: None,
         tool_calls: false,
+        context_window: None,
+        token_skew: 1.0,
+        usage_factor: 1.0,
+        no_usage: false,
+        reject_stream_options: false,
     };
 
     let mut iter = env::args().skip(1);
@@ -111,6 +140,13 @@ fn parse_args() -> Args {
             "--stream" => args.stream = true,
             "--slow" => args.slow = true,
             "--tool-calls" => args.tool_calls = true,
+            "--no-usage" => args.no_usage = true,
+            "--reject-stream-options" => args.reject_stream_options = true,
+            "--context-window" => {
+                args.context_window = Some(parse_or_exit(iter.next(), "--context-window"))
+            }
+            "--token-skew" => args.token_skew = parse_or_exit(iter.next(), "--token-skew"),
+            "--usage-factor" => args.usage_factor = parse_or_exit(iter.next(), "--usage-factor"),
             "--retry-after" => {
                 let value = iter.next().unwrap_or_default();
                 args.retry_after = Some(u64::from_str(&value).unwrap_or_else(|_| {
@@ -119,7 +155,7 @@ fn parse_args() -> Args {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--tool-calls]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--tool-calls] [--context-window N] [--token-skew F] [--usage-factor F] [--no-usage] [--reject-stream-options]");
                 std::process::exit(0);
             }
             other => {
@@ -155,6 +191,21 @@ fn parse_args() -> Args {
     if is_truthy(env::var("MOCK_SLOW").ok()) {
         args.slow = true;
     }
+    if let Ok(value) = env::var("MOCK_CONTEXT_WINDOW") {
+        args.context_window = Some(parse_or_exit(Some(value), "MOCK_CONTEXT_WINDOW"));
+    }
+    if let Ok(value) = env::var("MOCK_TOKEN_SKEW") {
+        args.token_skew = parse_or_exit(Some(value), "MOCK_TOKEN_SKEW");
+    }
+    if let Ok(value) = env::var("MOCK_USAGE_FACTOR") {
+        args.usage_factor = parse_or_exit(Some(value), "MOCK_USAGE_FACTOR");
+    }
+    if is_truthy(env::var("MOCK_NO_USAGE").ok()) {
+        args.no_usage = true;
+    }
+    if is_truthy(env::var("MOCK_REJECT_STREAM_OPTIONS").ok()) {
+        args.reject_stream_options = true;
+    }
     if is_truthy(env::var("MOCK_TOOL_CALLS").ok()) {
         args.tool_calls = true;
     }
@@ -169,6 +220,14 @@ fn parse_args() -> Args {
     }
 
     args
+}
+
+/// Parse a flag's value, exiting with a usage error if it is missing or invalid.
+fn parse_or_exit<T: FromStr>(value: Option<String>, name: &str) -> T {
+    value.and_then(|v| v.parse().ok()).unwrap_or_else(|| {
+        eprintln!("{name} requires a numeric value");
+        std::process::exit(2);
+    })
 }
 
 /// Recognize common truthy spellings for boolean environment variables.
@@ -267,7 +326,11 @@ fn request_wants_stream(body: &str) -> bool {
 /// followed by one `data:` line per token, then the `[DONE]` sentinel. Each token
 /// is flushed; when `slow` is set a short delay is inserted between tokens so that
 /// contract tests can observe incremental arrival.
-fn stream_chat_completion(mut writer: Box<dyn Write + Send>, args: &Args) {
+fn stream_chat_completion(
+    mut writer: Box<dyn Write + Send>,
+    args: &Args,
+    usage_prompt_tokens: Option<u32>,
+) {
     let slow = args.slow;
     let preamble = "HTTP/1.1 200 OK\r\n\
         Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n\
@@ -279,9 +342,9 @@ fn stream_chat_completion(mut writer: Box<dyn Write + Send>, args: &Args) {
     }
 
     let body = if args.tool_calls {
-        chat_completion_tool_call_stream_body()
+        chat_completion_tool_call_stream_body(usage_prompt_tokens)
     } else {
-        chat_completion_stream_body()
+        chat_completion_stream_body(usage_prompt_tokens)
     };
     for line in body.lines() {
         if writer.write_all(line.as_bytes()).is_err() {
@@ -295,6 +358,49 @@ fn stream_chat_completion(mut writer: Box<dyn Write + Send>, args: &Args) {
             std::thread::sleep(SLOW_TOKEN_DELAY);
         }
     }
+}
+
+/// Serve a streamed chat completion for `body`, applying the request checks:
+/// rejected `stream_options`, the context window, and usage reporting.
+fn serve_stream(req: Request, body: &str, args: &Args) {
+    let request: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    if args.reject_stream_options && request.get("stream_options").is_some() {
+        tracing::warn!("rejecting stream_options (MOCK_REJECT_STREAM_OPTIONS)");
+        let _ = req.respond(json_response(
+            stream_options_rejected_body(),
+            StatusCode(400),
+        ));
+        return;
+    }
+    let messages = request
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let true_prompt = count_prompt_tokens(&messages, args.token_skew);
+    let max_tokens = request
+        .get("max_tokens")
+        .and_then(|m| m.as_u64())
+        .unwrap_or(0) as u32;
+    if let Some(window) = args.context_window {
+        let requested = true_prompt.saturating_add(max_tokens);
+        if requested > window {
+            tracing::warn!("context overflow: {requested} > {window}");
+            let _ = req.respond(json_response(
+                context_overflow_body(window, requested),
+                StatusCode(400),
+            ));
+            return;
+        }
+    }
+    let usage_requested = request
+        .pointer("/stream_options/include_usage")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let usage = (usage_requested && !args.no_usage)
+        .then(|| (f64::from(true_prompt) * args.usage_factor).round() as u32);
+    let writer = req.into_writer();
+    stream_chat_completion(writer, args, usage);
 }
 
 /// Route a POST request to the correct handler based on its path.
@@ -349,8 +455,7 @@ fn handle_post(mut req: Request, args: &Args) {
                     let _ = req.respond(response);
                 } else if request_wants_stream(&body) {
                     tracing::debug!("serving streamed chat completion after retry");
-                    let writer = req.into_writer();
-                    stream_chat_completion(writer, args);
+                    serve_stream(req, &body, args);
                 } else {
                     tracing::debug!("serving non-streaming chat completion after retry");
                     let body = chat_completion_body(7, 13);
@@ -358,8 +463,7 @@ fn handle_post(mut req: Request, args: &Args) {
                 }
             } else if request_wants_stream(&body) {
                 tracing::debug!("serving streamed chat completion");
-                let writer = req.into_writer();
-                stream_chat_completion(writer, args);
+                serve_stream(req, &body, args);
             } else {
                 tracing::debug!("serving non-streaming chat completion");
                 let body = chat_completion_body(7, 13);

@@ -98,6 +98,10 @@ pub struct NormalizedResponse {
     /// (`PR-7`). Empty when the model produced none.
     #[serde(default)]
     pub reasoning: String,
+    /// Whether the endpoint reported usage. Distinguishes "no usage" from zero
+    /// counts (`PR-10`).
+    #[serde(default)]
+    pub usage_reported: bool,
 }
 
 impl NormalizedResponse {
@@ -108,6 +112,7 @@ impl NormalizedResponse {
             tool_calls: Vec::new(),
             usage: Usage::default(),
             reasoning: String::new(),
+            usage_reported: false,
         }
     }
 }
@@ -152,6 +157,7 @@ mod tests {
                 total_tokens: 15,
             },
             reasoning: "thinking".to_string(),
+            usage_reported: true,
         };
         let json = serde_json::to_string(&response).unwrap();
         let decoded: NormalizedResponse = serde_json::from_str(&json).unwrap();

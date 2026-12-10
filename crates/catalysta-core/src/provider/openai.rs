@@ -26,9 +26,10 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 
 use crate::conversation::{Message, NormalizedResponse, ToolCall};
+use crate::credentials::Secret;
 use crate::provider::capabilities::{Capability, ModelCapabilities};
 use crate::provider::errors::ProviderError;
-use crate::provider::traits::{Provider, ProviderFromProfile};
+use crate::provider::traits::{ChatOptions, Provider, ProviderFromProfile};
 use crate::request_queue::CancellationHandle;
 use crate::settings::ProviderProfile;
 use crate::streaming::{SseEvent, SseParser};
@@ -59,6 +60,11 @@ pub enum ProviderConnectivity {
 #[derive(Debug)]
 pub struct OpenAiCompatibleProvider {
     profile: ProviderProfile,
+    /// The API key resolved from the credential store, if the endpoint needs one.
+    /// [`Secret`] redacts itself in `Debug`, so deriving `Debug` here is safe.
+    api_key: Option<Secret>,
+    /// Set once the endpoint rejects `stream_options`; later requests omit it.
+    usage_option_rejected: std::sync::atomic::AtomicBool,
     runtime: Runtime,
 }
 
@@ -68,7 +74,23 @@ impl OpenAiCompatibleProvider {
         // A multi-threaded runtime is safe to block_on from the async Tauri
         // handler context and from synchronous callers alike.
         let runtime = Runtime::new().expect("failed to build provider tokio runtime");
-        Self { profile, runtime }
+        Self {
+            profile,
+            api_key: None,
+            usage_option_rejected: std::sync::atomic::AtomicBool::new(false),
+            runtime,
+        }
+    }
+
+    /// Build a provider that authenticates with `api_key`.
+    ///
+    /// The caller resolves the key from the credential store
+    /// ([`crate::credentials::resolve_key`]); the profile itself holds only a
+    /// reference.
+    pub fn with_api_key(profile: ProviderProfile, api_key: Option<Secret>) -> Self {
+        let mut provider = Self::new(profile);
+        provider.api_key = api_key;
+        provider
     }
 
     /// The base URL of the endpoint.
@@ -116,15 +138,14 @@ impl OpenAiCompatibleProvider {
         format!("{}/v1/models", self.trim_base_url())
     }
 
-    /// Attach the bearer token header when a credential reference is present.
+    /// Attach the bearer token header when an API key is present.
+    ///
+    /// The key comes from the credential store, never from the profile's
+    /// `credential_reference`, which is only a pointer into that store.
     fn with_auth(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        if self.profile.credential_reference.is_empty() {
-            request
-        } else {
-            // The reference is opaque to the core. We treat a present reference
-            // as a bearer token here for the OpenAI-compatible contract. The
-            // reference itself is never logged.
-            request.bearer_auth(self.profile.credential_reference.clone())
+        match &self.api_key {
+            Some(key) => request.bearer_auth(key.expose()),
+            None => request,
         }
     }
 
@@ -140,12 +161,23 @@ impl OpenAiCompatibleProvider {
     }
 
     /// Build the streaming chat request.
-    fn build_chat_request(&self, messages: &[Message]) -> anyhow::Result<reqwest::RequestBuilder> {
-        let body = serde_json::json!({
+    fn build_chat_request(
+        &self,
+        messages: &[Message],
+        options: &ChatOptions,
+        include_usage: bool,
+    ) -> anyhow::Result<reqwest::RequestBuilder> {
+        let mut body = serde_json::json!({
             "model": self.model_id(),
             "messages": messages,
             "stream": true,
         });
+        if let Some(max_tokens) = options.max_tokens {
+            body["max_tokens"] = serde_json::json!(max_tokens);
+        }
+        if include_usage {
+            body["stream_options"] = serde_json::json!({ "include_usage": true });
+        }
         let payload = body.to_string();
         let client = self.http_client()?;
         Ok(client
@@ -161,6 +193,7 @@ impl OpenAiCompatibleProvider {
     async fn chat_stream(
         &self,
         messages: Vec<Message>,
+        options: &ChatOptions,
         cancel: Option<CancellationHandle>,
         on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
     ) -> Result<NormalizedResponse, ProviderError> {
@@ -177,7 +210,11 @@ impl OpenAiCompatibleProvider {
 
             // `RequestBuilder` is not cloneable, so build a fresh request each
             // attempt. Each attempt reads a new request from the endpoint.
-            let request = match self.build_chat_request(&messages) {
+            let include_usage = options.include_usage
+                && !self
+                    .usage_option_rejected
+                    .load(std::sync::atomic::Ordering::SeqCst);
+            let request = match self.build_chat_request(&messages, options, include_usage) {
                 Ok(request) => request,
                 Err(e) => return Err(ProviderError::from(e)),
             };
@@ -207,6 +244,15 @@ impl OpenAiCompatibleProvider {
                         continue;
                     }
                     let body = response.text().await.unwrap_or_default();
+                    // Some servers reject the streamed-usage option outright.
+                    // Remember that and retry once without it (`PR-10`); this
+                    // does not count against the transient-retry budget.
+                    if include_usage && rejects_stream_options(status, &body) {
+                        tracing::info!("endpoint rejected stream_options; retrying without it");
+                        self.usage_option_rejected
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        continue;
+                    }
                     return Err(self.map_status(status, &body));
                 }
                 Err(e) => {
@@ -306,6 +352,9 @@ impl OpenAiCompatibleProvider {
         } else {
             body.to_string()
         };
+        if is_context_overflow(status, body) {
+            return ProviderError::ContextOverflow(message);
+        }
         match status {
             s if s == StatusCode::UNAUTHORIZED || s == StatusCode::FORBIDDEN => {
                 ProviderError::Authentication(message)
@@ -385,8 +434,23 @@ impl Provider for OpenAiCompatibleProvider {
     ) -> Result<NormalizedResponse, ProviderError> {
         // The streaming loop runs on the provider side inside block_on so the
         // trait stays object-safe.
+        self.chat_with_options(messages, &ChatOptions::default(), cancel, on_event)
+    }
+
+    fn chat_with_options(
+        &self,
+        messages: Vec<Message>,
+        options: &ChatOptions,
+        cancel: Option<CancellationHandle>,
+        on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
+    ) -> Result<NormalizedResponse, ProviderError> {
         self.runtime
-            .block_on(self.chat_stream(messages, cancel, on_event))
+            .block_on(self.chat_stream(messages, options, cancel, on_event))
+    }
+
+    fn usage_option_rejected(&self) -> bool {
+        self.usage_option_rejected
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -568,6 +632,7 @@ impl ChatStreamState {
         response.reasoning = reasoning;
         if let Some(usage) = self.usage.clone() {
             response.usage = usage;
+            response.usage_reported = true;
         }
         response.tool_calls = self.normalized_tool_calls();
         response
@@ -744,7 +809,34 @@ fn parse_chunk(
         tool_calls: state.normalized_tool_calls(),
         usage: state.usage.clone().unwrap_or_default(),
         reasoning,
+        usage_reported: state.usage.is_some(),
     })
+}
+
+/// Whether an error response says the request is longer than the model's
+/// context window. Servers word this differently; these are the common forms
+/// (OpenAI's `context_length_exceeded`, llama.cpp, vLLM, LM Studio).
+fn is_context_overflow(status: StatusCode, body: &str) -> bool {
+    if !(status == StatusCode::BAD_REQUEST || status == StatusCode::PAYLOAD_TOO_LARGE) {
+        return false;
+    }
+    let lower = body.to_ascii_lowercase();
+    [
+        "context_length_exceeded",
+        "maximum context length",
+        "context length",
+        "context window",
+        "exceeds the context",
+        "too many tokens",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+/// Whether an error response rejects the `stream_options` field.
+fn rejects_stream_options(status: StatusCode, body: &str) -> bool {
+    (status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY)
+        && body.contains("stream_options")
 }
 
 /// Whether a non-2xx status should be retried.
@@ -908,6 +1000,7 @@ mod tests {
                 context_window_source: crate::settings::CapabilitySource::UserConfigured,
                 max_output_tokens: None,
                 request_timeout_ms: 30_000,
+                reasoning_level: Default::default(),
             },
             capabilities: crate::settings::CapabilityFlags::default(),
         }

@@ -17,7 +17,9 @@
 //! (§3, ARCH-1–5). Keep business logic here; the Tauri adapter only translates.
 
 pub mod command;
+pub mod context;
 pub mod conversation;
+pub mod credentials;
 pub mod event;
 pub mod event_log;
 pub mod logging;

@@ -393,6 +393,7 @@ mod tests {
                 context_window_source: CapabilitySource::Discovered,
                 max_output_tokens: Some(4096),
                 request_timeout_ms: 30_000,
+                reasoning_level: Default::default(),
             },
             capabilities: CapabilityFlags {
                 has_model_list: true,

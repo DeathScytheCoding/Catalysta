@@ -68,6 +68,10 @@ pub struct ModelConfig {
     pub max_output_tokens: Option<u32>,
     /// The request timeout in milliseconds.
     pub request_timeout_ms: u32,
+    /// How much the model may reason; sets the reasoning allowance in the reply
+    /// reserve (`PR-12`, S4-Q3). Profiles saved before Sprint 4 read as medium.
+    #[serde(default)]
+    pub reasoning_level: crate::context::budget::ReasoningLevel,
 }
 
 impl Default for ModelConfig {
@@ -78,6 +82,7 @@ impl Default for ModelConfig {
             context_window_source: CapabilitySource::UserConfigured,
             max_output_tokens: None,
             request_timeout_ms: 30_000,
+            reasoning_level: Default::default(),
         }
     }
 }

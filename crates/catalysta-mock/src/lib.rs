@@ -95,6 +95,65 @@ pub const STREAM_WORDS: &[&str] = &[
     ".",
 ];
 
+/// Completion tokens the mock reports for every streamed reply.
+pub const STREAM_COMPLETION_TOKENS: u32 = 13;
+
+/// The mock's own, exact prompt-token count for a chat request (Sprint 4).
+///
+/// Deliberately *not* the app's tokenizer: one token per 4 characters of
+/// content (rounded up), 4 per message, 3 per request, then scaled by `skew` to
+/// imitate a server whose tokenizer differs. This is the "true" count the
+/// zero-overflow tests measure against, so the app's guard is never checked
+/// against its own estimate (AC-CX-1).
+pub fn count_prompt_tokens(messages: &[serde_json::Value], skew: f64) -> u32 {
+    let base: u32 = messages
+        .iter()
+        .map(|message| {
+            let chars = message
+                .get("content")
+                .and_then(|c| c.as_str())
+                .map_or(0, |c| c.chars().count() as u32);
+            chars.div_ceil(4) + 4
+        })
+        .sum::<u32>()
+        + 3;
+    (f64::from(base) * skew).ceil() as u32
+}
+
+/// The OpenAI-style error body for a request over the context window.
+pub fn context_overflow_body(window: u32, requested: u32) -> String {
+    serde_json::json!({
+        "error": {
+            "message": format!(
+                "This model's maximum context length is {window} tokens. However, you requested {requested} tokens. Please reduce the length of the messages."
+            ),
+            "type": "invalid_request_error",
+            "code": "context_length_exceeded",
+        }
+    })
+    .to_string()
+}
+
+/// The error body for a server that does not accept `stream_options`.
+pub fn stream_options_rejected_body() -> String {
+    serde_json::json!({
+        "error": {
+            "message": "Unrecognized request argument supplied: stream_options",
+            "type": "invalid_request_error",
+        }
+    })
+    .to_string()
+}
+
+/// The `usage` block for a reply, given the reported prompt tokens.
+fn usage_block(prompt_tokens: u32) -> serde_json::Value {
+    serde_json::json!({
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": STREAM_COMPLETION_TOKENS,
+        "total_tokens": prompt_tokens + STREAM_COMPLETION_TOKENS,
+    })
+}
+
 /// The `data: [DONE]` sentinel line, matching the SSE transport contract.
 pub const STREAM_DONE_LINE: &str = "data: [DONE]\n";
 
@@ -143,7 +202,10 @@ pub fn chat_completion_body(prompt_tokens: u32, completion_tokens: u32) -> Strin
 /// also carries a leading comment, a `retry:` field, per-chunk `event:`/`id:`
 /// fields, and a mid-stream comment heartbeat (K-017). A conforming consumer
 /// must ignore all of them.
-pub fn chat_completion_stream_body() -> String {
+///
+/// `usage_prompt_tokens` is the prompt count to report; `None` omits usage, as
+/// servers do when it was not requested.
+pub fn chat_completion_stream_body(usage_prompt_tokens: Option<u32>) -> String {
     let mut out = String::new();
     out.push_str(
         ": keep-alive
@@ -183,8 +245,8 @@ pub fn chat_completion_stream_body() -> String {
         out.push_str(&chunk.to_string());
         out.push('\n');
     }
-    // The final chunk carries the finish reason and usage statistics.
-    let final_chunk = serde_json::json!({
+    // The final chunk carries the finish reason and, if requested, usage.
+    let mut final_chunk = serde_json::json!({
         "id": "chatcmpl-mock",
         "object": "chat.completion.chunk",
         "choices": [
@@ -194,12 +256,10 @@ pub fn chat_completion_stream_body() -> String {
                 "finish_reason": "stop",
             }
         ],
-        "usage": {
-            "prompt_tokens": 7,
-            "completion_tokens": 13,
-            "total_tokens": 20,
-        },
     });
+    if let Some(prompt_tokens) = usage_prompt_tokens {
+        final_chunk["usage"] = usage_block(prompt_tokens);
+    }
     out.push_str("data: ");
     out.push_str(&final_chunk.to_string());
     out.push('\n');
@@ -230,7 +290,7 @@ pub const STREAM_TOOL_CALLS: &[(&str, &str, &[&str])] = &[
 /// `index`, `id`, `type`, and `function.name`; later fragments carry only the
 /// `index` and a piece of `function.arguments`. Fragments of the two calls are
 /// interleaved, and the final chunk has `finish_reason: "tool_calls"` and usage.
-pub fn chat_completion_tool_call_stream_body() -> String {
+pub fn chat_completion_tool_call_stream_body(usage_prompt_tokens: Option<u32>) -> String {
     let mut out = String::new();
     let mut push = |delta: serde_json::Value, finish: Option<&str>| {
         let chunk = serde_json::json!({
@@ -275,12 +335,14 @@ pub fn chat_completion_tool_call_stream_body() -> String {
             }
         }
     }
-    let final_chunk = serde_json::json!({
+    let mut final_chunk = serde_json::json!({
         "id": "chatcmpl-mock-tools",
         "object": "chat.completion.chunk",
         "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }],
-        "usage": { "prompt_tokens": 9, "completion_tokens": 21, "total_tokens": 30 },
     });
+    if let Some(prompt_tokens) = usage_prompt_tokens {
+        final_chunk["usage"] = usage_block(prompt_tokens);
+    }
     out.push_str("data: ");
     out.push_str(&final_chunk.to_string());
     out.push('\n');
@@ -327,7 +389,7 @@ mod tests {
 
     #[test]
     fn stream_body_emits_one_data_line_per_word() {
-        let body = chat_completion_stream_body();
+        let body = chat_completion_stream_body(Some(7));
         let data_lines: Vec<&str> = body
             .lines()
             .filter(|line| line.starts_with("data: ") && !line.contains("[DONE]"))
@@ -341,7 +403,7 @@ mod tests {
 
     #[test]
     fn stream_body_includes_comment_and_field_lines() {
-        let body = chat_completion_stream_body();
+        let body = chat_completion_stream_body(Some(7));
         assert!(body.lines().any(|line| line.starts_with(':')));
         for field in ["event: ", "id: ", "retry: "] {
             assert!(
@@ -353,13 +415,13 @@ mod tests {
 
     #[test]
     fn stream_body_ends_with_done_sentinel() {
-        let body = chat_completion_stream_body();
+        let body = chat_completion_stream_body(Some(7));
         assert!(body.ends_with(STREAM_DONE_LINE));
     }
 
     #[test]
     fn stream_body_reassembles_expected_text() {
-        let body = chat_completion_stream_body();
+        let body = chat_completion_stream_body(Some(7));
         let words: Vec<String> = body
             .lines()
             .filter(|line| line.starts_with("data: ") && !line.contains("[DONE]"))
@@ -382,7 +444,7 @@ mod tests {
 
     #[test]
     fn tool_call_body_fragments_join_into_valid_json() {
-        let body = chat_completion_tool_call_stream_body();
+        let body = chat_completion_tool_call_stream_body(Some(9));
         assert!(body.ends_with(STREAM_DONE_LINE));
         assert!(body.contains("\"finish_reason\":\"tool_calls\""));
         for (_, _, parts) in STREAM_TOOL_CALLS {
@@ -397,9 +459,26 @@ mod tests {
 
     #[test]
     fn stream_body_final_chunk_carries_usage() {
-        let body = chat_completion_stream_body();
+        let body = chat_completion_stream_body(Some(7));
         assert!(body.contains("\"prompt_tokens\":7"));
         assert!(body.contains("\"completion_tokens\":13"));
         assert!(body.contains("\"total_tokens\":20"));
+        assert!(!chat_completion_stream_body(None).contains("usage"));
+    }
+
+    #[test]
+    fn prompt_count_is_chars_over_four_plus_overhead_times_skew() {
+        let messages = vec![
+            serde_json::json!({"role": "user", "content": "12345678"}),
+            serde_json::json!({"role": "assistant", "content": "123"}),
+        ];
+        // (2 + 4) + (1 + 4) + 3 = 14
+        assert_eq!(count_prompt_tokens(&messages, 1.0), 14);
+        assert_eq!(count_prompt_tokens(&messages, 1.5), 21);
+    }
+
+    #[test]
+    fn overflow_body_uses_the_openai_code() {
+        assert!(context_overflow_body(100, 120).contains("context_length_exceeded"));
     }
 }

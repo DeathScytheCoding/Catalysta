@@ -8,6 +8,7 @@ const loadAppSettingsMock = vi.fn();
 const saveProfileMock = vi.fn();
 const deleteProfileMock = vi.fn();
 const saveAppSettingsMock = vi.fn();
+const setProfileKeyMock = vi.fn().mockResolvedValue(undefined);
 
 // Controlled by the test via the module-level `validationMessage` variable.
 let validationMessage = '';
@@ -18,6 +19,9 @@ vi.mock('../settings', () => ({
   saveProfile: (...args: unknown[]) => saveProfileMock(...args),
   deleteProfile: (...args: unknown[]) => deleteProfileMock(...args),
   saveAppSettings: (...args: unknown[]) => saveAppSettingsMock(...args),
+  setProfileKey: (...args: unknown[]) => setProfileKeyMock(...args),
+  profileHasKey: () => Promise.resolve(false),
+  profileWarnings: () => Promise.resolve([]),
   createEmptyProfile: (id: string) => ({
     id,
     name: '',
@@ -30,6 +34,7 @@ vi.mock('../settings', () => ({
       contextWindowSource: 'user_configured',
       maxOutputTokens: null,
       requestTimeoutMs: 30_000,
+      reasoningLevel: 'medium',
     },
     capabilities: {
       hasModelList: false,
@@ -53,6 +58,7 @@ const emptyProfile = (): ProviderProfile => ({
     contextWindowSource: 'user_configured',
     maxOutputTokens: null,
     requestTimeoutMs: 30_000,
+    reasoningLevel: 'medium',
   },
   capabilities: {
     hasModelList: true,

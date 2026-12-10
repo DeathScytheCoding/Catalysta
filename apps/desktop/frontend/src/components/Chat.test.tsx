@@ -6,19 +6,41 @@ import type { Profile } from './Chat';
 const listProfilesMock = vi.fn();
 const loadAppSettingsMock = vi.fn();
 const resumeChatMock = vi.fn();
-const startChatMock = vi.fn();
+const sendChatMock = vi.fn();
 const cancelChatMock = vi.fn();
+const listConversationsMock = vi.fn();
+const createConversationMock = vi.fn();
+const getContextUsageMock = vi.fn();
 
 // Module mock of the settings API so the chat component can be exercised in
-// jsdom without a Tauri backend. This mirrors the ProviderSettings.test.tsx
-// approach and covers the new chat IPC functions.
-vi.mock('../settings', () => ({
-  listProfiles: (...args: unknown[]) => listProfilesMock(...args),
-  loadAppSettings: (...args: unknown[]) => loadAppSettingsMock(...args),
-  resumeChat: (...args: unknown[]) => resumeChatMock(...args),
-  startChat: (...args: unknown[]) => startChatMock(...args),
-  cancelChat: (...args: unknown[]) => cancelChatMock(...args),
-}));
+// jsdom without a Tauri backend. Pure helpers (`messagesFromItems`) stay real.
+vi.mock('../settings', async () => {
+  const actual = await vi.importActual<typeof import('../settings')>('../settings');
+  return {
+    ...actual,
+    listProfiles: (...args: unknown[]) => listProfilesMock(...args),
+    loadAppSettings: (...args: unknown[]) => loadAppSettingsMock(...args),
+    resumeChat: (...args: unknown[]) => resumeChatMock(...args),
+    sendChat: (...args: unknown[]) => sendChatMock(...args),
+    cancelChat: (...args: unknown[]) => cancelChatMock(...args),
+    listConversations: (...args: unknown[]) => listConversationsMock(...args),
+    createConversation: (...args: unknown[]) => createConversationMock(...args),
+    getContextUsage: (...args: unknown[]) => getContextUsageMock(...args),
+  };
+});
+
+/** A ledger item as `chat_resume` returns it. */
+const item = (seq: number, turn: number, kind: string, content: string) => ({
+  id: `itm_${seq}`,
+  seq,
+  conversationId: 'c1',
+  runId: 'r',
+  turn,
+  kind,
+  content,
+  tokenEstimate: 1,
+  createdAt: seq,
+});
 
 // Capture the chat-event listener callbacks so a test can drive a payload.
 const chatCallbacks: Array<(event: { payload: unknown }) => void> = [];
@@ -47,26 +69,30 @@ describe('Chat', () => {
     listProfilesMock.mockReset();
     loadAppSettingsMock.mockReset();
     resumeChatMock.mockReset();
-    startChatMock.mockReset();
+    sendChatMock.mockReset();
     cancelChatMock.mockReset();
+    listConversationsMock.mockReset();
+    createConversationMock.mockReset();
+    getContextUsageMock.mockReset();
 
     listProfilesMock.mockResolvedValue([profile('p1')]);
     loadAppSettingsMock.mockResolvedValue({ selectedProviderId: 'p1' });
     resumeChatMock.mockResolvedValue([]);
-    startChatMock.mockResolvedValue(1);
+    sendChatMock.mockResolvedValue(1);
     cancelChatMock.mockResolvedValue(undefined);
+    listConversationsMock.mockResolvedValue([{ id: 'c1', title: 'Conversation', createdAt: 0 }]);
+    createConversationMock.mockResolvedValue({ id: 'c2', title: 'Conversation', createdAt: 1 });
+    getContextUsageMock.mockResolvedValue({ estimate: 120, inputBudget: 1000, window: 2048 });
   });
 
   it('loads profiles and resumes the conversation on mount', async () => {
-    resumeChatMock.mockResolvedValue([
-      { id: 1, kind: 'assistant', payload: { role: 'assistant', content: 'hello' }, createdAt: 0 },
-    ]);
+    resumeChatMock.mockResolvedValue([item(1, 1, 'assistant_message', 'hello')]);
 
     render(<Chat />);
 
     await waitFor(() => {
       expect(listProfilesMock).toHaveBeenCalledTimes(1);
-      expect(resumeChatMock).toHaveBeenCalledTimes(1);
+      expect(resumeChatMock).toHaveBeenCalledWith('c1');
     });
 
     await waitFor(() => {
@@ -76,13 +102,9 @@ describe('Chat', () => {
 
   it('resumes user and assistant turns in order', async () => {
     resumeChatMock.mockResolvedValue([
-      { id: 1, kind: 'user', payload: { role: 'user', content: 'question one' }, createdAt: 0 },
-      {
-        id: 2,
-        kind: 'assistant',
-        payload: { role: 'assistant', content: 'answer one' },
-        createdAt: 1,
-      },
+      item(1, 1, 'user_message', 'question one'),
+      item(2, 1, 'usage_report', '{}'),
+      item(3, 1, 'assistant_message', 'answer one'),
     ]);
 
     render(<Chat />);
@@ -129,15 +151,15 @@ describe('Chat', () => {
     fireEvent.change(screen.getByLabelText('chat message'), {
       target: { value: 'hi there' },
     });
-    fireEvent.submit(screen.getByRole('button'));
+    fireEvent.submit(screen.getByRole('button', { name: 'Send' }));
 
     await waitFor(() => {
-      expect(startChatMock).toHaveBeenCalledWith('p1', [{ role: 'user', content: 'hi there' }]);
+      expect(sendChatMock).toHaveBeenCalledWith('p1', 'c1', 'hi there');
     });
   });
 
   it('cancels an in-flight chat', async () => {
-    startChatMock.mockResolvedValue(7);
+    sendChatMock.mockResolvedValue(7);
     render(<Chat />);
 
     await waitFor(() => {
@@ -149,9 +171,9 @@ describe('Chat', () => {
     });
 
     // The first submit starts the stream; once streaming, the button becomes Cancel.
-    fireEvent.submit(screen.getByRole('button'));
+    fireEvent.submit(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => {
-      expect(startChatMock).toHaveBeenCalledTimes(1);
+      expect(sendChatMock).toHaveBeenCalledTimes(1);
     });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -224,25 +246,22 @@ describe('Chat', () => {
 
   it('restores persisted reasoning on resume', async () => {
     resumeChatMock.mockResolvedValue([
-      {
-        id: 1,
-        kind: 'assistant',
-        payload: { role: 'assistant', content: 'answer', reasoning: 'earlier thoughts' },
-        createdAt: 0,
-      },
+      item(1, 1, 'user_message', 'q'),
+      item(2, 1, 'reasoning', 'earlier thoughts'),
+      item(3, 1, 'assistant_message', 'answer'),
     ]);
     render(<Chat />);
     await waitFor(() => expect(screen.getByText('earlier thoughts')).toBeInTheDocument());
   });
 
   it('shows "User cancelled." and drops the cursor when a turn is cancelled', async () => {
-    startChatMock.mockResolvedValue(7);
+    sendChatMock.mockResolvedValue(7);
     render(<Chat />);
     await waitFor(() => expect(screen.getByLabelText('provider profile')).toBeInTheDocument());
 
     fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'cancel me' } });
-    fireEvent.submit(screen.getByRole('button'));
-    await waitFor(() => expect(startChatMock).toHaveBeenCalledTimes(1));
+    fireEvent.submit(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendChatMock).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(cancelChatMock).toHaveBeenCalledWith(7));
@@ -255,5 +274,59 @@ describe('Chat', () => {
     await waitFor(() => expect(screen.getByText('User cancelled.')).toBeInTheDocument());
     expect(document.querySelector('.chat__cursor')).toBeNull();
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+  });
+
+  it('starts the first conversation when none exists', async () => {
+    listConversationsMock.mockResolvedValue([]);
+    render(<Chat />);
+    await waitFor(() => expect(createConversationMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(resumeChatMock).toHaveBeenCalledWith('c2'));
+  });
+
+  it('shows the core estimate against the input budget', async () => {
+    render(<Chat />);
+    await waitFor(() => expect(screen.getByText(/~120 of 1000 input tokens/)).toBeInTheDocument());
+    expect(getContextUsageMock).toHaveBeenCalledWith('p1', 'c1');
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '12');
+  });
+
+  it('returns a refused message to the input box', async () => {
+    sendChatMock.mockResolvedValue(9);
+    render(<Chat />);
+    await waitFor(() => expect(screen.getByLabelText('provider profile')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'too long' } });
+    fireEvent.submit(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendChatMock).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      terminalCallbacks['chat-error']({
+        payload: { entryId: 9, kind: 'guard', error: 'Not sent: too many tokens' },
+      });
+    });
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Not sent'));
+    expect(screen.getByLabelText('chat message')).toHaveValue('too long');
+    expect(screen.queryByText('too long', { selector: '.chat__bubble' })).toBeNull();
+  });
+
+  it('shows endpoint warnings', async () => {
+    render(<Chat />);
+    await waitFor(() => expect(terminalCallbacks['chat-warning']).toBeDefined());
+    await act(async () => {
+      terminalCallbacks['chat-warning']({
+        payload: { entryId: 1, warning: { kind: 'no_usage' }, message: 'No usage reported.' },
+      });
+    });
+    expect(screen.getByText('No usage reported.')).toBeInTheDocument();
+  });
+
+  it('starts a new conversation on request', async () => {
+    render(<Chat />);
+    await waitFor(() => expect(resumeChatMock).toHaveBeenCalledWith('c1'));
+    fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
+    await waitFor(() => expect(createConversationMock).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'fresh' } });
+    fireEvent.submit(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendChatMock).toHaveBeenCalledWith('p1', 'c2', 'fresh'));
   });
 });

@@ -30,7 +30,12 @@ export interface ModelConfig {
   contextWindowSource: CapabilitySource;
   maxOutputTokens: number | null;
   requestTimeoutMs: number;
+  /** Reasoning allowance reserved from the window (PR-12). */
+  reasoningLevel: ReasoningLevel;
 }
+
+/** How much the model may reason; sets the reasoning share of the reply reserve. */
+export type ReasoningLevel = 'off' | 'low' | 'medium' | 'high';
 
 /** Everything needed to connect to an OpenAI-compatible endpoint. */
 export interface ProviderProfile {
@@ -38,7 +43,10 @@ export interface ProviderProfile {
   name: string;
   apiStyle: ApiStyle;
   baseUrl: string;
-  /** A reference to the stored credential, never the key itself. */
+  /**
+   * A pointer into the OS credential store (`keyring:<id>`), never the key
+   * itself. Set the key with `setProfileKey`.
+   */
   credentialReference: string;
   model: ModelConfig;
   capabilities: CapabilityFlags;
@@ -59,6 +67,9 @@ const PROFILES_LIST = 'profiles_list';
 const PROFILES_GET = 'profiles_get';
 const PROFILES_SAVE = 'profiles_save';
 const PROFILES_DELETE = 'profiles_delete';
+const PROFILES_SET_KEY = 'profiles_set_key';
+const PROFILES_HAS_KEY = 'profiles_has_key';
+const PROFILES_WARNINGS = 'profiles_warnings';
 
 async function getSettings<T>(command: string, args: Record<string, unknown>): Promise<T> {
   return invoke<T>(command, args);
@@ -95,6 +106,24 @@ export async function deleteProfile(id: string): Promise<void> {
   await invoke<void>(PROFILES_DELETE, { id });
 }
 
+/**
+ * Store a profile's API key in the OS credential store; an empty key removes
+ * it. The key is never sent back to the frontend.
+ */
+export async function setProfileKey(id: string, apiKey: string): Promise<void> {
+  await invoke<void>(PROFILES_SET_KEY, { id, apiKey });
+}
+
+/** Whether a profile has a stored API key. */
+export async function profileHasKey(id: string): Promise<boolean> {
+  return invoke<boolean>(PROFILES_HAS_KEY, { id });
+}
+
+/** Budget warnings for a profile (window size, missing window, overhead). */
+export async function profileWarnings(profile: ProviderProfile): Promise<string[]> {
+  return invoke<string[]>(PROFILES_WARNINGS, { profile });
+}
+
 /** Build a fresh, empty profile with the given id, mirroring `with_id`. */
 export function createEmptyProfile(id: string): ProviderProfile {
   return {
@@ -109,6 +138,7 @@ export function createEmptyProfile(id: string): ProviderProfile {
       contextWindowSource: 'user_configured',
       maxOutputTokens: null,
       requestTimeoutMs: 30_000,
+      reasoningLevel: 'medium',
     },
     capabilities: {
       hasModelList: false,
@@ -134,20 +164,18 @@ export function validateProfile(profile: ProviderProfile): string {
   return '';
 }
 
-// --- Chat boundary (S3-09 / S3-10) -------------------------------------------
+// --- Chat boundary (Sprint 4: the core owns the conversation) ---------------
 //
-// The chat command emits streamed responses as Tauri *events*, not command
-// returns. Per the ARCH boundary, the frontend never talks to the provider
-// directly; it invokes `chat`/`chat_cancel` and subscribes to the events the
-// core emits.
+// The frontend sends only the new message; the core builds the request from
+// the conversation's ledger, checks it against the input budget (the preflight
+// guard), and streams the reply back as Tauri *events*.
 //
-// Wire-format note: command *arguments and returns* are camelCased by Tauri 2,
-// but event *payloads* are sent verbatim. `chat-event` therefore carries the
-// core's snake_case `NormalizedResponse` (see
-// `crates/catalysta-core/src/conversation/models.rs`), while `chat_resume`'s
-// `Event[]` return is camelCased.
+// Wire-format note: command arguments and returns follow each Rust type's
+// serde names (camelCase for `LedgerItem`, `Conversation`, `ContextUsage`), but
+// the streamed `chat-event` payload is the core's snake_case
+// `NormalizedResponse`, sent verbatim (K-013).
 
-/** A normalized message as it crosses the chat boundary (snake_case role). */
+/** A message as the chat view renders it. */
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
@@ -171,38 +199,92 @@ export interface ChatEventPayload {
   usage: ChatUsage;
 }
 
+/** How full the conversation's context is, computed by the core. */
+export interface ContextUsage {
+  /** Calibrated token estimate of the next request's history. */
+  estimate: number;
+  /** The input budget, or null when the profile has no context window. */
+  inputBudget: number | null;
+  window: number | null;
+}
+
+/** Payload of `chat-started`: the guard passed and the message was recorded. */
+export interface ChatStartedPayload {
+  entryId: number;
+  item: LedgerItem;
+  estimate: number;
+  inputBudget: number;
+}
+
 /** Payload of the terminal `chat-complete` event. */
 export interface ChatCompletePayload {
   entryId: number;
   usage: ChatUsage;
+  context: ContextUsage;
 }
 
 /** Payload of the terminal `chat-error` event. */
 export interface ChatErrorPayload {
   entryId: number;
+  /** `guard` and `budget` mean nothing was sent or recorded. */
+  kind: 'guard' | 'budget' | 'provider' | 'storage' | 'cancelled';
   error: string;
 }
 
-/** A persisted conversation event returned by `chat_resume` (camelCase). */
-export interface ChatEvent {
-  id: number;
-  kind: string;
-  payload: Record<string, unknown>;
+/** Payload of `chat-warning`. */
+export interface ChatWarningPayload {
+  entryId: number;
+  warning: { kind: string };
+  message: string;
+}
+
+/** What a ledger item records. */
+export type LedgerItemKind =
+  | 'user_message'
+  | 'assistant_message'
+  | 'reasoning'
+  | 'system'
+  | 'tool_call'
+  | 'tool_result'
+  | 'usage_report';
+
+/** One immutable item of a conversation's ledger. */
+export interface LedgerItem {
+  id: string;
+  seq: number;
+  conversationId: string;
+  runId: string;
+  turn: number;
+  kind: LedgerItemKind;
+  content: string;
+  tokenEstimate: number;
   createdAt: number;
 }
 
-const CHAT = 'chat';
+/** A conversation. */
+export interface Conversation {
+  id: string;
+  title: string;
+  createdAt: number;
+}
+
+const CHAT_SEND = 'chat_send';
 const CHAT_CANCEL = 'chat_cancel';
 const CHAT_RESUME = 'chat_resume';
+const CONVERSATIONS_LIST = 'conversations_list';
+const CONVERSATION_CREATE = 'conversation_create';
+const CONTEXT_USAGE = 'context_usage';
 
 /**
- * Start a streamed chat through the serialized request pipeline. Returns the
- * assigned queue entry id so the frontend can cancel it.
+ * Send the next user message of a conversation. Returns the queue entry id so
+ * the frontend can cancel it; the turn reports through chat events.
  */
-export async function startChat(profileId: string, messages: ChatMessage[]): Promise<number> {
-  // Reasoning is display-only: send just role and content to the model.
-  const wire = messages.map(({ role, content }) => ({ role, content }));
-  return invoke<number>(CHAT, { profileId, messages: wire });
+export async function sendChat(
+  profileId: string,
+  conversationId: string,
+  text: string,
+): Promise<number> {
+  return invoke<number>(CHAT_SEND, { profileId, conversationId, text });
 }
 
 /** Cancel a queued or in-flight chat request by its queue entry id. */
@@ -210,7 +292,51 @@ export async function cancelChat(entryId: number): Promise<void> {
   await invoke<void>(CHAT_CANCEL, { entryId });
 }
 
-/** Resume a conversation by returning all persisted events. */
-export async function resumeChat(): Promise<ChatEvent[]> {
-  return getSettings<ChatEvent[]>(CHAT_RESUME, {});
+/** A conversation's ledger items, in order. */
+export async function resumeChat(conversationId: string): Promise<LedgerItem[]> {
+  return invoke<LedgerItem[]>(CHAT_RESUME, { conversationId });
+}
+
+/** All conversations, oldest first. */
+export async function listConversations(): Promise<Conversation[]> {
+  return invoke<Conversation[]>(CONVERSATIONS_LIST, {});
+}
+
+/** Start a new conversation. */
+export async function createConversation(title: string): Promise<Conversation> {
+  return invoke<Conversation>(CONVERSATION_CREATE, { title });
+}
+
+/** The context meter's numbers for a conversation under a profile. */
+export async function getContextUsage(
+  profileId: string,
+  conversationId: string,
+): Promise<ContextUsage> {
+  return invoke<ContextUsage>(CONTEXT_USAGE, { profileId, conversationId });
+}
+
+/**
+ * Rebuild the chat view from ledger items. Reasoning is attached to the reply
+ * of the same turn; usage reports and tool items are not shown.
+ */
+export function messagesFromItems(items: LedgerItem[]): ChatMessage[] {
+  const messages: ChatMessage[] = [];
+  let pendingReasoning: { turn: number; text: string } | null = null;
+  for (const item of items) {
+    if (item.kind === 'user_message') {
+      messages.push({ role: 'user', content: item.content });
+    } else if (item.kind === 'reasoning') {
+      pendingReasoning = { turn: item.turn, text: item.content };
+    } else if (item.kind === 'assistant_message') {
+      const reasoning =
+        pendingReasoning && pendingReasoning.turn === item.turn ? pendingReasoning.text : '';
+      pendingReasoning = null;
+      messages.push(
+        reasoning
+          ? { role: 'assistant', content: item.content, reasoning }
+          : { role: 'assistant', content: item.content },
+      );
+    }
+  }
+  return messages;
 }

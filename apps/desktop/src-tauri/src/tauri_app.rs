@@ -18,6 +18,8 @@ use std::path::PathBuf;
 use tauri::{generate_handler, AppHandle, Emitter, Manager, Wry};
 
 use catalysta_core::command::Command;
+use catalysta_core::context::SqliteLedgerStore;
+use catalysta_core::credentials::{self, KeyringCredentialStore};
 use catalysta_core::event::Event;
 use catalysta_core::persistence::EventStore;
 use catalysta_core::persistence_sqlite::SqliteEventStore;
@@ -65,7 +67,45 @@ pub fn run() {
             // against the same SQLite file without conflicting.
             let settings_store =
                 SqliteSettingsStore::open(&db_path).expect("failed to open the settings store");
-            app.manage(SettingsService::new(settings_store));
+            let settings = SettingsService::new(settings_store);
+
+            // Keys live in the OS credential store (DA-5). Move any plain-text
+            // key a pre-Sprint 4 profile still holds into it.
+            let credential_store = KeyringCredentialStore;
+            match settings.list_profiles() {
+                Ok(profiles) => {
+                    for mut profile in profiles {
+                        match credentials::secure_profile(&credential_store, &mut profile) {
+                            Ok(true) => {
+                                if let Err(e) = settings.save_profile(&profile) {
+                                    tracing::error!("failed to save secured profile: {e}");
+                                }
+                            }
+                            Ok(false) => {}
+                            Err(e) => tracing::error!("failed to secure a profile key: {e}"),
+                        }
+                    }
+                }
+                Err(e) => tracing::error!("failed to list profiles: {e}"),
+            }
+            app.manage(credential_store);
+            app.manage(settings);
+
+            // The context ledger (PB-011) shares the database. On first run after
+            // Sprint 4, Sprint 3's chat events are imported into one conversation.
+            let ledger =
+                SqliteLedgerStore::open(&db_path).expect("failed to open the context ledger");
+            match app.state::<SqliteEventStore>().read_all() {
+                Ok(events) => match ledger.import_legacy_events(&events) {
+                    Ok(Some(conversation)) => {
+                        tracing::info!("imported earlier chat into {}", conversation.id)
+                    }
+                    Ok(None) => {}
+                    Err(e) => tracing::error!("failed to import earlier chat: {e}"),
+                },
+                Err(e) => tracing::error!("failed to read events for import: {e}"),
+            }
+            app.manage(ledger);
             // The serialized request pipeline (ARCH-7). One queue instance is
             // shared by every chat command so requests run one at a time.
             app.manage(RequestQueue::new(1024));
@@ -79,9 +119,15 @@ pub fn run() {
             profiles_get,
             profiles_save,
             profiles_delete,
-            crate::chat::chat,
+            profiles_set_key,
+            profiles_has_key,
+            profiles_warnings,
+            crate::chat::chat_send,
             crate::chat::chat_cancel,
             crate::chat::chat_resume,
+            crate::chat::conversations_list,
+            crate::chat::conversation_create,
+            crate::chat::context_usage,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build the Tauri app");
@@ -152,14 +198,61 @@ async fn profiles_get(app: AppHandle, id: String) -> Result<Option<ProviderProfi
 
 /// Insert or update a provider profile by id.
 #[tauri::command]
-async fn profiles_save(app: AppHandle, profile: ProviderProfile) -> Result<(), String> {
+async fn profiles_save(app: AppHandle, mut profile: ProviderProfile) -> Result<(), String> {
+    // A plain key sent as the reference is moved into the credential store.
+    let store = app.state::<KeyringCredentialStore>();
+    credentials::secure_profile(&*store, &mut profile).map_err(|e| e.to_string())?;
     let service = app.state::<SettingsService<SqliteSettingsStore>>();
     service.save_profile(&profile).map_err(|e| e.to_string())
+}
+
+/// Store (or, with an empty key, remove) a profile's API key in the OS
+/// credential store. The key is never returned to the frontend.
+#[tauri::command]
+async fn profiles_set_key(app: AppHandle, id: String, api_key: String) -> Result<(), String> {
+    let service = app.state::<SettingsService<SqliteSettingsStore>>();
+    let mut profile = service
+        .get_profile(&id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("provider profile '{id}' not found"))?;
+    let store = app.state::<KeyringCredentialStore>();
+    credentials::set_profile_key(&*store, &mut profile, api_key.trim())
+        .map_err(|e| e.to_string())?;
+    service.save_profile(&profile).map_err(|e| e.to_string())
+}
+
+/// Whether a profile has a stored API key.
+#[tauri::command]
+async fn profiles_has_key(app: AppHandle, id: String) -> Result<bool, String> {
+    let service = app.state::<SettingsService<SqliteSettingsStore>>();
+    let Some(profile) = service.get_profile(&id).map_err(|e| e.to_string())? else {
+        return Ok(false);
+    };
+    let store = app.state::<KeyringCredentialStore>();
+    credentials::resolve_key(&*store, &profile.credential_reference)
+        .map(|key| key.is_some())
+        .map_err(|e| e.to_string())
+}
+
+/// Budget warnings for a profile (window size, fixed overhead, `CX-8`), or the
+/// reason no budget can be computed.
+#[tauri::command]
+async fn profiles_warnings(profile: ProviderProfile) -> Result<Vec<String>, String> {
+    use catalysta_core::context::{budget, estimate, pipeline};
+    Ok(match pipeline::profile_budget(&profile) {
+        Ok(b) => budget::profile_warnings(&b, estimate::REQUEST_OVERHEAD),
+        Err(e) => vec![e.to_string()],
+    })
 }
 
 /// Delete a provider profile by id.
 #[tauri::command]
 async fn profiles_delete(app: AppHandle, id: String) -> Result<(), String> {
     let service = app.state::<SettingsService<SqliteSettingsStore>>();
-    service.delete_profile(&id).map_err(|e| e.to_string())
+    service.delete_profile(&id).map_err(|e| e.to_string())?;
+    let store = app.state::<KeyringCredentialStore>();
+    use catalysta_core::credentials::CredentialStore;
+    store
+        .delete(&credentials::reference_for_profile(&id))
+        .map_err(|e| e.to_string())
 }

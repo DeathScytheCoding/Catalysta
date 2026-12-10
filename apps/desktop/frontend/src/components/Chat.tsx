@@ -6,15 +6,21 @@
 // streamed payloads and forwards user actions.
 //
 // Contract (see `docs/MASTER-SPEC.md` §3):
-//   * `startChat(profileId, messages)` runs through the serialized request
-//     pipeline (ARCH-7) and returns a queue entry id.
+//   * The core owns the conversation (ARCH-2). `sendChat(profileId,
+//     conversationId, text)` sends only the new message; the core builds the
+//     request from the ledger, runs the preflight guard, and returns a queue
+//     entry id. A guard refusal (`chat-error` with kind `guard`/`budget`) means
+//     nothing was sent or recorded, so the message goes back to the input box.
 //   * `listen("chat-event", ...)` receives streamed `NormalizedResponse`
 //     payloads with full accumulated content after each token batch.
 //   * `listen("chat-complete", ...)` / `listen("chat-error", ...)` /
 //     `listen("chat-cancelled", ...)` tell the UI when the stream ends so it can
 //     finalize the last assistant message.
 //   * `cancelChat(entryId)` flags the in-flight request so the stream stops.
-//   * `resumeChat()` returns persisted events the UI reconstructs from.
+//   * `resumeChat(conversationId)` returns ledger items the UI renders from.
+//   * The context meter shows the core's calibrated estimate of the next
+//     request against the input budget (`getContextUsage`, `chat-complete`).
+//   * `chat-warning` reports missing usage or suspected server truncation.
 //
 // Steering (S3-07): the request pipeline is strictly serialized, so a message
 // submitted while a turn is streaming is enqueued and runs at the next boundary
@@ -29,15 +35,20 @@ import './Chat.css';
 import {
   type ChatCompletePayload,
   type ChatErrorPayload,
-  type ChatEvent as PersistedChatEvent,
   type ChatEventPayload,
   type ChatMessage,
   type ChatUsage,
+  type ChatWarningPayload,
+  type ContextUsage,
   cancelChat,
+  createConversation,
+  getContextUsage,
+  listConversations,
   listProfiles,
   loadAppSettings,
+  messagesFromItems,
   resumeChat,
-  startChat,
+  sendChat,
 } from '../settings';
 
 export interface Profile {
@@ -48,26 +59,15 @@ export interface Profile {
 
 type ChatStatus = 'idle' | 'streaming' | 'error' | 'cancelled';
 
-/** Rebuild a conversation from persisted `user` and `assistant` events. */
-function reconstructMessages(events: PersistedChatEvent[]): ChatMessage[] {
-  const messages: ChatMessage[] = [];
-  for (const event of events) {
-    if (event.kind !== 'assistant' && event.kind !== 'user') {
-      continue;
-    }
-    const role = (event.payload.role ?? event.kind) as ChatMessage['role'];
-    const content = (event.payload.content ?? '') as string;
-    const reasoning = typeof event.payload.reasoning === 'string' ? event.payload.reasoning : '';
-    messages.push(reasoning ? { role, content, reasoning } : { role, content });
-  }
-  return messages;
-}
-
-function formatUsage(usage: ChatUsage | null | undefined): string {
-  const tokens = usage?.total_tokens ?? 0;
-  const prompt = usage?.prompt_tokens ?? 0;
-  const completion = usage?.completion_tokens ?? 0;
-  return `${tokens} tokens · in ${prompt} / out ${completion}`;
+function formatContext(context: ContextUsage, usage: ChatUsage | null): string {
+  const budget =
+    context.inputBudget !== null
+      ? `~${context.estimate} of ${context.inputBudget} input tokens`
+      : `~${context.estimate} tokens · no context window set`;
+  const last = usage
+    ? ` · last reply: in ${usage.prompt_tokens} / out ${usage.completion_tokens}`
+    : '';
+  return `${budget}${last}`;
 }
 
 /**
@@ -156,6 +156,9 @@ function Chat(): JSX.Element {
   const [status, setStatus] = useState<ChatStatus>('idle');
   const [error, setError] = useState('');
   const [usage, setUsage] = useState<ChatUsage | null>(null);
+  const [context, setContext] = useState<ContextUsage | null>(null);
+  const [warning, setWarning] = useState('');
+  const [conversationId, setConversationId] = useState('');
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
@@ -181,6 +184,8 @@ function Chat(): JSX.Element {
   const liveIndexRef = useRef<number | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
+  // The text of the turn in flight, restored to the input if the guard refuses it.
+  const pendingTextRef = useRef('');
 
   // Keep the newest content in view unless the user scrolled up to read.
   const listRef = useRef<HTMLOListElement | null>(null);
@@ -223,10 +228,15 @@ function Chat(): JSX.Element {
           selectedId && list.some((p) => p.id === selectedId) ? selectedId : (list[0]?.id ?? ''),
         );
 
-        const resumed = await resumeChat();
+        // Resume the most recent conversation, or start the first one.
+        const conversations = await listConversations();
+        const current =
+          conversations[conversations.length - 1] ?? (await createConversation('Conversation'));
+        setConversationId(current.id);
+        const resumed = await resumeChat(current.id);
         setLiveIndex(null);
         setCancelledAfter(null);
-        setMessages(reconstructMessages(resumed));
+        setMessages(messagesFromItems(resumed));
         setStatusMsg('');
       } catch (err) {
         setError(String(err instanceof Error ? err.message : err));
@@ -265,6 +275,7 @@ function Chat(): JSX.Element {
         return;
       }
       setUsage(payload.usage);
+      setContext(payload.context);
       activeEntryIdRef.current = null;
       if (statusRef.current === 'streaming') {
         setStatus('idle');
@@ -282,6 +293,19 @@ function Chat(): JSX.Element {
       setStatus('error');
       setStatusMsg('');
       setError(payload.error || 'Streaming failed.');
+      if (payload.kind === 'guard' || payload.kind === 'budget') {
+        // Nothing was sent or recorded: take the message back out of the view
+        // and return its text to the input box.
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          return last && last.role === 'user' ? prev.slice(0, -1) : prev;
+        });
+        setInput((current) => current || pendingTextRef.current);
+      }
+    };
+
+    const onWarning = (event: Event<ChatWarningPayload>) => {
+      setWarning(event.payload.message);
     };
 
     // Terminal: stream was cancelled. Distinct from failure so the UI shows a
@@ -303,6 +327,7 @@ function Chat(): JSX.Element {
     track(listen<ChatCompletePayload>('chat-complete', onComplete));
     track(listen<ChatErrorPayload>('chat-error', onError));
     track(listen<{ entryId: number }>('chat-cancelled', onCancelled));
+    track(listen<ChatWarningPayload>('chat-warning', onWarning));
 
     return () => {
       disposed = true;
@@ -342,12 +367,14 @@ function Chat(): JSX.Element {
     const userMessage: ChatMessage = { role: 'user', content: trimmed };
     const history = [...messages, userMessage];
     liveIndexRef.current = history.length;
+    pendingTextRef.current = trimmed;
     setCancelledAfter(null);
+    setWarning('');
     stickToBottomRef.current = true;
     setMessages(history);
 
     try {
-      const entryId = await startChat(profileId, history);
+      const entryId = await sendChat(profileId, conversationId, trimmed);
       activeEntryIdRef.current = entryId;
     } catch (err) {
       activeEntryIdRef.current = null;
@@ -355,7 +382,7 @@ function Chat(): JSX.Element {
       setStatusMsg('');
       setError(String(err instanceof Error ? err.message : err));
     }
-  }, [input, profiles, messages]);
+  }, [input, profiles, messages, selectedProfileId, conversationId]);
 
   const onSendQueued = useCallback(async () => {
     const queued = queuedMessageRef.current;
@@ -376,12 +403,13 @@ function Chat(): JSX.Element {
     const userMessage: ChatMessage = { role: 'user', content: queued };
     const history = [...messages, userMessage];
     liveIndexRef.current = history.length;
+    pendingTextRef.current = queued;
     setCancelledAfter(null);
     stickToBottomRef.current = true;
     setMessages(history);
 
     try {
-      const entryId = await startChat(profileId, history);
+      const entryId = await sendChat(profileId, conversationId, queued);
       activeEntryIdRef.current = entryId;
     } catch (err) {
       activeEntryIdRef.current = null;
@@ -389,7 +417,46 @@ function Chat(): JSX.Element {
       setStatusMsg('');
       setError(String(err instanceof Error ? err.message : err));
     }
-  }, [messages, profiles, selectedProfileId]);
+  }, [messages, profiles, selectedProfileId, conversationId]);
+
+  // Refresh the meter when the profile or conversation changes.
+  useEffect(() => {
+    if (!selectedProfileId || !conversationId) {
+      setContext(null);
+      return;
+    }
+    let stale = false;
+    getContextUsage(selectedProfileId, conversationId)
+      .then((next) => {
+        if (!stale) {
+          setContext(next);
+        }
+      })
+      .catch(() => {
+        if (!stale) {
+          setContext(null);
+        }
+      });
+    return () => {
+      stale = true;
+    };
+  }, [selectedProfileId, conversationId]);
+
+  const onNewConversation = useCallback(async () => {
+    try {
+      const created = await createConversation('Conversation');
+      setConversationId(created.id);
+      setMessages([]);
+      setUsage(null);
+      setWarning('');
+      setError('');
+      setStatus('idle');
+      setLiveIndex(null);
+      setCancelledAfter(null);
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err));
+    }
+  }, []);
 
   const onCancel = useCallback(async () => {
     // Leave the active entry id in place: the core answers with a terminal
@@ -409,11 +476,9 @@ function Chat(): JSX.Element {
     }
   }, []);
 
-  const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? null;
-  const contextWindow = selectedProfile?.model.contextWindow ?? null;
   const usagePercent =
-    usage && contextWindow && contextWindow > 0
-      ? Math.min(100, (usage.total_tokens / contextWindow) * 100)
+    context && context.inputBudget && context.inputBudget > 0
+      ? Math.min(100, (context.estimate / context.inputBudget) * 100)
       : 0;
 
   return (
@@ -436,12 +501,25 @@ function Chat(): JSX.Element {
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            className="button"
+            onClick={() => void onNewConversation()}
+            disabled={status === 'streaming'}
+          >
+            New conversation
+          </button>
         </div>
       </header>
 
       {error !== '' && (
         <p className="status status--error" role="alert">
           {error}
+        </p>
+      )}
+      {warning !== '' && (
+        <p className="status status--warning" role="status">
+          {warning}
         </p>
       )}
       {statusMsg !== '' && (
@@ -521,7 +599,7 @@ function Chat(): JSX.Element {
         )}
       </ol>
 
-      {usage && (
+      {context && (
         <div className="chat__context" aria-label="context usage">
           <div
             className="chat__context__bar"
@@ -532,10 +610,7 @@ function Chat(): JSX.Element {
           >
             <div className="chat__context__fill" style={{ width: `${usagePercent}%` }} />
           </div>
-          <span className="chat__context__label">
-            {formatUsage(usage)}
-            {contextWindow ? ` · ${contextWindow} token window` : ''}
-          </span>
+          <span className="chat__context__label">{formatContext(context, usage)}</span>
         </div>
       )}
 

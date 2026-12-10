@@ -5,12 +5,16 @@ import {
   CapabilityFlags,
   CapabilitySource,
   ProviderProfile,
+  ReasoningLevel,
   createEmptyProfile,
   deleteProfile,
   listProfiles,
   loadAppSettings,
+  profileHasKey,
+  profileWarnings,
   saveAppSettings,
   saveProfile,
+  setProfileKey,
   validateProfile,
 } from '../settings';
 
@@ -47,6 +51,11 @@ function ProviderSettings(): JSX.Element {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // A newly typed API key; it goes to the OS credential store on save and is
+  // never read back (DA-5).
+  const [apiKey, setApiKey] = useState('');
+  const [hasKey, setHasKey] = useState(false);
+  const [warnings, setWarnings] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -66,13 +75,20 @@ function ProviderSettings(): JSX.Element {
   const beginEdit = useCallback((profile: ProviderProfile) => {
     setView('edit');
     setEditing(profile);
+    setApiKey('');
+    setHasKey(false);
     setStatus('');
     setError('');
+    profileHasKey(profile.id)
+      .then(setHasKey)
+      .catch(() => setHasKey(false));
   }, []);
 
   const beginNew = useCallback(() => {
     setView('edit');
     setEditing(createEmptyProfile(`profile-${Date.now()}`));
+    setApiKey('');
+    setHasKey(false);
     setStatus('');
     setError('');
   }, []);
@@ -101,6 +117,40 @@ function ProviderSettings(): JSX.Element {
     [],
   );
 
+  // Budget warnings (missing or small window, CX-8) for the profile being edited.
+  useEffect(() => {
+    if (view !== 'edit') {
+      setWarnings([]);
+      return;
+    }
+    let stale = false;
+    profileWarnings(editing)
+      .then((next) => {
+        if (!stale) {
+          setWarnings(next);
+        }
+      })
+      .catch(() => {
+        if (!stale) {
+          setWarnings([]);
+        }
+      });
+    return () => {
+      stale = true;
+    };
+  }, [view, editing]);
+
+  const removeKey = useCallback(async () => {
+    try {
+      await setProfileKey(editing.id, '');
+      setHasKey(false);
+      setEditing((prev) => ({ ...prev, credentialReference: '' }));
+      setStatus('API key removed');
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err));
+    }
+  }, [editing.id]);
+
   const persist = useCallback(async () => {
     const validationError = validateProfile(editing);
     if (validationError !== '') {
@@ -112,6 +162,10 @@ function ProviderSettings(): JSX.Element {
     setStatus('');
     try {
       await saveProfile(editing);
+      if (apiKey.trim() !== '') {
+        await setProfileKey(editing.id, apiKey.trim());
+        setApiKey('');
+      }
       setStatus('Profile saved');
       await load();
       setView('list');
@@ -120,7 +174,7 @@ function ProviderSettings(): JSX.Element {
     } finally {
       setSaving(false);
     }
-  }, [editing, load]);
+  }, [editing, apiKey, load]);
 
   const selectProfile = useCallback(
     async (id: string) => {
@@ -195,6 +249,11 @@ function ProviderSettings(): JSX.Element {
           onUpdateCapabilities={updateCapabilities}
           onPersist={persist}
           onCancel={cancelEdit}
+          apiKey={apiKey}
+          hasKey={hasKey}
+          onApiKeyChange={setApiKey}
+          onRemoveKey={removeKey}
+          warnings={warnings}
         />
       )}
     </section>
@@ -264,7 +323,19 @@ interface ProfileEditorProps {
   onUpdateCapabilities: (patch: Partial<CapabilityFlags>) => void;
   onPersist: () => Promise<void>;
   onCancel: () => void;
+  apiKey: string;
+  hasKey: boolean;
+  onApiKeyChange: (next: string) => void;
+  onRemoveKey: () => Promise<void>;
+  warnings: string[];
 }
+
+const REASONING_LEVELS: { value: ReasoningLevel; label: string }[] = [
+  { value: 'off', label: 'Off (no reasoning allowance)' },
+  { value: 'low', label: 'Low (512 tokens reserved)' },
+  { value: 'medium', label: 'Medium (2,048 tokens reserved)' },
+  { value: 'high', label: 'High (8,192 tokens reserved)' },
+];
 
 function ProfileEditor({
   profile,
@@ -274,6 +345,11 @@ function ProfileEditor({
   onUpdateCapabilities,
   onPersist,
   onCancel,
+  apiKey,
+  hasKey,
+  onApiKeyChange,
+  onRemoveKey,
+  warnings,
 }: ProfileEditorProps): JSX.Element {
   const capabilities: { key: keyof CapabilityFlags; label: string }[] = [
     { key: 'hasModelList', label: 'Model list' },
@@ -339,6 +415,30 @@ function ProfileEditor({
             <code>lmstudio-ai/llama-3</code>. This is the model identifier, not an endpoint.
           </span>
         </div>
+
+        <div className="field">
+          <label htmlFor="profile-api-key">API key (optional)</label>
+          <input
+            id="profile-api-key"
+            type="password"
+            autoComplete="off"
+            value={apiKey}
+            aria-label="API key"
+            placeholder={
+              hasKey ? 'A key is stored; type to replace it' : 'Not needed for local servers'
+            }
+            onChange={(e) => onApiKeyChange(e.target.value)}
+          />
+          <span className="field__hint">
+            Stored in the Windows Credential Manager, never in Catalysta&apos;s database, and never
+            shown again.
+          </span>
+          {hasKey && (
+            <button type="button" className="button" onClick={() => void onRemoveKey()}>
+              Remove stored key
+            </button>
+          )}
+        </div>
       </section>
 
       <div className="field">
@@ -388,6 +488,34 @@ function ProfileEditor({
           }}
         />
       </div>
+
+      <div className="field">
+        <label htmlFor="profile-reasoning">Reasoning level</label>
+        <select
+          id="profile-reasoning"
+          aria-label="reasoning level"
+          value={profile.model.reasoningLevel ?? 'medium'}
+          onChange={(e) => onUpdateModel({ reasoningLevel: e.target.value as ReasoningLevel })}
+        >
+          {REASONING_LEVELS.map((level) => (
+            <option key={level.value} value={level.value}>
+              {level.label}
+            </option>
+          ))}
+        </select>
+        <span className="field__hint">
+          Tokens kept free for the model&apos;s thinking. Catalysta never sends a request that would
+          not fit the context window with this much room left for the reply.
+        </span>
+      </div>
+
+      {warnings.length > 0 && (
+        <ul className="status status--warning" aria-label="budget warnings">
+          {warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      )}
 
       <div className="field field--capabilities">
         <span>Discovered capabilities</span>

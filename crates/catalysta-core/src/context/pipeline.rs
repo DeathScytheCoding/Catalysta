@@ -1,0 +1,680 @@
+//! One chat turn through the request pipeline (`ARCH-7`, `CX-8`).
+//!
+//! [`run_turn`] is the only path from a user message to a model request:
+//!
+//! 1. wait for the turn's own queue entry to reach the in-flight slot;
+//! 2. compute the budget, then the view of the ledger plus the new message;
+//! 3. **preflight guard:** if `estimate > InputBudget`, stop. Nothing is sent and
+//!    nothing is appended, so the conversation stays usable;
+//! 4. append the user message and send the request with `max_tokens = R` and a
+//!    request for streamed usage;
+//! 5. append the reply, its reasoning, and the usage report; drop the reasoning
+//!    from later views (`PR-7`); fold the usage into calibration (`PR-10`) and
+//!    warn about missing usage or suspected truncation (`PR-11`).
+//!
+//! The escalation ladder (truncation, folding, compaction) has no rungs until
+//! Sprints 6–7, so a guard failure aborts the turn with an actionable error.
+
+use serde::Serialize;
+
+use super::budget::{self, Budget, BudgetError};
+use super::calibration::{Calibration, CalibrationStore, UsageObservation};
+use super::store::{next_turn, LedgerStore};
+use super::view;
+use super::{estimate, new_id, ItemKind, LedgerItem, NewItem, OperationKind};
+use crate::conversation::NormalizedResponse;
+use crate::provider::errors::ProviderError;
+use crate::provider::traits::{ChatOptions, Provider};
+use crate::request_queue::{CancellationHandle, QueueEntryId, RequestQueue};
+use crate::settings::ProviderProfile;
+
+/// Who decided the reasoning drop, as recorded on the operation.
+pub const REASONING_DROP_DECIDER: &str = "harness:PR-7";
+
+/// What a turn needs.
+pub struct TurnDeps<'a> {
+    pub ledger: &'a dyn LedgerStore,
+    pub calibration: &'a dyn CalibrationStore,
+    pub queue: &'a RequestQueue,
+    pub provider: &'a dyn Provider,
+    pub profile: &'a ProviderProfile,
+}
+
+/// Progress reported while a turn runs.
+#[derive(Clone, Debug)]
+pub enum TurnEvent {
+    /// The guard passed and the user message was recorded.
+    Started {
+        user_item: LedgerItem,
+        estimate: u32,
+        budget: Budget,
+    },
+    /// A streamed snapshot of the reply.
+    Delta(NormalizedResponse),
+    /// Something the user should know about the endpoint.
+    Warning(TurnWarning),
+}
+
+/// A non-fatal finding about the endpoint.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TurnWarning {
+    /// The response carried no usage; the guard uses the uncalibrated estimate.
+    NoUsage,
+    /// The endpoint rejected `stream_options`; usage is no longer requested.
+    UsageOptionRejected,
+    /// Reported prompt tokens are far below the estimate (`PR-11`).
+    SuspectedTruncation { reported: u32, estimated: u32 },
+}
+
+impl TurnWarning {
+    /// A sentence for the user.
+    pub fn message(&self) -> String {
+        match self {
+            TurnWarning::NoUsage => "The model server did not report token usage, so Catalysta \
+                cannot calibrate its estimates and is relying on its safety margin."
+                .to_string(),
+            TurnWarning::UsageOptionRejected => "The model server rejected the request for \
+                streamed usage; Catalysta will stop asking for it."
+                .to_string(),
+            TurnWarning::SuspectedTruncation {
+                reported,
+                estimated,
+            } => format!(
+                "The server counted {reported} prompt tokens where about {estimated} were sent. It \
+                 may be truncating or shifting the context; check its context-length setting \
+                 (for example LM Studio's context length or llama.cpp's --ctx-size) and disable \
+                 context shifting."
+            ),
+        }
+    }
+}
+
+/// The guard refused a request (`CX-8`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardRefusal {
+    pub estimate: u32,
+    pub input_budget: u32,
+    pub window: u32,
+    pub reserve: u32,
+}
+
+impl std::fmt::Display for GuardRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Not sent: this request needs about {} tokens, but the input budget is {} \
+             ({}-token window, {} reserved for the reply, 10% safety margin). Start a new \
+             conversation, send a shorter message, or lower the reply reserve. Automatic \
+             shrinking of long conversations arrives in a later sprint.",
+            self.estimate, self.input_budget, self.window, self.reserve
+        )
+    }
+}
+
+/// Why a turn did not complete.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TurnError {
+    /// Cancelled while waiting or streaming.
+    Cancelled,
+    /// No budget could be computed for the profile.
+    Budget(BudgetError),
+    /// The guard refused the request; nothing was sent.
+    Guard(GuardRefusal),
+    /// The provider failed.
+    Provider(ProviderError),
+    /// The ledger or calibration store failed.
+    Storage(String),
+}
+
+impl std::fmt::Display for TurnError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TurnError::Cancelled => write!(f, "cancelled"),
+            TurnError::Budget(e) => write!(f, "{e}"),
+            TurnError::Guard(e) => write!(f, "{e}"),
+            TurnError::Provider(e) => write!(f, "{e}"),
+            TurnError::Storage(e) => write!(f, "storage error: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for TurnError {}
+
+fn storage(e: anyhow::Error) -> TurnError {
+    TurnError::Storage(e.to_string())
+}
+
+/// A finished turn.
+#[derive(Clone, Debug)]
+pub struct TurnOutcome {
+    pub response: NormalizedResponse,
+    /// Items appended by the turn, in order (user message first).
+    pub items: Vec<LedgerItem>,
+    /// The conversation's context usage after the turn.
+    pub usage: ContextUsage,
+}
+
+/// How full a conversation's context is, for the context meter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextUsage {
+    /// Calibrated estimate of the current view as a request.
+    pub estimate: u32,
+    /// The input budget, if the profile has a window.
+    pub input_budget: Option<u32>,
+    /// The context window, if known.
+    pub window: Option<u32>,
+}
+
+/// The profile's budget.
+pub fn profile_budget(profile: &ProviderProfile) -> Result<Budget, BudgetError> {
+    budget::compute(
+        profile.model.context_window,
+        profile.model.max_output_tokens,
+        profile.model.reasoning_level,
+        budget::DEFAULT_SAFETY_MARGIN,
+    )
+}
+
+/// The calibrated estimate of the conversation's current view.
+pub fn context_usage(
+    ledger: &dyn LedgerStore,
+    calibration: &dyn CalibrationStore,
+    profile: &ProviderProfile,
+    conversation_id: &str,
+) -> anyhow::Result<ContextUsage> {
+    let items = ledger.items(conversation_id)?;
+    let operations = ledger.operations(conversation_id)?;
+    let view = view::compute(&items, &operations);
+    let raw = view::raw_estimate(&view::sent_items(&view));
+    let calibration = calibration.load_calibration(&profile.id)?;
+    let budget = profile_budget(profile).ok();
+    Ok(ContextUsage {
+        estimate: calibration.apply(raw),
+        input_budget: budget.map(|b| b.input_budget),
+        window: budget.map(|b| b.window),
+    })
+}
+
+/// The guard's check: the calibrated estimate of the current view plus the new
+/// message, against the input budget.
+pub fn preflight(
+    items: &[LedgerItem],
+    operations: &[super::ContextOperation],
+    new_message_tokens: u32,
+    calibration: &Calibration,
+    budget: &Budget,
+) -> Result<(u32, u32), GuardRefusal> {
+    let view = view::compute(items, operations);
+    let raw = view::raw_estimate(&view::sent_items(&view)) + new_message_tokens;
+    let estimate = calibration.apply(raw);
+    if estimate > budget.input_budget {
+        return Err(GuardRefusal {
+            estimate,
+            input_budget: budget.input_budget,
+            window: budget.window,
+            reserve: budget.reserve,
+        });
+    }
+    Ok((raw, estimate))
+}
+
+/// Releases the queue's in-flight slot however the turn ends.
+struct InFlight<'a>(&'a RequestQueue);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.end_in_flight();
+    }
+}
+
+/// Run one chat turn. See the module documentation for the steps.
+///
+/// `entry_id` and `cancel` come from enqueuing the turn on `deps.queue`.
+pub fn run_turn(
+    deps: &TurnDeps<'_>,
+    conversation_id: &str,
+    text: &str,
+    entry_id: QueueEntryId,
+    cancel: CancellationHandle,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<TurnOutcome, TurnError> {
+    if deps.queue.wait_for_turn(entry_id).is_err() {
+        return Err(TurnError::Cancelled);
+    }
+    let _slot = InFlight(deps.queue);
+    if cancel.is_cancelled() {
+        return Err(TurnError::Cancelled);
+    }
+
+    let budget = profile_budget(deps.profile).map_err(TurnError::Budget)?;
+    let mut calibration = deps
+        .calibration
+        .load_calibration(&deps.profile.id)
+        .map_err(storage)?;
+    let items = deps.ledger.items(conversation_id).map_err(storage)?;
+    let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+
+    let turn = next_turn(&items);
+    let run_id = new_id("run");
+    let user = NewItem::new(conversation_id, &run_id, turn, ItemKind::UserMessage, text);
+    let (raw_estimate, estimate) = preflight(
+        &items,
+        &operations,
+        user.token_estimate,
+        &calibration,
+        &budget,
+    )
+    .map_err(|refusal| {
+        tracing::info!(
+            estimate = refusal.estimate,
+            input_budget = refusal.input_budget,
+            "preflight guard refused a request"
+        );
+        TurnError::Guard(refusal)
+    })?;
+
+    let user_item = deps.ledger.append_item(user).map_err(storage)?;
+    let mut appended = vec![user_item.clone()];
+    on_event(TurnEvent::Started {
+        user_item,
+        estimate,
+        budget,
+    });
+
+    let items = deps.ledger.items(conversation_id).map_err(storage)?;
+    let view = view::compute(&items, &operations);
+    let messages = view::to_messages(&view::sent_items(&view));
+    let options = ChatOptions {
+        max_tokens: Some(budget.reserve),
+        include_usage: !calibration.usage_option_rejected,
+    };
+    let result =
+        deps.provider
+            .chat_with_options(messages, &options, Some(cancel.clone()), &mut |delta| {
+                on_event(TurnEvent::Delta(delta));
+                Ok(())
+            });
+
+    if deps.provider.usage_option_rejected() && !calibration.usage_option_rejected {
+        calibration.usage_option_rejected = true;
+        on_event(TurnEvent::Warning(TurnWarning::UsageOptionRejected));
+    }
+
+    let response = match result {
+        Ok(response) => response,
+        Err(e) => {
+            // Usage-option state may have changed even on failure.
+            let _ = deps
+                .calibration
+                .save_calibration(&deps.profile.id, &calibration);
+            if cancel.is_cancelled() {
+                return Err(TurnError::Cancelled);
+            }
+            if let ProviderError::ContextOverflow(message) = &e {
+                // The guard should make this impossible: record it as a defect.
+                tracing::error!(
+                    target: "catalysta::defect",
+                    estimate,
+                    input_budget = budget.input_budget,
+                    "server reported a context overflow after the guard passed: {message}"
+                );
+            }
+            return Err(TurnError::Provider(e));
+        }
+    };
+
+    let mut append = |kind: ItemKind, content: String| -> Result<LedgerItem, TurnError> {
+        let item = deps
+            .ledger
+            .append_item(NewItem::new(conversation_id, &run_id, turn, kind, content))
+            .map_err(storage)?;
+        appended.push(item.clone());
+        Ok(item)
+    };
+    let reasoning = if response.reasoning.is_empty() {
+        None
+    } else {
+        Some(append(ItemKind::Reasoning, response.reasoning.clone())?)
+    };
+    append(ItemKind::AssistantMessage, response.message.content.clone())?;
+    if !response.tool_calls.is_empty() {
+        append(
+            ItemKind::ToolCall,
+            serde_json::to_string(&response.tool_calls).map_err(|e| storage(e.into()))?,
+        )?;
+    }
+    let reported = response
+        .usage_reported
+        .then_some(response.usage.prompt_tokens);
+    append(
+        ItemKind::UsageReport,
+        serde_json::json!({
+            "reported": response.usage_reported,
+            "prompt_tokens": response.usage.prompt_tokens,
+            "completion_tokens": response.usage.completion_tokens,
+            "total_tokens": response.usage.total_tokens,
+            "raw_estimate": raw_estimate,
+            "estimate": estimate,
+        })
+        .to_string(),
+    )?;
+
+    if let Some(reasoning) = reasoning {
+        deps.ledger
+            .append_operation(
+                conversation_id,
+                OperationKind::Drop,
+                &[reasoning.id],
+                "reasoning is excluded from the working context once its turn completes",
+                REASONING_DROP_DECIDER,
+            )
+            .map_err(storage)?;
+    }
+
+    match calibration.observe(raw_estimate, reported) {
+        UsageObservation::Recorded { .. } => {}
+        UsageObservation::NoUsage => on_event(TurnEvent::Warning(TurnWarning::NoUsage)),
+        UsageObservation::SuspectedTruncation {
+            reported,
+            estimated,
+        } => on_event(TurnEvent::Warning(TurnWarning::SuspectedTruncation {
+            reported,
+            estimated,
+        })),
+    }
+    deps.calibration
+        .save_calibration(&deps.profile.id, &calibration)
+        .map_err(storage)?;
+
+    let usage = context_usage(deps.ledger, deps.calibration, deps.profile, conversation_id)
+        .map_err(storage)?;
+    Ok(TurnOutcome {
+        response,
+        items: appended,
+        usage,
+    })
+}
+
+/// Raw token estimate of a message, for callers that check before enqueuing.
+pub fn message_tokens(text: &str) -> u32 {
+    estimate::item_tokens(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::calibration::Calibration;
+    use crate::context::MemoryLedgerStore;
+    use crate::conversation::{Message, Usage};
+    use crate::provider::capabilities::ModelCapabilities;
+    use crate::provider::openai::{ModelInfo, ProviderConnectivity};
+    use crate::request_queue::Priority;
+    use std::sync::Mutex;
+
+    /// A provider that records what it was sent and answers from a script.
+    #[derive(Debug, Default)]
+    struct ScriptedProvider {
+        sent: Mutex<Vec<(Vec<Message>, ChatOptions)>>,
+        reply: String,
+        reasoning: String,
+        usage: Option<u32>,
+        fail: Option<ProviderError>,
+    }
+
+    impl Provider for ScriptedProvider {
+        fn id(&self) -> &str {
+            "scripted"
+        }
+        fn display_name(&self) -> &str {
+            "Scripted"
+        }
+        fn check_connectivity(&self) -> ProviderConnectivity {
+            ProviderConnectivity::Connected {
+                message: String::new(),
+            }
+        }
+        fn discover_models(&self) -> Vec<ModelInfo> {
+            Vec::new()
+        }
+        fn probe_capabilities(&self) -> ModelCapabilities {
+            ModelCapabilities::unknown()
+        }
+        fn chat(
+            &self,
+            messages: Vec<Message>,
+            cancel: Option<CancellationHandle>,
+            on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
+        ) -> Result<NormalizedResponse, ProviderError> {
+            self.chat_with_options(messages, &ChatOptions::default(), cancel, on_event)
+        }
+        fn chat_with_options(
+            &self,
+            messages: Vec<Message>,
+            options: &ChatOptions,
+            _cancel: Option<CancellationHandle>,
+            on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
+        ) -> Result<NormalizedResponse, ProviderError> {
+            self.sent.lock().unwrap().push((messages, options.clone()));
+            if let Some(error) = &self.fail {
+                return Err(error.clone());
+            }
+            let mut response = NormalizedResponse::text(self.reply.clone());
+            response.reasoning = self.reasoning.clone();
+            if let Some(prompt) = self.usage {
+                response.usage = Usage {
+                    prompt_tokens: prompt,
+                    completion_tokens: 5,
+                    total_tokens: prompt + 5,
+                };
+                response.usage_reported = true;
+            }
+            on_event(response.clone())?;
+            Ok(response)
+        }
+    }
+
+    fn profile(window: Option<u32>) -> ProviderProfile {
+        let mut profile = ProviderProfile::with_id("p");
+        profile.model.context_window = window;
+        profile.model.max_output_tokens = Some(256);
+        profile.model.reasoning_level = budget::ReasoningLevel::Off;
+        profile
+    }
+
+    fn send(
+        deps: &TurnDeps<'_>,
+        conversation: &str,
+        text: &str,
+    ) -> (Result<TurnOutcome, TurnError>, Vec<TurnEvent>) {
+        let (entry, _) = deps.queue.enqueue(Priority::Foreground, "t").unwrap();
+        let mut events = Vec::new();
+        let result = run_turn(deps, conversation, text, entry.id, entry.cancel, &mut |e| {
+            events.push(e)
+        });
+        (result, events)
+    }
+
+    #[test]
+    fn a_turn_records_both_sides_and_drops_reasoning_from_the_next_request() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "answer".into(),
+            reasoning: "let me think".into(),
+            usage: Some(40),
+            ..Default::default()
+        };
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let (first, _) = send(&deps, &conversation.id, "question one");
+        let first = first.unwrap();
+        let kinds: Vec<ItemKind> = first.items.iter().map(|i| i.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ItemKind::UserMessage,
+                ItemKind::Reasoning,
+                ItemKind::AssistantMessage,
+                ItemKind::UsageReport
+            ]
+        );
+        send(&deps, &conversation.id, "question two").0.unwrap();
+
+        let sent = provider.sent.lock().unwrap();
+        assert_eq!(
+            sent[1].0,
+            vec![
+                Message::user("question one"),
+                Message::assistant("answer"),
+                Message::user("question two"),
+            ],
+            "reasoning stays in the ledger but not in the next request"
+        );
+        assert_eq!(sent[1].1.max_tokens, Some(256));
+        assert!(sent[1].1.include_usage);
+        assert_eq!(queue.in_flight(), 0, "the slot is released");
+        assert_eq!(ledger.load_calibration("p").unwrap().samples, 2);
+    }
+
+    #[test]
+    fn the_guard_refuses_without_sending_or_recording() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider::default();
+        let mut profile = profile(Some(1_024));
+        profile.model.max_output_tokens = Some(512);
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let long = "word ".repeat(2_000);
+        let (result, events) = send(&deps, &conversation.id, &long);
+        let Err(TurnError::Guard(refusal)) = result else {
+            panic!("expected a guard refusal, got {result:?}");
+        };
+        assert!(refusal.estimate > refusal.input_budget);
+        assert!(refusal.to_string().contains("Not sent"));
+        assert!(events.is_empty());
+        assert!(provider.sent.lock().unwrap().is_empty(), "nothing was sent");
+        assert!(ledger.items(&conversation.id).unwrap().is_empty());
+        assert_eq!(queue.in_flight(), 0);
+    }
+
+    #[test]
+    fn no_context_window_refuses_to_send() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider::default();
+        let profile = profile(None);
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let (result, _) = send(&deps, &conversation.id, "hi");
+        assert_eq!(
+            result.unwrap_err(),
+            TurnError::Budget(BudgetError::NoContextWindow)
+        );
+        assert!(provider.sent.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn missing_usage_warns_and_keeps_the_factor() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: None,
+            ..Default::default()
+        };
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let (result, events) = send(&deps, &conversation.id, "hi");
+        result.unwrap();
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Warning(TurnWarning::NoUsage))));
+        let calibration = ledger.load_calibration("p").unwrap();
+        assert_eq!(calibration.factor, Calibration::default().factor);
+        assert_eq!(calibration.no_usage_responses, 1);
+    }
+
+    #[test]
+    fn a_failed_request_keeps_the_user_message_and_releases_the_slot() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            fail: Some(ProviderError::Server("down".into())),
+            ..Default::default()
+        };
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let (result, _) = send(&deps, &conversation.id, "hi");
+        assert!(matches!(result, Err(TurnError::Provider(_))));
+        let items = ledger.items(&conversation.id).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].kind, ItemKind::UserMessage);
+        assert_eq!(queue.in_flight(), 0);
+    }
+
+    #[test]
+    fn cancelled_while_waiting_sends_nothing() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider::default();
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        queue.cancel_entry(entry.id);
+        let result = run_turn(
+            &deps,
+            &conversation.id,
+            "hi",
+            entry.id,
+            entry.cancel,
+            &mut |_| {},
+        );
+        assert_eq!(result.unwrap_err(), TurnError::Cancelled);
+        assert!(provider.sent.lock().unwrap().is_empty());
+        assert_eq!(queue.in_flight(), 0);
+    }
+}
