@@ -246,16 +246,23 @@ impl OpenAiCompatibleProvider {
         let mut state = ChatStreamState::default();
 
         loop {
-            // Poll cancellation between chunks so cancellation is responsive even
-            // when the endpoint is quiet.
+            // Check cancellation between chunks without blocking: the wait for the
+            // next chunk below is bounded, so cancellation stays responsive even
+            // when the endpoint is quiet, and a busy stream is never throttled.
             if let Some(cancel) = &cancel {
-                if cancel.wait_for_cancel(Duration::from_millis(200)) {
+                if cancel.is_cancelled() {
                     tracing::info!("stream cancelled by caller");
                     return Err(Self::cancelled_error());
                 }
             }
 
-            match stream.next().await {
+            let next = match tokio::time::timeout(Duration::from_millis(200), stream.next()).await {
+                Ok(next) => next,
+                // No chunk yet; loop to re-check cancellation.
+                Err(_) => continue,
+            };
+
+            match next {
                 Some(chunk) => {
                     let bytes = chunk.map_err(|e| {
                         ProviderError::Connection(format!("failed to read stream chunk: {e}"))

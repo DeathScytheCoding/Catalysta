@@ -1,1 +1,1 @@
-{"main-capability":{"identifier":"main-capability","description":"Baseline capability for the Catalysta desktop app during Sprint 1.","local":true,"permissions":["core:default","shell:allow-open"]}}
+{"main-capability":{"identifier":"main-capability","description":"Baseline capability for the Catalysta desktop app during Sprint 1.","local":true,"windows":["main"],"permissions":["core:default","shell:allow-open"]}}
