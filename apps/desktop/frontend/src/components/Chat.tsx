@@ -67,6 +67,56 @@ function formatUsage(usage: ChatUsage | null | undefined): string {
   return `${tokens} tokens · in ${prompt} / out ${completion}`;
 }
 
+/**
+ * Reveals `text` progressively, like a terminal agent typing its reply.
+ *
+ * Tokens arrive in bursts, so the revealed length chases the received length at
+ * a rate proportional to the backlog: smooth when the stream is slow, quick to
+ * catch up when it is fast. It keeps typing after the stream ends until it has
+ * shown everything, and shows a blinking cursor while it is still working.
+ */
+function Typewriter({
+  text,
+  streaming,
+  onProgress,
+}: {
+  text: string;
+  streaming: boolean;
+  onProgress: () => void;
+}): JSX.Element {
+  const [shown, setShown] = useState(0);
+  const shownRef = useRef(0);
+  const textRef = useRef(text);
+  textRef.current = text;
+
+  useEffect(() => {
+    let frame = 0;
+    const tick = () => {
+      const target = textRef.current.length;
+      if (shownRef.current > target) {
+        shownRef.current = target;
+      }
+      const backlog = target - shownRef.current;
+      if (backlog > 0) {
+        shownRef.current += Math.max(1, Math.ceil(backlog * 0.08));
+        setShown(shownRef.current);
+        onProgress();
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [onProgress]);
+
+  const done = shown >= text.length;
+  return (
+    <>
+      {text.slice(0, shown)}
+      {(streaming || !done) && <span className="chat__cursor">▍</span>}
+    </>
+  );
+}
+
 function Chat(): JSX.Element {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -88,12 +138,43 @@ function Chat(): JSX.Element {
   const statusRef = useRef<ChatStatus>('idle');
   statusRef.current = status;
 
+  // Index of the assistant message streamed in this session; only that message
+  // is typed out (resumed history renders instantly). `liveIndexRef` is set when
+  // a turn starts, to the index its reply will take.
+  const [liveIndex, setLiveIndex] = useState<number | null>(null);
+  const liveIndexRef = useRef<number | null>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  messagesRef.current = messages;
+
+  // Keep the newest content in view unless the user scrolled up to read.
+  const listRef = useRef<HTMLOListElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const scrollToBottom = useCallback(() => {
+    const el = listRef.current;
+    if (el && stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, status, scrollToBottom]);
+
   // Load persisted profiles + selected provider, then resume the conversation.
   useEffect(() => {
-    let unlistenChat: (() => void) | undefined;
-    let unlistenComplete: (() => void) | undefined;
-    let unlistenError: (() => void) | undefined;
-    let unlistenCancelled: (() => void) | undefined;
+    // `listen` resolves asynchronously. If the effect is cleaned up first (React
+    // StrictMode does this in dev), the listener must be released as soon as it
+    // resolves, otherwise it leaks and handles every event twice.
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    const track = (promise: Promise<() => void>) => {
+      void promise.then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisteners.push(fn);
+        }
+      });
+    };
 
     const load = async () => {
       setError('');
@@ -107,6 +188,7 @@ function Chat(): JSX.Element {
         );
 
         const resumed = await resumeChat();
+        setLiveIndex(null);
         setMessages(reconstructMessages(resumed));
         setStatusMsg('');
       } catch (err) {
@@ -128,6 +210,8 @@ function Chat(): JSX.Element {
         }
         return [...prev, { role: 'assistant', content: payload.message.content }];
       });
+      // The reply being streamed is always the last message; type it out.
+      setLiveIndex(liveIndexRef.current);
     };
 
     // Terminal: stream finished successfully.
@@ -171,39 +255,15 @@ function Chat(): JSX.Element {
       setError('');
     };
 
-    const chatPromise = listen<ChatEventPayload>('chat-event', onChat);
-    const completePromise = listen<ChatCompletePayload>('chat-complete', onComplete);
-    const errorPromise = listen<ChatErrorPayload>('chat-error', onError);
-    const cancelledPromise = listen<{ entryId: number }>('chat-cancelled', onCancelled);
-    chatPromise.then((fn) => {
-      unlistenChat = fn;
-    });
-    completePromise.then((fn) => {
-      unlistenComplete = fn;
-    });
-    errorPromise.then((fn) => {
-      unlistenError = fn;
-    });
-    cancelledPromise.then((fn) => {
-      unlistenCancelled = fn;
-    });
+    track(listen<ChatEventPayload>('chat-event', onChat));
+    track(listen<ChatCompletePayload>('chat-complete', onComplete));
+    track(listen<ChatErrorPayload>('chat-error', onError));
+    track(listen<{ entryId: number }>('chat-cancelled', onCancelled));
 
     return () => {
-      void chatPromise;
-      void completePromise;
-      void errorPromise;
-      void cancelledPromise;
-      if (unlistenChat) {
-        void unlistenChat();
-      }
-      if (unlistenComplete) {
-        void unlistenComplete();
-      }
-      if (unlistenError) {
-        void unlistenError();
-      }
-      if (unlistenCancelled) {
-        void unlistenCancelled();
+      disposed = true;
+      for (const fn of unlisteners) {
+        fn();
       }
     };
   }, []);
@@ -237,6 +297,8 @@ function Chat(): JSX.Element {
 
     const userMessage: ChatMessage = { role: 'user', content: trimmed };
     const history = [...messages, userMessage];
+    liveIndexRef.current = history.length;
+    stickToBottomRef.current = true;
     setMessages(history);
 
     try {
@@ -268,6 +330,8 @@ function Chat(): JSX.Element {
 
     const userMessage: ChatMessage = { role: 'user', content: queued };
     const history = [...messages, userMessage];
+    liveIndexRef.current = history.length;
+    stickToBottomRef.current = true;
     setMessages(history);
 
     try {
@@ -335,19 +399,39 @@ function Chat(): JSX.Element {
         </p>
       )}
 
-      <ol className="chat__messages">
+      <ol
+        className="chat__messages"
+        ref={listRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+      >
         {messages.map((message, index) => (
           <li
             key={`${message.role}-${index}`}
             className={`chat__message chat__message--${message.role}`}
           >
             <div className="chat__message__role">{message.role}</div>
-            <div className="chat__message__content">{message.content}</div>
+            <div className="chat__message__content">
+              {message.role === 'assistant' && index === liveIndex ? (
+                <Typewriter
+                  text={message.content}
+                  streaming={status === 'streaming'}
+                  onProgress={scrollToBottom}
+                />
+              ) : (
+                message.content
+              )}
+            </div>
           </li>
         ))}
-        {status === 'streaming' && (
+        {status === 'streaming' && messages[messages.length - 1]?.role !== 'assistant' && (
           <li className="chat__message chat__message--assistant chat__message--streaming">
-            <span className="chat__cursor">▍</span>
+            <div className="chat__message__role">assistant</div>
+            <div className="chat__message__content">
+              <span className="chat__cursor">▍</span>
+            </div>
           </li>
         )}
         {queuedMessageRef.current !== null && (

@@ -91,40 +91,42 @@ function App(): JSX.Element {
         </button>
       </nav>
 
-      {tab === 'demo' ? (
-        <>
-          <p className="hint">
-            Type a note, record it, and watch the core append a persisted event.
-          </p>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void onSubmit();
-            }}
-          >
-            <input
-              aria-label="note text"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="A note for the event log..."
-            />
-            <button type="submit">Record</button>
-          </form>
-          <ol className="event-log">
-            {log.map((event, index) => (
-              <li key={`${event.id ?? index}-${index}`}>
-                <code>
-                  #{event.id ?? index} {event.kind} — {JSON.stringify(event.payload)}
-                </code>
-              </li>
-            ))}
-          </ol>
-        </>
-      ) : tab === 'chat' ? (
-        <Chat />
-      ) : (
-        <ProviderSettings />
-      )}
+      <div className={tab === 'chat' ? 'app__panel app__panel--chat' : 'app__panel'}>
+        {tab === 'demo' ? (
+          <>
+            <p className="hint">
+              Type a note, record it, and watch the core append a persisted event.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void onSubmit();
+              }}
+            >
+              <input
+                aria-label="note text"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="A note for the event log..."
+              />
+              <button type="submit">Record</button>
+            </form>
+            <ol className="event-log">
+              {log.map((event, index) => (
+                <li key={`${event.id ?? index}-${index}`}>
+                  <code>
+                    #{event.id ?? index} {event.kind} — {JSON.stringify(event.payload)}
+                  </code>
+                </li>
+              ))}
+            </ol>
+          </>
+        ) : tab === 'chat' ? (
+          <Chat />
+        ) : (
+          <ProviderSettings />
+        )}
+      </div>
     </main>
   );
 }
