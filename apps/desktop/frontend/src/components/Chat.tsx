@@ -21,7 +21,9 @@
 // once the in-flight turn stops. The UI therefore still lets the user submit a
 // new message while streaming (the queued box is a UI affordance), and only the
 // terminal events are gated to the entry id that produced them.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { type Event, listen } from '@tauri-apps/api/event';
 import './Chat.css';
 import {
@@ -55,7 +57,8 @@ function reconstructMessages(events: PersistedChatEvent[]): ChatMessage[] {
     }
     const role = (event.payload.role ?? event.kind) as ChatMessage['role'];
     const content = (event.payload.content ?? '') as string;
-    messages.push({ role, content });
+    const reasoning = typeof event.payload.reasoning === 'string' ? event.payload.reasoning : '';
+    messages.push(reasoning ? { role, content, reasoning } : { role, content });
   }
   return messages;
 }
@@ -65,6 +68,36 @@ function formatUsage(usage: ChatUsage | null | undefined): string {
   const prompt = usage?.prompt_tokens ?? 0;
   const completion = usage?.completion_tokens ?? 0;
   return `${tokens} tokens · in ${prompt} / out ${completion}`;
+}
+
+/**
+ * Markdown for chat replies, rendered safely (PI-8, minimal form).
+ *
+ * Raw HTML is dropped, images never load (remote resources are blocked), and
+ * links are shown as text with their destination instead of being clickable, so
+ * a reply cannot navigate the app or fetch anything. The full safe-rendering
+ * work (Unicode-trick flagging, opening links on click) is PB-053.
+ */
+function SafeMarkdown({ text }: { text: string }): JSX.Element {
+  return (
+    <div className="chat__markdown">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        skipHtml
+        components={{
+          img: ({ alt }) => <span className="chat__blocked">[image{alt ? `: ${alt}` : ''}]</span>,
+          a: ({ href, children }) => (
+            <span className="chat__link" title={href}>
+              {children}
+              {href ? <span className="chat__link__url"> ({href})</span> : null}
+            </span>
+          ),
+        }}
+      >
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
 }
 
 /**
@@ -111,7 +144,7 @@ function Typewriter({
   const done = shown >= text.length;
   return (
     <>
-      {text.slice(0, shown)}
+      <SafeMarkdown text={text.slice(0, shown)} />
       {(streaming || !done) && <span className="chat__cursor">▍</span>}
     </>
   );
@@ -142,6 +175,9 @@ function Chat(): JSX.Element {
   // is typed out (resumed history renders instantly). `liveIndexRef` is set when
   // a turn starts, to the index its reply will take.
   const [liveIndex, setLiveIndex] = useState<number | null>(null);
+  // Number of messages present when the user cancelled; a "User cancelled." note
+  // is drawn after them. UI only: it is never part of the conversation history.
+  const [cancelledAfter, setCancelledAfter] = useState<number | null>(null);
   const liveIndexRef = useRef<number | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
@@ -189,6 +225,7 @@ function Chat(): JSX.Element {
 
         const resumed = await resumeChat();
         setLiveIndex(null);
+        setCancelledAfter(null);
         setMessages(reconstructMessages(resumed));
         setStatusMsg('');
       } catch (err) {
@@ -203,12 +240,17 @@ function Chat(): JSX.Element {
     const onChat = (event: Event<ChatEventPayload>) => {
       const payload = event.payload;
       setUsage(payload.usage);
+      const reply: ChatMessage = {
+        role: 'assistant',
+        content: payload.message.content,
+        reasoning: payload.reasoning ?? '',
+      };
       setMessages((prev) => {
         const last = prev[prev.length - 1];
         if (last && last.role === 'assistant') {
-          return [...prev.slice(0, -1), { role: 'assistant', content: payload.message.content }];
+          return [...prev.slice(0, -1), reply];
         }
-        return [...prev, { role: 'assistant', content: payload.message.content }];
+        return [...prev, reply];
       });
       // The reply being streamed is always the last message; type it out.
       setLiveIndex(liveIndexRef.current);
@@ -251,8 +293,10 @@ function Chat(): JSX.Element {
       }
       activeEntryIdRef.current = null;
       setStatus('cancelled');
-      setStatusMsg('Cancelled.');
+      setStatusMsg('');
       setError('');
+      // Mark where the turn was cut off, right after the partial reply.
+      setCancelledAfter(messagesRef.current.length);
     };
 
     track(listen<ChatEventPayload>('chat-event', onChat));
@@ -298,6 +342,7 @@ function Chat(): JSX.Element {
     const userMessage: ChatMessage = { role: 'user', content: trimmed };
     const history = [...messages, userMessage];
     liveIndexRef.current = history.length;
+    setCancelledAfter(null);
     stickToBottomRef.current = true;
     setMessages(history);
 
@@ -331,6 +376,7 @@ function Chat(): JSX.Element {
     const userMessage: ChatMessage = { role: 'user', content: queued };
     const history = [...messages, userMessage];
     liveIndexRef.current = history.length;
+    setCancelledAfter(null);
     stickToBottomRef.current = true;
     setMessages(history);
 
@@ -346,13 +392,18 @@ function Chat(): JSX.Element {
   }, [messages, profiles, selectedProfileId]);
 
   const onCancel = useCallback(async () => {
+    // Leave the active entry id in place: the core answers with a terminal
+    // `chat-cancelled` event for it, and the handler ignores events for any other
+    // id, so clearing it here would leave the UI stuck in "streaming".
     const entryId = activeEntryIdRef.current;
-    activeEntryIdRef.current = null;
     if (entryId !== null) {
       setStatusMsg('Cancelling…');
       try {
         await cancelChat(entryId);
       } catch (err) {
+        activeEntryIdRef.current = null;
+        setStatus('error');
+        setStatusMsg('');
         setError(String(err instanceof Error ? err.message : err));
       }
     }
@@ -408,28 +459,46 @@ function Chat(): JSX.Element {
         }}
       >
         {messages.map((message, index) => (
-          <li
-            key={`${message.role}-${index}`}
-            className={`chat__message chat__message--${message.role}`}
-          >
-            <div className="chat__message__role">{message.role}</div>
-            <div className="chat__message__content">
-              {message.role === 'assistant' && index === liveIndex ? (
-                <Typewriter
-                  text={message.content}
-                  streaming={status === 'streaming'}
-                  onProgress={scrollToBottom}
-                />
-              ) : (
-                message.content
-              )}
-            </div>
-          </li>
+          <Fragment key={`${message.role}-${index}`}>
+            {message.role === 'user' ? (
+              <li className="chat__message chat__message--user">
+                <div className="chat__bubble">{message.content}</div>
+              </li>
+            ) : (
+              <li className={`chat__message chat__message--${message.role}`}>
+                {message.reasoning ? (
+                  <details className="chat__thought">
+                    <summary>
+                      {status === 'streaming' && index === messages.length - 1 && !message.content
+                        ? 'Thinking…'
+                        : 'Thought'}
+                    </summary>
+                    <div className="chat__thought__body">{message.reasoning}</div>
+                  </details>
+                ) : null}
+                <div className="chat__reply">
+                  {index === liveIndex ? (
+                    <Typewriter
+                      text={message.content}
+                      streaming={status === 'streaming'}
+                      onProgress={scrollToBottom}
+                    />
+                  ) : (
+                    <SafeMarkdown text={message.content} />
+                  )}
+                </div>
+              </li>
+            )}
+            {cancelledAfter === index + 1 && (
+              <li className="chat__message chat__note" role="status">
+                User cancelled.
+              </li>
+            )}
+          </Fragment>
         ))}
         {status === 'streaming' && messages[messages.length - 1]?.role !== 'assistant' && (
           <li className="chat__message chat__message--assistant chat__message--streaming">
-            <div className="chat__message__role">assistant</div>
-            <div className="chat__message__content">
+            <div className="chat__reply">
               <span className="chat__cursor">▍</span>
             </div>
           </li>

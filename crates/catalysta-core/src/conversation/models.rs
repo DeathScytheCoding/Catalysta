@@ -93,6 +93,11 @@ pub struct NormalizedResponse {
     /// Usage statistics, if the provider reported them.
     #[serde(default)]
     pub usage: Usage,
+    /// The model's reasoning ("thinking") text, kept apart from the message so it
+    /// is displayed separately and never sent back as conversation context
+    /// (`PR-7`). Empty when the model produced none.
+    #[serde(default)]
+    pub reasoning: String,
 }
 
 impl NormalizedResponse {
@@ -102,6 +107,7 @@ impl NormalizedResponse {
             message: Message::assistant(content),
             tool_calls: Vec::new(),
             usage: Usage::default(),
+            reasoning: String::new(),
         }
     }
 }
@@ -145,6 +151,7 @@ mod tests {
                 completion_tokens: 5,
                 total_tokens: 15,
             },
+            reasoning: "thinking".to_string(),
         };
         let json = serde_json::to_string(&response).unwrap();
         let decoded: NormalizedResponse = serde_json::from_str(&json).unwrap();

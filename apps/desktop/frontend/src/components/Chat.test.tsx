@@ -22,11 +22,14 @@ vi.mock('../settings', () => ({
 
 // Capture the chat-event listener callbacks so a test can drive a payload.
 const chatCallbacks: Array<(event: { payload: unknown }) => void> = [];
+const terminalCallbacks: Record<string, (event: { payload: unknown }) => void> = {};
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: (name: string, cb: (event: { payload: unknown }) => void) => {
     if (name === 'chat-event') {
       chatCallbacks.push(cb);
+    } else {
+      terminalCallbacks[name] = cb;
     }
     return Promise.resolve(vi.fn());
   },
@@ -155,5 +158,102 @@ describe('Chat', () => {
     await waitFor(() => {
       expect(cancelChatMock).toHaveBeenCalledWith(7);
     });
+  });
+
+  it('renders markdown in assistant replies', async () => {
+    render(<Chat />);
+    await waitFor(() => expect(chatCallbacks.length).toBeGreaterThan(0));
+
+    await act(async () => {
+      chatCallbacks[0]({
+        payload: {
+          message: { role: 'assistant', content: '**bold** and `code`\n\n- one\n- two' },
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('bold').tagName).toBe('STRONG');
+    });
+    expect(screen.getByText('code').tagName).toBe('CODE');
+    expect(screen.getAllByRole('listitem').some((li) => li.tagName === 'LI')).toBe(true);
+  });
+
+  it('does not load images or render raw HTML from a reply', async () => {
+    render(<Chat />);
+    await waitFor(() => expect(chatCallbacks.length).toBeGreaterThan(0));
+
+    await act(async () => {
+      chatCallbacks[0]({
+        payload: {
+          message: {
+            role: 'assistant',
+            content: '![pic](https://example.com/x.png) <script>alert(1)</script>',
+          },
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        },
+      });
+    });
+
+    await waitFor(() => expect(screen.getByText(/\[image: pic\]/)).toBeInTheDocument());
+    expect(document.querySelector('img')).toBeNull();
+    expect(document.querySelector('script')).toBeNull();
+  });
+
+  it('shows reasoning in a collapsed thought block', async () => {
+    render(<Chat />);
+    await waitFor(() => expect(chatCallbacks.length).toBeGreaterThan(0));
+
+    await act(async () => {
+      chatCallbacks[0]({
+        payload: {
+          message: { role: 'assistant', content: 'final answer' },
+          reasoning: 'secret plan',
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        },
+      });
+    });
+
+    await waitFor(() => expect(screen.getByText('secret plan')).toBeInTheDocument());
+    const details = document.querySelector('details.chat__thought') as HTMLDetailsElement;
+    expect(details).not.toBeNull();
+    expect(details.open).toBe(false);
+    expect(screen.getByText('Thought')).toBeInTheDocument();
+  });
+
+  it('restores persisted reasoning on resume', async () => {
+    resumeChatMock.mockResolvedValue([
+      {
+        id: 1,
+        kind: 'assistant',
+        payload: { role: 'assistant', content: 'answer', reasoning: 'earlier thoughts' },
+        createdAt: 0,
+      },
+    ]);
+    render(<Chat />);
+    await waitFor(() => expect(screen.getByText('earlier thoughts')).toBeInTheDocument());
+  });
+
+  it('shows "User cancelled." and drops the cursor when a turn is cancelled', async () => {
+    startChatMock.mockResolvedValue(7);
+    render(<Chat />);
+    await waitFor(() => expect(screen.getByLabelText('provider profile')).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'cancel me' } });
+    fireEvent.submit(screen.getByRole('button'));
+    await waitFor(() => expect(startChatMock).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(cancelChatMock).toHaveBeenCalledWith(7));
+
+    // The core answers a cancel with a terminal event for the same entry.
+    await act(async () => {
+      terminalCallbacks['chat-cancelled']({ payload: { entryId: 7 } });
+    });
+
+    await waitFor(() => expect(screen.getByText('User cancelled.')).toBeInTheDocument());
+    expect(document.querySelector('.chat__cursor')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
   });
 });

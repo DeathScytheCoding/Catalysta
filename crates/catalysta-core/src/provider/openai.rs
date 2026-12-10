@@ -415,6 +415,10 @@ struct ChatDelta {
     /// The assistant text produced by this chunk.
     #[serde(default)]
     content: Option<String>,
+    /// Reasoning text, as sent by servers that separate it from the answer
+    /// (`reasoning_content` on llama.cpp/vLLM/LM Studio, `reasoning` on others).
+    #[serde(default, alias = "reasoning")]
+    reasoning_content: Option<String>,
 }
 
 /// The `usage` block reported on a streamed chunk.
@@ -442,8 +446,11 @@ impl ChatUsage {
 /// Accumulated state while consuming a streamed chat completion.
 #[derive(Debug, Default)]
 struct ChatStreamState {
-    /// The assistant text accumulated across chunks.
+    /// The raw assistant text accumulated across chunks, which may still contain
+    /// inline `<think>` blocks. Use [`ChatStreamState::split`] for the parts.
     content: String,
+    /// Reasoning received through a dedicated delta field.
+    reasoning: String,
     /// Whether the stream emitted the `[DONE]` sentinel.
     ended: bool,
     /// The most recent `usage` block seen on the stream.
@@ -453,12 +460,75 @@ struct ChatStreamState {
 impl ChatStreamState {
     /// The fully-accumulated response, whether or not the stream ended cleanly.
     fn finalize(&self) -> NormalizedResponse {
-        let mut response = NormalizedResponse::text(self.content.clone());
+        let (answer, reasoning) = self.split(false);
+        let mut response = NormalizedResponse::text(answer);
+        response.reasoning = reasoning;
         if let Some(usage) = self.usage.clone() {
             response.usage = usage;
         }
         response
     }
+}
+
+impl ChatStreamState {
+    /// Split the accumulated output into `(answer, reasoning)`.
+    ///
+    /// Reasoning is the dedicated field plus anything inside inline
+    /// `<think>…</think>` blocks (an unclosed block runs to the end). A trailing
+    /// partial tag is held back while `streaming` so it never flashes on screen;
+    /// once the stream has ended nothing is held back.
+    fn split(&self, streaming: bool) -> (String, String) {
+        split_think(&self.content, &self.reasoning, streaming)
+    }
+}
+
+const THINK_OPEN: &str = "<think>";
+const THINK_CLOSE: &str = "</think>";
+
+/// See [`ChatStreamState::split`].
+fn split_think(raw: &str, field_reasoning: &str, streaming: bool) -> (String, String) {
+    let mut answer = String::new();
+    let mut reasoning = field_reasoning.to_string();
+    let mut rest = raw;
+    loop {
+        match rest.find(THINK_OPEN) {
+            Some(start) => {
+                answer.push_str(&rest[..start]);
+                let after = &rest[start + THINK_OPEN.len()..];
+                match after.find(THINK_CLOSE) {
+                    Some(end) => {
+                        reasoning.push_str(&after[..end]);
+                        rest = &after[end + THINK_CLOSE.len()..];
+                    }
+                    None => {
+                        reasoning.push_str(hold_back_partial(after, THINK_CLOSE, streaming));
+                        break;
+                    }
+                }
+            }
+            None => {
+                answer.push_str(hold_back_partial(rest, THINK_OPEN, streaming));
+                break;
+            }
+        }
+    }
+    (
+        answer.trim_start().to_string(),
+        reasoning.trim().to_string(),
+    )
+}
+
+/// `text` without a trailing prefix of `tag` (a tag still arriving), when `streaming`.
+fn hold_back_partial<'a>(text: &'a str, tag: &str, streaming: bool) -> &'a str {
+    if !streaming {
+        return text;
+    }
+    for len in (1..tag.len()).rev() {
+        if text.ends_with(&tag[..len]) {
+            return &text[..text.len() - len];
+        }
+    }
+    text
 }
 
 /// Parse a single SSE `data:` payload into a normalized [`NormalizedResponse`].
@@ -491,6 +561,9 @@ fn parse_chunk(
         if let Some(content) = &choice.delta.content {
             state.content.push_str(content);
         }
+        if let Some(reasoning) = &choice.delta.reasoning_content {
+            state.reasoning.push_str(reasoning);
+        }
         if choice.finish_reason.as_deref() == Some("stop") {
             state.ended = true;
         }
@@ -498,10 +571,12 @@ fn parse_chunk(
     if let Some(usage) = chunk.usage {
         state.usage = Some(usage.into_normalized());
     }
+    let (answer, reasoning) = state.split(true);
     Ok(NormalizedResponse {
-        message: Message::assistant(state.content.clone()),
+        message: Message::assistant(answer),
         tool_calls: Vec::new(),
         usage: state.usage.clone().unwrap_or_default(),
+        reasoning,
     })
 }
 
@@ -602,6 +677,53 @@ fn parse_model_list(body: &str) -> Vec<ModelInfo> {
 
 #[cfg(test)]
 mod tests {
+    use super::split_think;
+
+    #[test]
+    fn split_think_separates_inline_think_block() {
+        let (answer, reasoning) = split_think("<think>plan it</think>\nThe answer.", "", false);
+        assert_eq!(answer, "The answer.");
+        assert_eq!(reasoning, "plan it");
+    }
+
+    #[test]
+    fn split_think_treats_unclosed_block_as_reasoning() {
+        let (answer, reasoning) = split_think("<think>still thinking", "", true);
+        assert_eq!(answer, "");
+        assert_eq!(reasoning, "still thinking");
+    }
+
+    #[test]
+    fn split_think_holds_back_partial_tags_only_while_streaming() {
+        assert_eq!(split_think("Hello <thi", "", true).0, "Hello ");
+        assert_eq!(split_think("<think>x</thi", "", true).1, "x");
+        assert_eq!(split_think("a <", "", false).0, "a <");
+    }
+
+    #[test]
+    fn split_think_keeps_dedicated_field_reasoning() {
+        let (answer, reasoning) = split_think("done", "from field", false);
+        assert_eq!(answer, "done");
+        assert_eq!(reasoning, "from field");
+    }
+
+    #[test]
+    fn parse_chunk_reads_reasoning_content_and_reasoning_aliases() {
+        let mut state = super::ChatStreamState::default();
+        super::parse_chunk(
+            r#"{"choices":[{"delta":{"reasoning_content":"hm "}}]}"#,
+            &mut state,
+        )
+        .unwrap();
+        let response = super::parse_chunk(
+            r#"{"choices":[{"delta":{"reasoning":"ok","content":"Hi"}}]}"#,
+            &mut state,
+        )
+        .unwrap();
+        assert_eq!(response.reasoning, "hm ok");
+        assert_eq!(response.message.content, "Hi");
+    }
+
     use super::*;
 
     fn test_profile(id: &str) -> ProviderProfile {

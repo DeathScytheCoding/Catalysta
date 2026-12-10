@@ -151,6 +151,8 @@ export function validateProfile(profile: ProviderProfile): string {
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
+  /** The model's thinking text; shown in the UI only, never sent back as context. */
+  reasoning?: string;
 }
 
 /** snake_case usage block inside a `chat-event` / `chat-complete` payload. */
@@ -163,6 +165,8 @@ export interface ChatUsage {
 /** Payload of the streamed `chat-event` (verbatim NormalizedResponse). */
 export interface ChatEventPayload {
   message: ChatMessage;
+  /** Reasoning text accumulated so far (empty when the model sends none). */
+  reasoning?: string;
   tool_calls: unknown[];
   usage: ChatUsage;
 }
@@ -196,7 +200,9 @@ const CHAT_RESUME = 'chat_resume';
  * assigned queue entry id so the frontend can cancel it.
  */
 export async function startChat(profileId: string, messages: ChatMessage[]): Promise<number> {
-  return invoke<number>(CHAT, { profileId, messages });
+  // Reasoning is display-only: send just role and content to the model.
+  const wire = messages.map(({ role, content }) => ({ role, content }));
+  return invoke<number>(CHAT, { profileId, messages: wire });
 }
 
 /** Cancel a queued or in-flight chat request by its queue entry id. */

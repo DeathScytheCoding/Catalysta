@@ -136,6 +136,7 @@ pub async fn chat(
             let payload = json!({
                 "role": response.message.role,
                 "content": response.message.content,
+                "reasoning": response.reasoning,
                 "tool_calls": response.tool_calls,
                 "usage": response.usage,
             });

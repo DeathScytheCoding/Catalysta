@@ -170,3 +170,145 @@
   font-size: 0.85rem;
   color: #666;
 }
+
+/* Chat bubbles: the user's turns are bubbles; the model's reply is plain text. */
+.chat__message--user {
+  align-self: flex-end;
+  max-width: 80%;
+}
+
+.chat__bubble {
+  background: #eef1f5;
+  border-radius: 16px;
+  padding: 8px 14px;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
+.chat__message--assistant {
+  align-self: stretch;
+}
+
+.chat__reply {
+  font-size: 0.95rem;
+  line-height: 1.5;
+  word-wrap: break-word;
+}
+
+/* Thinking: collapsed by default and visibly fainter than the answer. */
+.chat__thought {
+  margin-bottom: 6px;
+  color: #8a8a8a;
+  font-size: 0.85rem;
+}
+
+.chat__thought summary {
+  cursor: pointer;
+  user-select: none;
+  color: #8a8a8a;
+}
+
+.chat__thought__body {
+  margin-top: 4px;
+  padding-left: 12px;
+  border-left: 2px solid #dcdcdc;
+  white-space: pre-wrap;
+  color: #8a8a8a;
+  line-height: 1.45;
+}
+
+.chat__note {
+  align-self: flex-start;
+  color: #8a8a8a;
+  font-size: 0.85rem;
+  font-style: italic;
+}
+
+/* Markdown inside replies. */
+.chat__markdown > :first-child {
+  margin-top: 0;
+}
+
+.chat__markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.chat__markdown p,
+.chat__markdown ul,
+.chat__markdown ol,
+.chat__markdown pre,
+.chat__markdown table,
+.chat__markdown blockquote {
+  margin: 0 0 0.7em;
+}
+
+.chat__markdown h1,
+.chat__markdown h2,
+.chat__markdown h3,
+.chat__markdown h4 {
+  margin: 0.9em 0 0.4em;
+  line-height: 1.25;
+}
+
+.chat__markdown h1 {
+  font-size: 1.3rem;
+}
+
+.chat__markdown h2 {
+  font-size: 1.15rem;
+}
+
+.chat__markdown h3,
+.chat__markdown h4 {
+  font-size: 1rem;
+}
+
+.chat__markdown code {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 0.88em;
+  background: #f1f1f1;
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+.chat__markdown pre {
+  background: #f6f6f6;
+  border: 1px solid #e2e2e2;
+  border-radius: 6px;
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+
+.chat__markdown pre code {
+  background: none;
+  padding: 0;
+}
+
+.chat__markdown blockquote {
+  border-left: 3px solid #d0d0d0;
+  padding-left: 12px;
+  color: #555;
+}
+
+.chat__markdown table {
+  border-collapse: collapse;
+}
+
+.chat__markdown th,
+.chat__markdown td {
+  border: 1px solid #d8d8d8;
+  padding: 4px 10px;
+}
+
+.chat__link {
+  color: #2b6cb0;
+  text-decoration: underline;
+}
+
+.chat__link__url,
+.chat__blocked {
+  color: #8a8a8a;
+  font-size: 0.85em;
+}
