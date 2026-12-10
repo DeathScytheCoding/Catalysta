@@ -170,8 +170,8 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
   ignores events for other ids, so clearing it early leaves the UI stuck "streaming".
 - **Reasoning is display-only.** `NormalizedResponse.reasoning` is persisted on the assistant event but
   `startChat` sends only `role` and `content`. Ledger and context exclusion (`CX-5`) are PB-011.
-- **Which reasoning format the reference model uses is unverified** (field vs inline `<think>`); both
-  are parsed. Check the first real thinking output.
+- **Reasoning format:** the PO believes the reference model sends `reasoning_content` (OpenAI-compatible
+  field). Not yet confirmed from raw output; inline `<think>` and `reasoning` are parsed as fallbacks.
 - **Launching on Windows:** `tauri dev` can fail with "Access is denied" on the incremental cache; run it
   with `CARGO_INCREMENTAL=0`.
 - **Resume restores `user` and `assistant` events.** `chat` persists the new user turn before queueing
