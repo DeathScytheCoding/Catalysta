@@ -77,6 +77,15 @@ pub struct ModelConfig {
     /// (D-030, D-031). Default 25.
     #[serde(default = "default_uncalibrated_margin_percent")]
     pub uncalibrated_margin_percent: u32,
+    /// The context safety margin `M` in percent (`CX-6`): the input budget is
+    /// `(W − R) × (1 − M)`, and a request over it is refused (and, once
+    /// compaction exists, triggers it). Default 10 (D-032).
+    #[serde(default = "default_safety_margin_percent")]
+    pub safety_margin_percent: u32,
+}
+
+fn default_safety_margin_percent() -> u32 {
+    crate::context::budget::DEFAULT_SAFETY_MARGIN_PERCENT
 }
 
 fn default_uncalibrated_margin_percent() -> u32 {
@@ -93,6 +102,7 @@ impl Default for ModelConfig {
             request_timeout_ms: 30_000,
             reasoning_level: Default::default(),
             uncalibrated_margin_percent: default_uncalibrated_margin_percent(),
+            safety_margin_percent: default_safety_margin_percent(),
         }
     }
 }
@@ -185,7 +195,9 @@ mod tests {
         let json = r#"{"modelId":"m","contextWindow":8192,"contextWindowSource":"user_configured","maxOutputTokens":null,"requestTimeoutMs":30000}"#;
         let model: ModelConfig = serde_json::from_str(json).unwrap();
         assert_eq!(model.uncalibrated_margin_percent, 25);
+        assert_eq!(model.safety_margin_percent, 10);
         assert_eq!(ModelConfig::default().uncalibrated_margin_percent, 25);
+        assert_eq!(ModelConfig::default().safety_margin_percent, 10);
     }
 
     #[test]

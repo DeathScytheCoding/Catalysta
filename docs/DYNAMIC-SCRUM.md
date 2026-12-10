@@ -544,6 +544,7 @@ The agent maintaining this document MUST:
 | 2026-12-10 | **Sprint 3 closed; Sprint 4 authorized.** PR 4 merged (S3-18); the PO reported the live smoke test done (S3-16). The PO authorized Sprint 4 and `CLAUDE.md` was updated. Sprint 4 planning drafted in `plans/sprint-4.md` with six open decisions (S4-Q1 to S4-Q6) for the PO. | PO authorization |
 | 2026-12-10 | **Sprint 4 implemented.** PO approved the plan and S4-Q1–Q6 (D-029). Delivered the ledger, view, estimator, budget, calibration, preflight guard inside `run_turn`, streamed usage handling, keyring credentials, the chat path moved into the core, and a zero-overflow soak (0 overflows in 14 runs after D-030's conservative uncalibrated factor). PB-011, PB-012, PB-042 moved to In review. New known issues K-020, K-021; K-009, K-015, K-016 resolved. | Sprint 4 implementation |
 | 2026-12-10 | **Pre-calibration allowance made a setting (D-031).** At the PO's request, each profile's "Safety allowance before calibration" defaults to 25% and can be changed in provider settings; values below 25% show a warning. | PO request during Sprint 4 |
+| 2026-12-10 | **Two margin sliders (D-032).** Provider settings now has 0–100% sliders for "Context safety margin before compaction" (`M`, default 10%) and "Token estimate allowance before calibration" (default 25%), replacing the 0–200 number field. | PO request during Sprint 4 |
 
 ---
 

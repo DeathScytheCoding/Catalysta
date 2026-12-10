@@ -4,6 +4,8 @@ import {
   AppSettings,
   CapabilityFlags,
   CapabilitySource,
+  DEFAULT_SAFETY_MARGIN_PERCENT,
+  DEFAULT_UNCALIBRATED_MARGIN_PERCENT,
   ProviderProfile,
   ReasoningLevel,
   createEmptyProfile,
@@ -330,6 +332,41 @@ interface ProfileEditorProps {
   warnings: string[];
 }
 
+/** A 0–100% slider with its current value shown beside the label. */
+function PercentSlider({
+  id,
+  label,
+  value,
+  onChange,
+  hint,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+  hint: React.ReactNode;
+}): JSX.Element {
+  return (
+    <div className="field field--slider">
+      <label htmlFor={id}>
+        {label}: <output htmlFor={id}>{value}%</output>
+      </label>
+      <input
+        id={id}
+        type="range"
+        min={0}
+        max={100}
+        step={1}
+        value={value}
+        aria-label={label}
+        aria-valuetext={`${value}%`}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+      <span className="field__hint">{hint}</span>
+    </div>
+  );
+}
+
 const REASONING_LEVELS: { value: ReasoningLevel; label: string }[] = [
   { value: 'off', label: 'Off (no reasoning allowance)' },
   { value: 'low', label: 'Low (512 tokens reserved)' },
@@ -509,29 +546,34 @@ function ProfileEditor({
         </span>
       </div>
 
-      <div className="field">
-        <label htmlFor="profile-uncalibrated-margin">Safety allowance before calibration (%)</label>
-        <input
-          id="profile-uncalibrated-margin"
-          type="number"
-          min={0}
-          max={200}
-          value={profile.model.uncalibratedMarginPercent ?? 25}
-          aria-label="safety allowance before calibration percent"
-          onChange={(e) => {
-            const raw = Number(e.target.value);
-            onUpdateModel({
-              uncalibratedMarginPercent: Number.isNaN(raw) ? 0 : Math.max(0, Math.round(raw)),
-            });
-          }}
-        />
-        <span className="field__hint">
-          Catalysta counts tokens with its own tokenizer, which can differ from the model
-          server&apos;s. Until the server reports how many tokens a request used, estimates are
-          raised by this much so requests do not overflow the window. Default 25%. Once usage is
-          reported, Catalysta calibrates to the server and this no longer applies.
-        </span>
-      </div>
+      <PercentSlider
+        id="profile-safety-margin"
+        label="Context safety margin before compaction"
+        value={profile.model.safetyMarginPercent ?? DEFAULT_SAFETY_MARGIN_PERCENT}
+        onChange={(value) => onUpdateModel({ safetyMarginPercent: value })}
+        hint={
+          <>
+            Share of the context window, after the reply reserve, kept free as a buffer. A request
+            that would cut into it is not sent; once compaction arrives, the conversation is shrunk
+            instead. Default {DEFAULT_SAFETY_MARGIN_PERCENT}%.
+          </>
+        }
+      />
+
+      <PercentSlider
+        id="profile-uncalibrated-margin"
+        label="Token estimate allowance before calibration"
+        value={profile.model.uncalibratedMarginPercent ?? DEFAULT_UNCALIBRATED_MARGIN_PERCENT}
+        onChange={(value) => onUpdateModel({ uncalibratedMarginPercent: value })}
+        hint={
+          <>
+            Catalysta counts tokens with its own tokenizer, which can differ from the model
+            server&apos;s. Until the server reports how many tokens a request used, estimates are
+            raised by this much. Once usage is reported, Catalysta calibrates to the server and this
+            no longer applies. Default {DEFAULT_UNCALIBRATED_MARGIN_PERCENT}%.
+          </>
+        }
+      />
 
       {warnings.length > 0 && (
         <ul className="status status--warning" aria-label="budget warnings">

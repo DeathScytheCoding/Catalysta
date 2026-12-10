@@ -98,6 +98,8 @@ pub struct GuardRefusal {
     pub input_budget: u32,
     pub window: u32,
     pub reserve: u32,
+    /// The safety margin `M`, in percent.
+    pub margin_percent: u32,
 }
 
 impl std::fmt::Display for GuardRefusal {
@@ -105,10 +107,10 @@ impl std::fmt::Display for GuardRefusal {
         write!(
             f,
             "Not sent: this request needs about {} tokens, but the input budget is {} \
-             ({}-token window, {} reserved for the reply, 10% safety margin). Start a new \
+             ({}-token window, {} reserved for the reply, {}% safety margin). Start a new \
              conversation, send a shorter message, or lower the reply reserve. Automatic \
              shrinking of long conversations arrives in a later sprint.",
-            self.estimate, self.input_budget, self.window, self.reserve
+            self.estimate, self.input_budget, self.window, self.reserve, self.margin_percent
         )
     }
 }
@@ -174,18 +176,27 @@ pub fn profile_budget(profile: &ProviderProfile) -> Result<Budget, BudgetError> 
         profile.model.context_window,
         profile.model.max_output_tokens,
         profile.model.reasoning_level,
-        budget::DEFAULT_SAFETY_MARGIN,
+        f64::from(profile.model.safety_margin_percent.min(100)) / 100.0,
     )
 }
 
 /// Warnings for a profile's settings, for the settings screen: the budget
 /// warnings (`CX-8`), or why no budget can be computed, plus a note when the
-/// uncalibrated allowance is below the default (D-031).
+/// safety margin (D-032) or the uncalibrated allowance (D-031) is below its
+/// default.
 pub fn profile_warnings(profile: &ProviderProfile) -> Vec<String> {
     let mut warnings = match profile_budget(profile) {
         Ok(budget) => budget::profile_warnings(&budget, estimate::REQUEST_OVERHEAD),
         Err(e) => vec![e.to_string()],
     };
+    let safety = profile.model.safety_margin_percent;
+    let safety_default = budget::DEFAULT_SAFETY_MARGIN_PERCENT;
+    if safety < safety_default {
+        warnings.push(format!(
+            "the {safety}% context safety margin is below the default {safety_default}%; token \
+             estimates are approximate, so requests may exceed the context window"
+        ));
+    }
     let margin = profile.model.uncalibrated_margin_percent;
     let default = super::calibration::DEFAULT_UNCALIBRATED_MARGIN_PERCENT;
     if margin < default {
@@ -237,6 +248,7 @@ pub fn preflight(
             input_budget: budget.input_budget,
             window: budget.window,
             reserve: budget.reserve,
+            margin_percent: (budget.margin * 100.0).round() as u32,
         });
     }
     Ok((raw, estimate))
@@ -637,6 +649,26 @@ mod tests {
         assert!(!profile_warnings(&profile(Some(32_768)))
             .iter()
             .any(|w| w.contains("allowance")));
+    }
+
+    #[test]
+    fn the_safety_margin_is_the_users_setting() {
+        let mut profile = profile(Some(10_256));
+        assert_eq!(profile_budget(&profile).unwrap().input_budget, 9_000);
+        profile.model.safety_margin_percent = 50;
+        assert_eq!(profile_budget(&profile).unwrap().input_budget, 5_000);
+        profile.model.safety_margin_percent = 0;
+        assert_eq!(profile_budget(&profile).unwrap().input_budget, 10_000);
+        assert!(profile_warnings(&profile)
+            .iter()
+            .any(|w| w.contains("safety margin is below the default 10%")));
+        profile.model.safety_margin_percent = 100;
+        assert_eq!(
+            profile_budget(&profile),
+            Err(BudgetError::MarginLeavesNoRoom {
+                margin_percent: 100
+            })
+        );
     }
 
     #[test]

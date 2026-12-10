@@ -37,7 +37,15 @@ export interface ModelConfig {
    * (default 25). Lower values risk overflowing the window.
    */
   uncalibratedMarginPercent: number;
+  /**
+   * Context safety margin before compaction, in percent (M, default 10): the
+   * input budget is (window − reply reserve) × (1 − M).
+   */
+  safetyMarginPercent: number;
 }
+
+/** The default context safety margin, mirroring the core. */
+export const DEFAULT_SAFETY_MARGIN_PERCENT = 10;
 
 /** The default allowance before calibration, mirroring the core. */
 export const DEFAULT_UNCALIBRATED_MARGIN_PERCENT = 25;
@@ -148,6 +156,7 @@ export function createEmptyProfile(id: string): ProviderProfile {
       requestTimeoutMs: 30_000,
       reasoningLevel: 'medium',
       uncalibratedMarginPercent: DEFAULT_UNCALIBRATED_MARGIN_PERCENT,
+      safetyMarginPercent: DEFAULT_SAFETY_MARGIN_PERCENT,
     },
     capabilities: {
       hasModelList: false,

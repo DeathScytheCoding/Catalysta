@@ -1002,6 +1002,7 @@ mod tests {
                 request_timeout_ms: 30_000,
                 reasoning_level: Default::default(),
                 uncalibrated_margin_percent: 25,
+                safety_margin_percent: 10,
             },
             capabilities: crate::settings::CapabilityFlags::default(),
         }

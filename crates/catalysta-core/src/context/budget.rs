@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 /// The default safety margin `M`.
 pub const DEFAULT_SAFETY_MARGIN: f64 = 0.10;
 
+/// The default safety margin `M`, in percent, as profiles store it (D-032).
+pub const DEFAULT_SAFETY_MARGIN_PERCENT: u32 = 10;
+
 /// Fixed overhead above this share of the input budget earns a warning (`CX-8`).
 pub const FIXED_OVERHEAD_WARNING_RATIO: f64 = 0.35;
 
@@ -70,6 +73,8 @@ pub enum BudgetError {
     NoContextWindow,
     /// The reserve leaves no room for input.
     ReserveExceedsWindow { window: u32, reserve: u32 },
+    /// The safety margin leaves no room for input.
+    MarginLeavesNoRoom { margin_percent: u32 },
 }
 
 impl std::fmt::Display for BudgetError {
@@ -85,6 +90,10 @@ impl std::fmt::Display for BudgetError {
                 "the reply reserve ({reserve} tokens: max output plus reasoning allowance) leaves \
                  no room for input in a {window}-token window; lower max output tokens or the \
                  reasoning level"
+            ),
+            BudgetError::MarginLeavesNoRoom { margin_percent } => write!(
+                f,
+                "a {margin_percent}% context safety margin leaves no room for input; lower it"
             ),
         }
     }
@@ -111,6 +120,11 @@ pub fn compute(
     }
     let input_budget = (f64::from(window - reserve) * (1.0 - margin)).floor() as u32;
     if input_budget == 0 {
+        if margin >= 1.0 {
+            return Err(BudgetError::MarginLeavesNoRoom {
+                margin_percent: (margin * 100.0).round() as u32,
+            });
+        }
         return Err(BudgetError::ReserveExceedsWindow { window, reserve });
     }
     Ok(Budget {
@@ -185,6 +199,18 @@ mod tests {
             compute(Some(4_096), Some(4_000), ReasoningLevel::Low, 0.10),
             Err(BudgetError::ReserveExceedsWindow { .. })
         ));
+    }
+
+    #[test]
+    fn a_full_margin_is_refused_with_its_own_reason() {
+        assert_eq!(
+            compute(Some(32_768), None, ReasoningLevel::Off, 1.0),
+            Err(BudgetError::MarginLeavesNoRoom {
+                margin_percent: 100
+            })
+        );
+        let none = compute(Some(32_768), Some(1_000), ReasoningLevel::Off, 0.0).unwrap();
+        assert_eq!(none.input_budget, 31_768);
     }
 
     #[test]

@@ -14,6 +14,8 @@ const setProfileKeyMock = vi.fn().mockResolvedValue(undefined);
 let validationMessage = '';
 
 vi.mock('../settings', () => ({
+  DEFAULT_SAFETY_MARGIN_PERCENT: 10,
+  DEFAULT_UNCALIBRATED_MARGIN_PERCENT: 25,
   listProfiles: (...args: unknown[]) => listProfilesMock(...args),
   loadAppSettings: (...args: unknown[]) => loadAppSettingsMock(...args),
   saveProfile: (...args: unknown[]) => saveProfileMock(...args),
@@ -36,6 +38,7 @@ vi.mock('../settings', () => ({
       requestTimeoutMs: 30_000,
       reasoningLevel: 'medium',
       uncalibratedMarginPercent: 25,
+      safetyMarginPercent: 10,
     },
     capabilities: {
       hasModelList: false,
@@ -61,6 +64,7 @@ const emptyProfile = (): ProviderProfile => ({
     requestTimeoutMs: 30_000,
     reasoningLevel: 'medium',
     uncalibratedMarginPercent: 25,
+    safetyMarginPercent: 10,
   },
   capabilities: {
     hasModelList: true,
@@ -134,20 +138,33 @@ describe('ProviderSettings', () => {
     expect(saved.name).toBe('Local OpenAI');
   });
 
-  it('defaults the safety allowance to 25% and saves a changed value', async () => {
+  it('shows both margins as 0-100 sliders with their defaults and saves changes', async () => {
     render(<ProviderSettings />);
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'New profile' })).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
 
-    const allowance = screen.getByLabelText('safety allowance before calibration percent');
-    expect(allowance).toHaveValue(25);
+    const safety = screen.getByRole('slider', { name: 'Context safety margin before compaction' });
+    const allowance = screen.getByRole('slider', {
+      name: 'Token estimate allowance before calibration',
+    });
+    for (const slider of [safety, allowance]) {
+      expect(slider).toHaveAttribute('min', '0');
+      expect(slider).toHaveAttribute('max', '100');
+    }
+    expect(safety).toHaveValue('10');
+    expect(allowance).toHaveValue('25');
+    expect(screen.getByText('10%')).toBeInTheDocument();
+
+    fireEvent.change(safety, { target: { value: '20' } });
     fireEvent.change(allowance, { target: { value: '40' } });
+    expect(screen.getByText('20%')).toBeInTheDocument();
     fireEvent.submit(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(saveProfileMock).toHaveBeenCalledTimes(1));
     const [saved] = saveProfileMock.mock.calls[0] as [ProviderProfile];
+    expect(saved.model.safetyMarginPercent).toBe(20);
     expect(saved.model.uncalibratedMarginPercent).toBe(40);
   });
 
