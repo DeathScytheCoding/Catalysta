@@ -2,5 +2,5 @@
 - Write commit messages as type(scope): title, with past-tense bullet points in the body.
 - Run `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` from the root.
 - Add a Decisions Log entry in `docs/DECISIONS.md` for any change that weakens an acceptance threshold.
-- Do not start Sprint 4 work; PB-011 and PB-012 are deferred.
+- Sprint 4 (PB-011, PB-012) was authorized by the Product Owner on 2026-12-10; do not start Sprint 5 work without explicit authorization.
 - Keep text files LF-ended to match `.gitattributes` and rustfmt's `newline_style`.
