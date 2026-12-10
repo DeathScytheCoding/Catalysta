@@ -451,7 +451,7 @@ Added 2026-12-09; the detailed plan is [`plans/sprint-3.md`](../plans/sprint-3.m
 | S3-15 | Persist user messages so resume restores the whole conversation (minimal K-015 fix; core-owned history stays in PB-011) | A resume test restores user and assistant turns in order | Done 2026-12-09 |
 | S3-16 | Run and record the live smoke test AC-PR-2 (chat, tool-call round trip, cancel) on Tiel Coder 35B-A3B via Polystrata, and on LM Studio if available | Results recorded in `docs/` | **Open** — no live server was reachable on 2026-12-09 (nothing on `127.0.0.1:1234`); needs the PO or a session with the model server running |
 | S3-17 | Re-run every gate (Rust fmt/clippy/test; frontend typecheck/lint/format/test/build) and record the results | All green, recorded | Done 2026-12-09: Rust fmt/clippy clean; 97 Rust tests pass; frontend typecheck/lint/format/test (13)/build green |
-| S3-18 | Open a pull request from `feature/sprint-3` to `main`; after it merges, retarget PR 3 to `main` | Sprint 3 on `main` | In progress 2026-12-09: pull request opened from `feature/sprint-3`; PR 3 retarget follows the merge |
+| S3-18 | Open a pull request from `feature/sprint-3` to `main` (PR 3 was already merged into `feature/sprint-3`, so it needs no retarget) | Sprint 3 on `main` | In progress 2026-12-09: PR 4 opened; waiting on merge |
 
 ## 7b. Risks, dependencies, and open decisions
 

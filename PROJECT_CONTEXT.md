@@ -185,7 +185,7 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 **Sprint 3 close-out is done except two items** (`docs/DYNAMIC-SCRUM.md` §7a.1):
 - **S3-16:** run and record the live smoke test AC-PR-2 (chat, tool-call round trip, cancel) on a real
   server. No server was reachable on 2026-12-09 (nothing on `127.0.0.1:1234`), so it was not run.
-- **S3-18:** merge PR 4 (`feature/sprint-3` → `main`; the PO merges), then retarget PR 3 to `main`.
+- **S3-18:** merge PR 4 (`feature/sprint-3` → `main`; the PO merges). PR 3 was already merged into `feature/sprint-3`; no retarget needed.
 
 Done 2026-12-09: SSE parser fix committed (comments and `event:`/`id:`/`retry:` ignored, stream
 diagnostics at `debug!`); `cargo fmt` applied and `rust-toolchain.toml` pinned to `1.100.1` (K-018);
@@ -213,4 +213,4 @@ real API key before K-009 is resolved; stage/commit/push unless asked.
 ## Git Status
 
 Branch `feature/sprint-3`, clean and pushed, with PR 4 open to `main`. PR 3 (the rescope docs) was
-merged into `feature/sprint-3` and still needs retargeting once PR 4 merges. `CLAUDE.md` is committed.
+merged into `feature/sprint-3`, so it needs no retarget. `CLAUDE.md` is committed.
