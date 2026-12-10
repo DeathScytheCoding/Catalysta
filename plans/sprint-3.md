@@ -258,23 +258,54 @@ The following tasks implement the selected Product Backlog Items. The agent shou
 
 ## Sprint Review
 
-**Review date:** TBD (set when Sprint start date is agreed)
+**Review date:** 2026-12-10 (on `feature/sprint-3` at `f38fde0`, PR 4 open; fixes below applied the same day)
+
+**Increment reviewed:** PB-010 (13), PB-013 (8), PB-014 (13): 34 points, against 29 in Sprint 2. The sprint was delivered 2026-12-01 and then reopened for close-out (`DYNAMIC-SCRUM.md` §7a.1).
 
 **Demonstration checklist**
 
-- [ ] Launch the application and open the chat interface.
-- [ ] Send a chat message and demonstrate live streaming output against the mock endpoint.
-- [ ] Demonstrate cancellation of an in-flight streamed response.
-- [ ] Run the same streaming interaction against the mock's error paths (auth/server failures).
-- [ ] Demonstrate conversation resume.
-- [ ] Run Rust and frontend verification commands.
-- [ ] Confirm Sprint 1/2 functionality remains operational.
+- [ ] Launch the application and open the chat interface. *Not demonstrated in the review; the desktop binary builds.*
+- [x] Live streaming output against the mock endpoint. *Shown by provider-contract tests.*
+- [x] Cancellation of an in-flight streamed response. *Contract tests, now held to < 1 s.*
+- [x] The mock's error paths (auth and server failures). *Contract tests.*
+- [x] Conversation resume. *Resume test restores user and assistant turns (S3-15); not demonstrated in the UI.*
+- [x] Rust and frontend verification commands. *All green (see below).*
+- [ ] Confirm Sprint 1/2 functionality remains operational. *The tests pass; the app was not launched.*
 
-**Feedback / Product Owner decisions:** TBD at review.
+**Acceptance criteria at review time (before fixes)**
+
+| # | Criterion | Finding |
+|---|---|---|
+| 1 | SSE buffering, token order, `[DONE]` | Met |
+| 2 | Sub-second cancel; queue not corrupted | **Not met.** Retry waits ignored cancel (a `Retry-After: 60` blocked it for a minute). Waiting chats raced for the slot, so the running chat could differ from the entry recorded as in flight and become uncancellable |
+| 3 | Non-2xx as `ProviderError` | Met (K-012 resolved) |
+| 4 | Backoff, jitter, `Retry-After`, no retry on 401 | Met, but `Retry-After` was uncapped |
+| 5 | Single serialized queue (ARCH-7) | Structurally met; order not guaranteed (see 2) |
+| 6 | Chat UI: streaming, meter, cancel, resume | Met in code |
+| 7 | AC-PR-1 contract tests | **Partial.** Streamed `tool_calls` were never parsed; the cancel test allowed 2 s against the spec's < 1 s, without a Decisions Log entry |
+| 8 | Test coverage | Met apart from tool calls and the queue race |
+| 9 | No secrets in logs | Met. Error messages carry the raw response body |
+| 10 | Builds; Sprint 1/2 intact | Met in build and tests |
+| 11 | MASTER-SPEC authoritative | See 7 |
+
+**Fixes applied after the review (2026-12-10, D-028)**
+
+- S3-19: streamed tool calls (single, parallel, partial JSON) are assembled and normalized; the mock streams them with `--tool-calls`.
+- S3-20: a chat waits with `RequestQueue::wait_for_turn(id)`, which promotes only its own entry (FIFO within a priority) and returns at once if it was cancelled while waiting.
+- S3-21: retry waits check for cancellation every 50 ms; a `Retry-After` over 30 s surfaces the error; the cancel test is held to < 1 s; the mock gains `--retry-after`.
+- S3-22: removed the unused `tokio-util` workspace dependency.
+- Found K-019: `cargo test` alone runs the contract tests against a stale mock binary; run `cargo build --workspace` first.
+
+**Verification after fixes:** `cargo fmt --check` and `clippy -D warnings` clean on rustc 1.100.1 (msvc). 114 Rust tests pass: 88 core unit, 16 provider contract, 10 mock. The frontend is unchanged; at review time typecheck, lint, format, 18 tests, and build were green.
+
+**Still open**
+
+- S3-16: the live smoke test AC-PR-2 (chat, tool-call round trip, cancel) on a real model server. Needs the PO or a session with the server running.
+- S3-18: merge PR 4 into `main`.
+
+**Outcome:** PB-013 and PB-014 accepted. PB-010 accepted once S3-16 is recorded, since the live tool-call round trip is the one AC-PR-2 path not yet exercised. Sprint 3 closes when PR 4 merges.
 
 **Deferred to Sprint 4 (documented at planning):** immutable context ledger + working-context view (PB-011), token estimation/calibration/output-reasoning reservation, and the preflight guard (PB-012). The request queue (S3-08) is built to accept the preflight guard as the next increment.
-
-**Outcome:** TBD
 
 ## Risks
 

@@ -177,7 +177,10 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 - **Resume restores `user` and `assistant` events.** `chat` persists the new user turn before queueing
   and the completed assistant turn after streaming; `reconstructMessages` reads both kinds.
 - **A locked `target/debug/incremental/` dir can fail `cargo test`** with "Access is denied (os error 5)"
-  on Windows; retrying after the lock clears worked.
+  on Windows; retrying after the lock clears worked. `CARGO_INCREMENTAL=0` avoids it.
+- **Run `cargo build --workspace` before `cargo test`.** The provider-contract tests launch
+  `target/debug/catalysta-mock.exe`, and `cargo test` alone does not rebuild that binary (it is
+  another package's bin). Without the build, tests run against a stale mock (K-019). CI builds first.
 - **`chat_resume`'s `Event[]` IS camelCase.** Unlike event payloads, `chat_resume` is a command
   *return*, so its `Event` fields are camelCased (`createdAt`, etc.). The frontend `reconstructMessages`
   reads `payload.role`/`payload.content` from the generic `Event.payload` (raw JSON), which is unaffected.
