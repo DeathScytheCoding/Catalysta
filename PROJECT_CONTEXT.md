@@ -29,13 +29,29 @@ scrum-style Backlog/Sprint/Task views over project memory.
 
 **Phase 0 = Foundation** (Sprint 1 + Sprint 2) is Done and committed.
 
-**Phase 1 = streaming chat** (Sprint 3) is implemented and committed on `feature/sprint-3`. Close-out
-work finished 2026-12-09 (S3-12–S3-15, S3-17) and is in [PR 4](https://github.com/DeathScytheCoding/Catalysta/pull/4)
-to `main`; it is not merged yet. S3-16 (live smoke AC-PR-2) is still open. The ledger, token estimation, and preflight
-guard that the old plan counted as Phase 1 are now **Phase 2 / Sprint 4**.
+**Phase 1 = streaming chat** (Sprint 3) is Done and merged to `main` (PR 4, 2026-12-10).
 
-**Sprint 4 is planned but NOT authorized and NOT started** (`CLAUDE.md`: do not start Sprint 4 work;
-PB-011/PB-012 are deferred until the PO says go). Planned shape: ledger + preflight guard + keyring (K-009).
+**Sprint 4 (Context core I: PB-011, PB-012, PB-042) is implemented on `feature/sprint-4`** (2026-12-10),
+authorized by the PO with the plan's decisions S4-Q1–Q6 approved (D-029). Plan and status:
+[`plans/sprint-4.md`](plans/sprint-4.md). Sprint 5 needs explicit authorization (`CLAUDE.md`).
+
+### Sprint 4 at a glance (where things live)
+
+- `crates/catalysta-core/src/context/`: `store.rs` (append-only ledger in SQLite, migration 2, triggers
+  reject UPDATE/DELETE, one-time Sprint 3 event import), `view.rs` (working context: user/system pinned,
+  reasoning dropped after its turn by a recorded operation), `estimate.rs` (`cl100k_base` + 4/message +
+  3/request), `budget.rs` (`InputBudget = (W − R) × 0.9`, reasoning allowances), `calibration.rs`
+  (per-profile factor, 1.25 until the first usage report), `pipeline.rs` (`run_turn`: queue → guard →
+  provider → ledger; the only chat path).
+- `crates/catalysta-core/src/credentials.rs`: `KeyringCredentialStore` (Windows Credential Manager),
+  `Secret` (redacts itself), legacy plain-text references migrated at startup and on save.
+- Tauri: `chat_send(profileId, conversationId, text)`, `chat_resume(conversationId)`,
+  `conversations_list`, `conversation_create`, `context_usage`, `profiles_set_key`, `profiles_has_key`,
+  `profiles_warnings`. The old `chat(messages)` command is gone.
+- Mock: `--context-window`, `--token-skew`, `--usage-factor`, `--no-usage`, `--reject-stream-options`;
+  usage is sent only when `stream_options.include_usage` is requested.
+- Soak: `crates/catalysta-core/tests/context_soak.rs` (3 tiers × 5 endpoint behaviours × 300 turns,
+  ~25 s). `SOAK_TURNS` overrides the turn count.
 
 ## Rescope (2026-12-09): what changed in the docs
 
@@ -197,10 +213,13 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 3 close-out is done except two items** (`docs/DYNAMIC-SCRUM.md` §7a.1):
-- **S3-16:** run and record the live smoke test AC-PR-2 (chat, tool-call round trip, cancel) on a real
-  server. No server was reachable on 2026-12-09 (nothing on `127.0.0.1:1234`), so it was not run.
-- **S3-18:** merge PR 4 (`feature/sprint-3` → `main`; the PO merges). PR 3 was already merged into `feature/sprint-3`; no retarget needed.
+**Sprint 4 is implemented on `feature/sprint-4` (2026-12-10); next is its review and PR.** Gates on
+that date: fmt and clippy clean; 127 core unit + 21 provider-contract + 1 soak + 12 mock Rust tests;
+frontend typecheck/lint/format/build green with 23 tests. Not yet done: launching the desktop app
+against a real Sprint 3 database (the import is tested on temporary databases only) and a live-server
+check of usage reporting and the guard.
+
+*Historical (Sprint 3 close-out, done):* S3-16 reported done by the PO 2026-12-10; PR 4 merged.
 
 Done 2026-12-09: SSE parser fix committed (comments and `event:`/`id:`/`retry:` ignored, stream
 diagnostics at `debug!`); `cargo fmt` applied and `rust-toolchain.toml` pinned to `1.100.1` (K-018);
@@ -223,14 +242,13 @@ model (Tiel Coder 35B-A3B) with Arm R at 128k as the reference; DCG = destructiv
 Git CLI with no mutating model tools; memory in SQLite only; three modes; D-020–D-024 accepted. **No PO
 decisions are open.** Backlog total 259 points (PB-055 added).
 
-**Do NOT:** start Sprint 4 work; implement orchestration, subagents, the knowledge base, or scrum views
-(all deferred); build a chat path that bypasses the request queue or the future preflight guard; use a
-real API key before K-009 is resolved; stage/commit/push unless asked.
+**Do NOT:** start Sprint 5 work without authorization; implement orchestration, subagents, the knowledge
+base, or scrum views (all deferred); build a chat path that bypasses `context::pipeline::run_turn` (the
+queue and the preflight guard); store an API key anywhere but the credential store; commit to `main`.
 
 **Re-launch the app to inspect:** from `apps/desktop/src-tauri/`, run
 `node ..\..\frontend\node_modules\@tauri-apps\cli\tauri.js dev` (cargo on PATH); open the chat UI.
 
 ## Git Status
 
-Branch `feature/sprint-3`, clean and pushed, with PR 4 open to `main`. PR 3 (the rescope docs) was
-merged into `feature/sprint-3`, so it needs no retarget. `CLAUDE.md` is committed.
+Branch `feature/sprint-4` (from `main` after PR 4 merged). Sprint 4 work is committed there; no PR yet.

@@ -4,7 +4,7 @@
 |---|---|
 | Branch | `feature/sprint-4` |
 | Sprint | 4 |
-| State | **Planning.** Sprint 4 authorized by the PO on 2026-12-10 (`CLAUDE.md`). Implementation starts once the PO approves this plan and the open decisions below |
+| State | **Implemented 2026-12-10; in review.** Authorized and plan approved by the PO on 2026-12-10 (S4-Q1–Q6 accepted as recommended, D-029) |
 | Sprint Goal | Every chat request is built by the core from an immutable ledger and passes a preflight guard that never sends an over-limit request; the frontend stops owning conversation state; API keys live in the OS credential store |
 | Selected PBIs | PB-011 (ledger and working-context view, 13), PB-012 (token estimation, reservation, calibration, preflight guard, 13), PB-042 (keyring, 3): **29 points**, against observed velocity of 29 (S2) and 34 (S3) |
 | Traceability | `MASTER-SPEC.md` CX-1, CX-2, CX-6, CX-8, CX-9, PR-7, PR-10, PR-11, PR-12, ARCH-2, ARCH-7, CH-4, DA-1, DA-5; AC-CX-1, AC-CX-4, AC-CX-10; K-009, K-015, K-016 |
@@ -54,7 +54,7 @@ Sprint 3 delivered a streaming chat path, but the frontend owns the conversation
 
 **Mock (for AC-CX-1).** The mock gains `--context-window N` (it rejects over-limit requests with an OpenAI-style overflow error) and reports a deterministic **true** `prompt_tokens` from its own count, with `--token-skew F` to simulate a server whose tokenizer differs from the app's. This makes "0 over-limit requests" measurable against something other than the guard's own estimate.
 
-## Open decisions (PO, before implementation)
+## Decisions (approved by the PO 2026-12-10, D-029)
 
 | ID | Question | Recommendation |
 |---|---|---|
@@ -71,20 +71,20 @@ Work in this order; each task builds and passes its tests before the next starts
 
 | ID | Task | PBI | Evidence of done | Status |
 |---|---|---|---|---|
-| S4-01 | Confirm `tiktoken-rs` and `keyring` build on the pinned toolchain (msvc and CI); record sizes and features | PB-012, PB-042 | Both build in CI; findings in `DECISIONS.md` | Pending |
-| S4-02 | `CredentialStore` trait, `keyring` backend, in-memory test backend; profile save/load routes keys through it; redaction test | PB-042 | Round-trip test; a test asserts the key never appears in logs, events, or IPC payloads; K-009 resolved | Pending |
-| S4-03 | Ledger schema and forward migration (`conversations`, `ledger_items`, `context_operations`), plus a one-time import of Sprint 3 `user`/`assistant` events | PB-011 | Migration test on a copy of a Sprint 3 database: rows preserved, order kept | Pending |
-| S4-04 | Ledger store: append-only API, content hashes, no update or delete | PB-011 | Unit tests; a test proves hashes are unchanged after appends (start of AC-CX-3) | Pending |
-| S4-05 | Working-context view: pinned user and system items, reasoning excluded after its turn, operations recorded | PB-011 | Property tests: every pinned item is in every view (AC-CX-4); reasoning never in a later turn's view | Pending |
-| S4-06 | Token estimator: tokenizer, message overhead, calibration factor (EWMA) persisted per profile | PB-012 | Unit tests; calibration converges on a skewed mock to ≤ 5% median error (AC-CX-10 on the mock) | Pending |
-| S4-07 | Budget and reservation: `InputBudget`, `R` with reasoning allowance, margin; profile fields and migration | PB-012 | Unit tests over the formula and edge cases (no window, R ≥ W) | Pending |
-| S4-08 | Preflight guard inside the request pipeline; abort with an actionable error; fixed-overhead warning | PB-012 | Tests: an over-budget request is never sent (the mock sees zero requests); the error text names the numbers | Pending |
-| S4-09 | Streamed usage: `include_usage`, fallback when rejected, no-usage recording, silent-truncation warning | PB-012 | Contract tests against the mock for each case; K-016 resolved | Pending |
-| S4-10 | Mock: `--context-window`, true `prompt_tokens`, `--token-skew`, overflow error body | PB-012 | Mock unit tests; contract test for the overflow error mapping | Pending |
-| S4-11 | Move the chat path into the core: `chat_send(conversation_id, text)`, resume from the ledger, new conversation | PB-011 | Core tests for send and resume; the Tauri command no longer accepts a message history | Pending |
-| S4-12 | Frontend: send only the new message, render from ledger items, show guard and truncation warnings, context meter from the core's view estimate | PB-011, PB-012 | Frontend tests; typecheck, lint, format, build | Pending |
-| S4-13 | Zero-overflow soak (AC-CX-1, reduced): ≥ 3 window tiers × ≥ 5 seeds × scripted turns against the skewed mock, including wrong usage and no usage | PB-012 | Soak test in CI: 0 requests with true tokens + R > W; 0 sent with estimate > InputBudget; 0 server overflow errors | Pending |
-| S4-14 | Docs: `PROJECT_CONTEXT.md`, `DECISIONS.md` (S4-Q1–Q6 and any new decisions), `KNOWN_ISSUES.md` (overflow retry deferred), `DYNAMIC-SCRUM.md` statuses | All | Docs match the code | Pending |
+| S4-01 | Confirm `tiktoken-rs` and `keyring` build on the pinned toolchain (msvc and CI); record sizes and features | PB-012, PB-042 | Both build in CI; findings in `DECISIONS.md` | Done: `tiktoken-rs` 0.7, `keyring` 3 build on 1.100.1 msvc (D-029) |
+| S4-02 | `CredentialStore` trait, `keyring` backend, in-memory test backend; profile save/load routes keys through it; redaction test | PB-042 | Round-trip test; a test asserts the key never appears in logs, events, or IPC payloads; K-009 resolved | Done: `credentials.rs`; redaction, round-trip, legacy-migration tests; OS store test runs when available |
+| S4-03 | Ledger schema and forward migration (`conversations`, `ledger_items`, `context_operations`), plus a one-time import of Sprint 3 `user`/`assistant` events | PB-011 | Migration test on a copy of a Sprint 3 database: rows preserved, order kept | Done: migration 2; import tested on a temp database (order, reasoning split, runs once). The import runs in the app at startup rather than inside the SQL migration |
+| S4-04 | Ledger store: append-only API, content hashes, no update or delete | PB-011 | Unit tests; a test proves hashes are unchanged after appends (start of AC-CX-3) | Done: triggers reject UPDATE/DELETE; hash-stability test |
+| S4-05 | Working-context view: pinned user and system items, reasoning excluded after its turn, operations recorded | PB-011 | Property tests: every pinned item is in every view (AC-CX-4); reasoning never in a later turn's view | Done: pinned-survival property test (AC-CX-4); reasoning dropped by a recorded operation |
+| S4-06 | Token estimator: tokenizer, message overhead, calibration factor (EWMA) persisted per profile | PB-012 | Unit tests; calibration converges on a skewed mock to ≤ 5% median error (AC-CX-10 on the mock) | Done: soak shows median estimate error 0.1–0.3%, p95 ≤ 4% on skewed mocks (AC-CX-10, mock) |
+| S4-07 | Budget and reservation: `InputBudget`, `R` with reasoning allowance, margin; profile fields and migration | PB-012 | Unit tests over the formula and edge cases (no window, R ≥ W) | Done: `budget.rs` with tests (formula, no window, R ≥ W, warnings) |
+| S4-08 | Preflight guard inside the request pipeline; abort with an actionable error; fixed-overhead warning | PB-012 | Tests: an over-budget request is never sent (the mock sees zero requests); the error text names the numbers | Done: guard in `run_turn`; refused requests reach neither the server nor the ledger (pipeline tests) |
+| S4-09 | Streamed usage: `include_usage`, fallback when rejected, no-usage recording, silent-truncation warning | PB-012 | Contract tests against the mock for each case; K-016 resolved | Done: contract tests for usage on request, `stream_options` fallback, overflow mapping |
+| S4-10 | Mock: `--context-window`, true `prompt_tokens`, `--token-skew`, overflow error body | PB-012 | Mock unit tests; contract test for the overflow error mapping | Done: mock flags and unit tests |
+| S4-11 | Move the chat path into the core: `chat_send(conversation_id, text)`, resume from the ledger, new conversation | PB-011 | Core tests for send and resume; the Tauri command no longer accepts a message history | Done: `chat_send`, `chat_resume(conversationId)`, conversations, `context_usage` |
+| S4-12 | Frontend: send only the new message, render from ledger items, show guard and truncation warnings, context meter from the core's view estimate | PB-011, PB-012 | Frontend tests; typecheck, lint, format, build | Done: Chat and ProviderSettings updated (API key, reasoning level, warnings, meter, refusals); 23 frontend tests |
+| S4-13 | Zero-overflow soak (AC-CX-1, reduced): ≥ 3 window tiers × ≥ 5 seeds × scripted turns against the skewed mock, including wrong usage and no usage | PB-012 | Soak test in CI: 0 requests with true tokens + R > W; 0 sent with estimate > InputBudget; 0 server overflow errors | Done: `tests/context_soak.rs`, 14 runs × 300 turns, 0 overflows (D-030) |
+| S4-14 | Docs: `PROJECT_CONTEXT.md`, `DECISIONS.md` (S4-Q1–Q6 and any new decisions), `KNOWN_ISSUES.md` (overflow retry deferred), `DYNAMIC-SCRUM.md` statuses | All | Docs match the code | Done: this plan, `DECISIONS.md` D-029/D-030, `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md`, `PROJECT_CONTEXT.md` |
 
 ## Acceptance summary
 
