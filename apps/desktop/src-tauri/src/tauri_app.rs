@@ -21,6 +21,7 @@ use catalysta_core::command::Command;
 use catalysta_core::event::Event;
 use catalysta_core::persistence::EventStore;
 use catalysta_core::persistence_sqlite::SqliteEventStore;
+use catalysta_core::request_queue::RequestQueue;
 use catalysta_core::settings::{
     AppSettings, ProviderProfile, SettingsService, SqliteSettingsStore,
 };
@@ -65,6 +66,9 @@ pub fn run() {
             let settings_store =
                 SqliteSettingsStore::open(&db_path).expect("failed to open the settings store");
             app.manage(SettingsService::new(settings_store));
+            // The serialized request pipeline (ARCH-7). One queue instance is
+            // shared by every chat command so requests run one at a time.
+            app.manage(RequestQueue::new(1024));
             Ok(())
         })
         .invoke_handler(generate_handler![
@@ -75,6 +79,9 @@ pub fn run() {
             profiles_get,
             profiles_save,
             profiles_delete,
+            crate::chat::chat,
+            crate::chat::chat_cancel,
+            crate::chat::chat_resume,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build the Tauri app");

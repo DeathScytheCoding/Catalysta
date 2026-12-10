@@ -1,0 +1,71 @@
+warning: unused workspace dependency `tokio-util`
+  --> Cargo.toml:41:1
+   |
+41 | tokio-util = { version = "0.7", features = ["io"] }
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `tokio-util`
+warning: workspace (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.55s
+     Running tests\provider_contract.rs (target\debug\build\catalysta-core/91c4c61f9bf5b1c8\out\provider_contract-91c4c61f9bf5b1c8.exe)
+
+running 1 test
+catalysta-mock listening on http://127.0.0.1:56550
+  GET  /v1/models             -> model list
+  GET  /v1/models/{id}      -> single model
+  POST /v1/chat/completions   -> mock completion
+  (MOCK_STREAM: chat completions stream SSE when request asks)
+[DEBUG] consume_stream start: status=200 OK
+[DEBUG] data event len=127
+[UNIQUE_MARKER_42] parse_chunk active
+[DEBUG] parse_chunk: payload={"choices":[{"delta":{"content":"This"},"finish_reason":null,"index":0}],"id":"chatcmpl-mock","object":"chat.completion.
+[DEBUG] parse_chunk END: state.content len=0
+[DEBUG] data event len=125
+[UNIQUE_MARKER_42] parse_chunk active
+[DEBUG] parse_chunk: payload={"choices":[{"delta":{"content":"is"},"finish_reason":null,"index":0}],"id":"chatcmpl-mock","object":"chat.completion.ch
+[DEBUG] parse_chunk END: state.content len=0
+[DEBUG] data event len=124
+[UNIQUE_MARKER_42] parse_chunk active
+[DEBUG] parse_chunk: payload={"choices":[{"delta":{"content":"a"},"finish_reason":null,"index":0}],"id":"chatcmpl-mock","object":"chat.completion.chu
+[DEBUG] parse_chunk END: state.content len=0
+[DEBUG] data event len=136
+[UNIQUE_MARKER_42] parse_chunk active
+[DEBUG] parse_chunk: payload={"choices":[{"delta":{"content":"deterministic"},"finish_reason":null,"index":0}],"id":"chatcmpl-mock","object":"chat.co
+[DEBUG] parse_chunk END: state.content len=0
+[DEBUG] chunk 1: 4 event(s), first_bytes=[100, 97, 116, 97, 58, 32, 123, 34, 99, 104, 111, 105, 99, 101, 115, 34, 58, 91, 123, 34, 100, 101, 108, 116, 97, 34, 58, 123, 34, 99, 111, 110, 116, 101, 110, 116, 34, 58, 34, 84, 104, 105, 115, 34, 125, 44, 34, 102, 105, 110, 105, 115, 104, 95, 114, 101, 97, 115, 111, 110, 34, 58, 110, 117, 108, 108, 44, 34, 105, 110, 100, 101, 120, 34, 58, 48, 125, 93, 44, 34, 105, 100, 34, 58, 34, 99, 104, 97, 116, 99, 109, 112, 108, 45, 109, 111, 99, 107, 34, 44, 34, 111, 98, 106, 101, 99, 116, 34, 58, 34, 99, 104, 97, 116, 46, 99, 111, 109, 112, 108, 101, 116, 105, 111, 110, 46, 99, 104, 117, 110, 107, 34, 125, 13, 10, 100, 97, 116, 97, 58, 32, 123, 34, 99, 104, 111, 105, 99, 101, 115, 34, 58, 91, 123, 34, 100, 101, 108, 116, 97, 34, 58, 123, 34, 99, 111, 110, 116, 101, 110, 116, 34, 58, 34, 105, 115, 34, 125, 44, 34, 102, 105, 110, 105, 115, 104, 95, 114, 101, 97, 115, 111, 110, 34, 58, 110, 117, 108, 108, 44, 34, 105, 110, 100, 101, 120, 34, 58, 48, 125, 93, 44, 34, 105, 100, 34, 58, 34, 99, 104, 97, 116, 99, 109, 112, 108, 45, 109, 111, 99, 107, 34, 44, 34, 111, 98, 106, 101, 99, 116, 34, 58, 34, 99, 104, 97, 116, 46, 99, 111, 109, 112, 108, 101, 116, 105, 111, 110, 46, 99, 104, 117, 110, 107, 34, 125, 13, 10, 100, 97, 116, 97, 58, 32, 123, 34, 99, 104, 111, 105, 99, 101, 115, 34, 58, 91, 123, 34, 100, 101, 108, 116, 97, 34, 58, 123, 34, 99, 111, 110, 116, 101, 110, 116, 34, 58, 34, 97, 34, 125, 44, 34, 102, 105, 110, 105, 115, 104, 95, 114, 101, 97, 115, 111, 110, 34, 58, 110, 117, 108, 108, 44, 34, 105, 110, 100, 101, 120, 34, 58, 48, 125, 93, 44, 34, 105, 100, 34, 58, 34, 99, 104, 97, 116, 99, 109, 112, 108, 45, 109, 111, 99, 107, 34, 44, 34, 111, 98, 106, 101, 99, 116, 34, 58, 34, 99, 104, 97, 116, 46, 99, 111, 109, 112, 108, 101, 116, 105, 111, 110, 46, 99, 104, 117, 110, 107, 34, 125, 13, 10, 100, 97, 116, 97, 58, 32, 123, 34, 99, 104, 111, 105, 99, 101, 115, 34, 58, 91, 123, 34, 100, 101, 108, 116, 97, 34, 58, 123, 34, 99, 111, 110, 116, 101, 110, 116, 34, 58, 34, 100, 101, 116, 101, 114, 109, 105, 110, 105, 115, 116, 105, 99, 34, 125, 44, 34, 102, 105, 110, 105, 115, 104, 95, 114, 101, 97, 115, 111, 110, 34, 58, 110, 117, 108, 108, 44, 34, 105, 110, 100, 101, 120, 34, 58, 48, 125, 93, 44, 34, 105, 100, 34, 58, 34, 99, 104, 97, 116, 99, 109, 112, 108, 45, 109, 111, 99, 107, 34, 44, 34, 111, 98, 106, 101, 99, 116, 34, 58, 34, 99, 104, 97, 116, 46, 99, 111, 109, 112, 108, 101, 116, 105, 111, 110, 46, 99, 104, 117, 110, 107, 34, 125, 13, 10]
+[DEBUG] data event len=127
+[UNIQUE_MARKER_42] parse_chunk active
+[DEBUG] parse_chunk: payload={"choices":[{"delta":{"content":"mock"},"finish_reason":null,"index":0}],"id":"chatcmpl-mock","object":"chat.completion.
+[DEBUG] parse_chunk END: state.content len=0
+[DEBUG] data event len=131
+[UNIQUE_MARKER_42] parse_chunk active
+[DEBUG] parse_chunk: payload={"choices":[{"delta":{"content":"streamed"},"finish_reason":null,"index":0}],"id":"chatcmpl-mock","object":"chat.complet
+[DEBUG] parse_chunk END: state.content len=0
+[DEBUG] data event len=133
+[UNIQUE_MARKER_42] parse_chunk active
+[DEBUG] parse_chunk: payload={"choices":[{"delta":{"content":"completion"},"finish_reason":null,"index":0}],"id":"chatcmpl-mock","object":"chat.compl
+[DEBUG] parse_chunk END: state.content len=0
+[DEBUG] data event len=126
+[UNIQUE_MARKER_42] parse_chunk active
+[DEBUG] parse_chunk: payload={"choices":[{"delta":{"content":"for"},"finish_reason":null,"index":0}],"id":"chatcmpl-mock","object":"chat.completion.c
+[DEBUG] parse_chunk END: state.content len=0
+[DEBUG] data event len=130
+[UNIQUE_MARKER_42] parse_chunk active
+[DEBUG] parse_chunk: payload={"choices":[{"delta":{"content":"testing"},"finish_reason":null,"index":0}],"id":"chatcmpl-mock","object":"chat.completi
+[DEBUG] parse_chunk END: state.content len=0
+[DEBUG] data event len=124
+[UNIQUE_MARKER_42] parse_chunk active
+[DEBUG] parse_chunk: payload={"choices":[{"delta":{"content":"."},"finish_reason":null,"index":0}],"id":"chatcmpl-mock","object":"chat.completion.chu
+[DEBUG] parse_chunk END: state.content len=0
+[DEBUG] data event len=182
+[UNIQUE_MARKER_42] parse_chunk active
+[DEBUG] parse_chunk: payload={"choices":[{"delta":{},"finish_reason":"stop","index":0}],"id":"chatcmpl-mock","object":"chat.completion.chunk","usage"
+[DEBUG] parse_chunk END: state.content len=0
+[DEBUG] finalize: content len=0
+[DEBUG] finalize: response content len=0
+[DEBUG] chat_stream return: Ok(0) (content len=0)
+test streamed_chat_reassembles_tokens_in_order_and_parses_usage ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.55s
+

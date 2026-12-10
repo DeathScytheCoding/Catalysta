@@ -1,7 +1,7 @@
 # Pin the toolchain used for local development and CI so that builds are
 # reproducible. rustup installs the pinned channel automatically.
 [toolchain]
-channel = "stable"
+channel = "1.100.1"
 components = [
     "rust-std",
     "cargo",

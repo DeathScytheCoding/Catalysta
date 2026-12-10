@@ -1,151 +1,236 @@
 # Catalysta — Project Context
 
-> Last updated: 2026-11-30 11:39 UTC / 2026-11-30 06:39 America/Indianapolis (UTC-5).
+> Last updated: 2026-12-09 21:55 UTC / 2026-12-09 16:55 America/Indianapolis (UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
 > exact build/test commands, and what hurt while working here.
 
 ## What Catalysta Is
 
-A **Windows-first, local-first AI coding environment** (local Cursor/Claude Desktop).
-Architecture separates a UI-agnostic **Rust core** (owns all state/business logic) from a
-**pure view** (React frontend). Every model request passes through a preflight guard.
+A **Windows-first, local-first AI coding environment**. Architecture separates a UI-agnostic
+**Rust core** (owns all state/business logic) from a **pure view** (React frontend). Every model
+request passes through a preflight guard (planned; Sprint 4).
+
+**MVP scope (rescoped 2026-12-09, spec v3.0):** (1) chat with tool calling, built on the Sprint 3
+streaming chat and request queue; (2) an integrated IDE surface on an *embedded* editor component
+(CodeMirror 6 recommended, spike-gated; no editor from scratch), plus file explorer and terminal;
+(3) Git tools (status, diff, stage/unstage, commit, branch; not a full client); (4) context folding
+and intelligent truncation, the core differentiator, with the ledger, preflight guard, and recovery
+design; (5) project memory, a structured agent-maintained store of typed entries (no embeddings).
+**Deferred, not deleted:** multi-agent orchestration/subagents (incl. stalled-agent detection and
+escalation), the full persistent knowledge base, mobile/remote supervision. **Planned v2:**
+scrum-style Backlog/Sprint/Task views over project memory.
 
 - **License:** GPL-3.0-or-later.
-- **Authoritative spec:** [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md).
-- **Subordinate:** [`docs/DYNAMIC-SCRUM.md`](docs/DYNAMIC-SCRUM.md).
+- **Authoritative spec:** [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md) (v3.0, 2026-12-09).
+- **Subordinate:** [`docs/DYNAMIC-SCRUM.md`](docs/DYNAMIC-SCRUM.md), [`docs/DECISIONS.md`](docs/DECISIONS.md),
+  [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
 
-## Phase 0 Maintenance — Quality Gates
+## Phase / Sprint
 
-A batch of quality-gate / security fixes was applied (all verified this session):
+**Phase 0 = Foundation** (Sprint 1 + Sprint 2) is Done and committed.
 
-1. **Frontend Prettier** — formatted `apps/desktop/frontend/src/App.tsx` and `apps/desktop/frontend/src/components/ProviderSettings.tsx`. `npm run format:check` passes.
-2. **cargo fmt** — reformatted `crates/catalysta-core/tests/provider_contract.rs` ~L273 (assert/matches formatting). `cargo fmt --all -- --check` clean.
-3. **Security — note text leak** — removed `tracing::info!("record command received: {text}")` from the `record` command in `apps/desktop/src-tauri/src/tauri_app.rs`; it now logs only the event id. Prevents secrets in notes from reaching stderr unredacted.
-4. **Duplicate event-log render** — removed the locally-reconstructed `setLog` append from `onSubmit` in `apps/desktop/frontend/src/App.tsx`; the `invoke('record')` result is discarded and the `demo-event` listener is the single source of truth. Prevents each recorded note from rendering twice.
-5. **Dangling selected profile** — `delete_profile` in `crates/catalysta-core/src/settings/service.rs` now clears AND persists `selected_provider_id` to SQLite when the deleted profile is the selected one. Prevents `load()` restoring a selection pointing at a deleted profile.
+**Phase 1 = streaming chat** (Sprint 3) is implemented and committed on `feature/sprint-3`. Close-out
+work finished 2026-12-09 (S3-12–S3-15, S3-17) and is in [PR 4](https://github.com/DeathScytheCoding/Catalysta/pull/4)
+to `main`; it is not merged yet. S3-16 (live smoke AC-PR-2) is still open. The ledger, token estimation, and preflight
+guard that the old plan counted as Phase 1 are now **Phase 2 / Sprint 4**.
 
-**Current State:** all 5 quality-gate issues are fixed and verified — `cargo fmt --all -- --check` clean, `cargo clippy` clean, `cargo test --workspace` 57 tests pass. The working tree has uncommitted changes in `apps/desktop/src-tauri/src/tauri_app.rs`, `apps/desktop/frontend/src/App.tsx`, `crates/catalysta-core/src/settings/service.rs`, and `crates/catalysta-core/tests/provider_contract.rs` (do not commit — project rule).
+**Sprint 4 is planned but NOT authorized and NOT started** (`CLAUDE.md`: do not start Sprint 4 work;
+PB-011/PB-012 are deferred until the PO says go). Planned shape: ledger + preflight guard + keyring (K-009).
 
-## Current Phase
+## Rescope (2026-12-09): what changed in the docs
 
-**Phase 0 = Foundation**, spanning two sprints. Both are **Done** (verified 2026-11-29):
+Docs only; **no code was changed**. Updated: `docs/MASTER-SPEC.md` (v3.0), `docs/DYNAMIC-SCRUM.md`,
+`docs/DECISIONS.md` (D-019 to D-024), `docs/KNOWN_ISSUES.md` (rescope review; K-009 kept Open),
+`readme.md`, and `plans/orchestration-and-context-management-plan.md` (deferred sections tagged).
 
-- **Sprint 1** (Foundation slice): buildable Tauri + React/TS + Rust shell, command/event
-  contract, append-only sequence-numbered SQLite event log, logging baseline.
-- **Sprint 2** (Phase 0 continuation — Provider Configuration & Connectivity): settings
-  framework, provider profile persistence, OpenAI-compatible provider abstraction,
-  connectivity/capability probing, deterministic mock endpoint, and the provider settings UI.
+- **New sequence (Sprint 4 onward):** ledger + preflight + keyring (S4) → tool loop + EXP-1 harness (S5) →
+  truncation + compaction + Arm R pilot (S6) → folding + the experiment (S7) → **gate** → project memory + policy
+  engine (S8) → IDE (S9–S10) + Git → agent edits/modes/recovery (S11) → verification (S12) → release (S13).
+  Only project memory waits for the EXP-1 decision (D-026); Sprint 3 close-out comes before Sprint 4.
+- **EXP-1 (spec §6.10):** a repo larger than the model window, a multi-file task, arms A (baseline +
+  last-resort compaction), B (truncation only), C (full folding). Thresholds are pre-registered and
+  need PO confirmation. Results go in `docs/experiments/exp-1-results.md` (does not exist yet). No GO
+  is claimed without it.
+- **Backlog:** PB-026–028 and PB-037–041 Deferred; PB-021/022/023/025/035 re-scoped; PB-042–PB-051 added.
+  Remaining MVP work is about 254 provisional points after the plan review (251 after the rescope; 296 before); this is bookkeeping from the docs'
+  own estimates, not new discovery.
+- **K-009 (keyring) stays Open** and must be resolved (PB-042) before any real API key is used.
+- **Open questions awaiting the PO:** see `docs/MASTER-SPEC.md` §9.2 items 6–20 and DYNAMIC-SCRUM Q-004–Q-015.
 
-**Sprint 3 = Phase 1** (Model layer, ledger, preflight guard). Do **not** start Sprint 3
-until a human explicitly authorizes it. `DYNAMIC-SCRUM.md`, `MASTER-SPEC.md`, and this file
-were updated so all gating references read "Sprint 3 / Phase 1".
+**Plan review (2026-12-09, same day, D-025, spec v3.1):** spec bugs fixed (`AC-CX-1` measured against
+true tokens; one guard invariant; level-3 trigger; streamed usage; Scenario B aligned with `AC-ED-2`);
+pre-gate work re-sequenced (harness S5, Arm R pilot PB-054 in S6, compaction S6, folding S7; PB-024 →
+PB-053 and PB-022 → PB-052 split off after the gate; 254 points); new known issues K-015 (frontend owns
+chat history; user messages not persisted), K-016 (no streamed usage), K-017 (mock SSE fidelity, AC-PR-2
+unrecorded); K-011 corrected, K-012 resolved. **EXP-1 hardware (from the PO):** Tiel Coder 35B-A3B via
+Polystrata, 64k normally, 128k available, about 60 tok/s generation and 1,200 tok/s prefill. The
+research-scout branch (`docs/research-scout-001`) was deleted at the PO's request; this branch is the
+only plan set.
 
-## Repository Layout (key files)
+## Sprint 3 Progress (2026-12-01 session; historical)
 
-- `crates/catalysta-core/src/settings/{models,service}.rs` — App settings + provider profiles; SQLite persistence (idempotent schema, forward migration).
-- `crates/catalysta-core/src/provider/{traits,openai,capabilities,errors}.rs` — Provider abstraction.
-- `crates/catalysta-core/src/conversation/models.rs` — Normalized message/response/usage/tool.
-- `crates/catalysta-mock/` — Standalone runnable OpenAI-compatible mock server.
-- `apps/desktop/src-tauri/src/tauri_app.rs` — Thin command handlers: `settings_get_app`, `settings_save_app`, `profiles_list/get/save/delete`.
-- `apps/desktop/frontend/src/settings.ts` — IPC wrapper (frontend↔Rust contract).
-- `apps/desktop/frontend/src/components/ProviderSettings.{tsx,css,test.tsx}` — Tabbed settings UI.
+Plan: [`plans/sprint-3.md`](plans/sprint-3.md). All S3 tasks complete; full workspace green.
 
-## How to Build / Run / Validate
+- [x] S3-02 Confirm reqwest `stream` works under pinned rust-version 1.80; decide async.
+- [x] S3-03 SSE streaming parser + unit tests (`crates/catalysta-core/src/streaming/mod.rs`).
+- [x] S3-04 Fix K-012: chat-completion entry point + error-surfacing on `Provider` trait;
+       non-2xx errors surface (K-012 closed).
+- [x] S3-05 OpenAI-compatible streaming chat client: error mapping, retries, cancellation,
+       usage, reasoning separation (`crates/catalysta-core/src/provider/openai.rs`).
+- [x] S3-06 Retry/cancellation tests; extend mock endpoint with SSE streaming.
+- [x] S3-07 Provider streaming contract tests against mock (AC-PR-1).
+- [x] S3-08 Serialized request queue (priority policy, serialization, cancellation handle).
+- [x] S3-09 Tauri streaming/cancellation/resume command + event boundary
+      (`apps/desktop/src-tauri/src/chat.rs`).
+- [x] S3-10 Basic chat UI (streaming output, context meter, cancellation, resume)
+      (`apps/desktop/frontend/src/components/Chat.tsx`).
+- [x] S3-11 Docs update (`docs/DECISIONS.md`, `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md`, this file).
 
-**Rust** (rustup + stable toolchain; `~/.rustup/toolchains/stable-x86_64-pc-windows-gnu/bin/`):
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --workspace          # 57 tests: 45 unit + 8 provider-contract + 4 mock
-```
+**Verified (2026-12-01):** `cargo fmt --check` clean; `cargo clippy --workspace --all-targets -- -D warnings`
+clean (pre-existing `tokio-util` unused-dependency warning only); `cargo test --workspace` = **82 tests pass**
+(63 catalysta-core unit + 11 provider-contract integration + 8 catalysta-mock unit); frontend
+`typecheck`/`lint`/`format:check`/`test`/`build` all green (12 frontend tests: 2 App + 4 Chat + 6 ProviderSettings).
+Previously reported "70 tests"; the count grew as S3-06/07 added retry/cancellation and provider-contract tests.
 
-**Frontend** (`apps/desktop/frontend`, Node ≥ 20):
-```bash
-npm run typecheck   # tsc -b
-npm run lint        # eslint, --max-warnings 0
-npm run test        # vitest run (8 tests)
-npm run build       # tsc -b && vite build
-```
+**Left in a clean state (as of 2026-12-01):** no stubs, no skipped tests, no disabled features from that session. These results were recorded then and were **not re-run during the 2026-12-09 rescope**; the working tree now also holds uncommitted code changes (see Git Status) that they do not cover.
 
-**Launch (Windows, dev mode):** from `apps/desktop/src-tauri/`, prepend the rustup toolchain
-bin to PATH then run
-`node ..\..\frontend\node_modules\@tauri-apps\cli\tauri.js dev`
-(Vite serves :5173; DB at `%APPDATA%/catalysta/events.sqlite`, migrated to version 1).
+## Recent Decisions
 
-## Code Conventions (hard gates)
+- **MVP rescoped to a context-first scope (D-019, 2026-12-09).** Orchestration/subagents, the full knowledge
+  base, and mobile supervision deferred; project memory, an embedded editor, and Git tools added. Related:
+  D-020 (embed CodeMirror 6, recommended), D-021 (project memory schema), D-022 (EXP-1 gate), D-023 (Git
+  user-driven, read-only for the model), D-024 (scrum views over memory, v2). D-020–D-024 are `Proposed`.
+  Acceptance change logged: `AC-ED-2` live visibility and per-hunk revert moved from blocking to SHOULD.
 
-- Rust: `rustfmt` + `clippy -D warnings`. Frontend: strict TS, `lint --max-warnings 0`, Prettier LF.
-- Frontend is a **pure view**; business logic stays in the Rust core.
-- `.gitattributes` forces LF; keep authored files LF (CRLF breaks formatters).
+- **Non-2xx errors are surfaced, not swallowed (K-012).** `ProviderError` (Authentication/
+  Server) now surfaces instead of being read as `Connected`. See `docs/DECISIONS.md`.
+- **reqwest has `default-features = false`** (pinned). `error_on_non_2xx()` is unavailable;
+  non-2xx is handled via an explicit `status.is_success()` check in `chat_stream()`.
+- **`RequestBuilder` is not `Clone`** — a fresh request is built each retry attempt.
+- **`futures_util::stream::StreamExt`** added as a direct dep (not `reqwest::futures`, which
+  doesn't exist) to scope `.next()` on the `bytes_stream()`. Added to `crates/catalysta-core/Cargo.toml`.
+- **`RequestQueue` is the single serialized chat pipeline (ARCH-7).** `chat.rs` `chat` reserves a
+  slot in the queue, runs the streaming loop in a `spawn_blocking` task, and persists the completed
+  assistant turn as an `Event` on success so `chat_resume` can reconstruct the conversation.
+- **Chat UI load effect must be frozen (`useEffect(..., [])`).** The initial Chat.tsx had
+  `useEffect(..., [status])`, which re-ran `load()` (resetting messages to persisted events) on every
+  status change and wiped the live conversation mid-stream. Added a `statusRef` mirror so the frozen
+  listener callbacks read the live status; the effect deps are now `[]`.
 
-## Landmines
+## Dead Ends (don't retry)
 
-- **Tauri command names are LITERAL snake_case.** Tauri registers each command under its
-  exact Rust function name and never converts it. The frontend must call `settings_get_app`,
-  `profiles_save`, etc. (not kebab-case, not the auto-converted form).
-- **Serde struct fields serialize per `#[serde(rename_all)]`.** `CapabilityFlags`,
-  `ModelConfig`, `ProviderProfile`, and `AppSettings` in `crates/catalysta-core/src/settings/models.rs`
-  each carry `#[serde(rename_all = "camelCase")]` so their fields match the frontend interfaces.
-  Without it, IPC throws `missing field <snake_case>`.
-- **The frontend has NO default stylesheet.** The app was an unstyled mockup (class names only).
-  `ProviderSettings.css` is the only stylesheet; component styling lives there, not in inline styles.
+- `reqwest::stream::StreamExt` → `E0432`: no `stream` module in reqwest build.
+- `reqwest::futures::stream::StreamExt` → `E0433`: no `futures` module in reqwest.
+- `tokio_util::stream::StreamExt` → wrong crate (not a dep of catalysta-core).
+- `error_on_non_2xx()` → method not found (reqwest `default-features = false`).
+- `RequestBuilder::clone()` → `E0599` not cloneable; rebuild the request instead.
 
 ## Pitfalls & Workarounds
 
-**Tauri dev launch (permanent):**
-- `@tauri-apps/cli` entry is `tauri.js`, **not** `bin.js`. Run from `apps/desktop/src-tauri/`.
-- Exits "program not found" if `cargo` isn't on PATH — prepend the rustup toolchain bin.
-- Vite resolves `beforeDevCommand` relative to `apps/desktop/`, so Tauri config uses
-  `npm --prefix ./frontend run dev` (NOT `../frontend`). See `apps/desktop/src-tauri/tauri.conf.json`.
+**Toolchain is pinned to `1.100.1` (msvc host)** in `rust-toolchain.toml`; rustup installs it on first
+use, and plain `cargo` from Git Bash worked on 2026-12-09. Bump the pin deliberately, then re-run
+`cargo fmt` and clippy.
 
-**Serde/IPC field-name mismatch (Sprint 2):**
-- Symptom: `invalid args profile for command profiles_save: missing field has_model_list`
-  / `missing field api_style`. Cause: Rust structs had no `rename_all` (serialized snake_case)
-  while the frontend sent camelCase. Fix: added `#[serde(rename_all = "camelCase")]` to the four
-  settings structs. Verified (cargo test + clippy clean).
+**Rust gnu toolchain breaks `cargo test` on Windows (permanent):** the `stable-...-gnu`
+toolchain's `dlltool.exe` fails with `CreateProcess` and its bundled `gcc.exe` can't compile C,
+so `windows-sys`/`getrandom`/`parking_lot_core` build scripts fail.
+- **What works:** run tests via the **msvc** cargo directly:
+  `C:\Users\popcheese\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin\cargo.exe <cmd>`.
+  Format/lint are toolchain-agnostic. `cargo build` also works via msvc.
 
-**Endpoint ambiguity in settings UI (Sprint 2):**
-- The core auto-appends `/v1` (`/v1/models`, `/v1/chat/completions`); `base_url` must be the host
-  only, and `model_id` is the model name in the chat body (not an endpoint). Added a "Endpoint"
-  section + helper text to `ProviderSettings.tsx` and a `ProviderSettings.css` so Base URL and
-  Model id are visually separated and documented.
+**cmd.exe gotchas:** workspace path has spaces (quote all paths); `cmd.exe` lacks reliable
+`&&`/`;` chaining — run cargo verification commands individually. Prepend the msvc toolchain
+bin to PATH for every cargo invocation, e.g.:
+`set "PATH=C:\Users\popcheese\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin;%PATH%"`.
 
-**Concatenated list-item rendering (Sprint 2):**
-- Symptom: a saved profile showed `testhttp://localhost:3313/v1ornith-1.5-9b`. Cause: `ProfileListView`
-  renders name/url/model as three inline `<span>`s with no separation (fixed in CSS, no JSX change).
-  `ProviderSettings.css` now stacks them vertically with `—` separators (`.profile-item__meta`,
-  `.profile-item__url::before`, `.profile-item__model::before`).
+**Tauri dev launch (permanent):** `@tauri-apps/cli` entry is `tauri.js`, not `bin.js`; run
+from `apps/desktop/src-tauri/`. Vite resolves `beforeDevCommand` relative to `apps/desktop/`.
 
-**cmd.exe gotchas:** workspace path has spaces (quote paths); `cmd.exe` lacks reliable `&&`/`;`
-chaining — run cargo verification commands (`cargo fmt`, `cargo clippy`, `cargo test`) individually.
+**Serde/IPC field-name mismatch (Sprint 2, still live):** settings structs in
+`crates/catalysta-core/src/settings/models.rs` each carry `#[serde(rename_all = "camelCase")]`
+so fields match the frontend. Without it, IPC throws `missing field <snake_case>`.
 
-**Toolchain:**
+## Landmines
 
-**Rust gnu toolchain breaks `cargo test` on Windows (2026-11-30, verified this session):**
-the `stable-x86_64-pc-windows-gnu` toolchain's self-contained `dlltool.exe` fails with `CreateProcess`, and its bundled `gcc.exe` can only link, not compile C, so the C build scripts for `windows-sys`, `getrandom`, and `parking_lot_core` can't compile. No system MinGW/Cygwin gcc available to supply one.
-- **What works:** run tests via the **msvc** toolchain cargo directly:
-  `C:\Users\popcheese\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin\cargo.exe test --workspace` (57 tests pass). Format/lint checks via `cargo fmt` are toolchain-agnostic.
-
-## Resume Here
-
-**Sprint 2 is Done and committed.** No further Sprint 2 work is queued. To re-launch:
-
-1. From `apps/desktop/src-tauri/`, run
-   `node ..\..\frontend\node_modules\@tauri-apps\cli\tauri.js dev` (cargo on PATH).
-2. Open the **Provider settings** tab; verify a saved profile renders as three separated lines
-   (name / — URL / — model), not concatenated.
-3. Run the quality gates above if continuing.
-
-**Next step — Sprint 3 / Phase 1 (Model layer, ledger, preflight guard): GATED on explicit PO authorization.** No action until a human authorizes it. If the PO wants it in Sprint 3, the highest-priority follow-up is the provider-trait architecture gap (K-012): add a chat-completion / error-surfacing method to the `Provider` trait and enable non-2xx error handling, so `ProviderError` (Authentication/Server) can surface instead of being read as `Connected`.
-
-Quality-gate fixes are in the working tree (uncommitted); commit only if the user asks.
+- **Tauri command names are LITERAL snake_case** — frontend must call `settings_get_app`,
+  `profiles_save`, etc. (not kebab-case, not auto-converted).
+- **The frontend has NO default stylesheet** — `ProviderSettings.css` is the only one.
+- **`tokio-util` unused-dependency warning** — pre-existing, unrelated to Sprint 3. Leave it
+  unless a later task makes it relevant (don't remove just to get a clean build).
+- **Chat event payloads are snake_case, NOT camelCase.** Tauri camelCases command *arguments and
+  returns*, but event *payloads* are sent verbatim. `chat-event`/`chat-complete` therefore carry the
+  core's snake_case `NormalizedResponse`/`Usage` (`prompt_tokens`, `completion_tokens`,
+  `total_tokens`), so `ChatUsage` in `settings.ts` must declare snake_case fields. Using camelCase
+  (`promptTokens`) made `payload.usage` undefined at runtime and broke the context meter.
+- **Tauri capabilities must list `"windows": ["main"]`.** Without it core plugin commands such as
+  `event.listen` are denied ("not allowed on window main") while app commands still work, so the
+  backend streams and persists but the UI gets no events until you switch tabs and resume. Debug with
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222"` and drive the page over CDP.
+- **Cancel: leave `activeEntryIdRef` set** until the core's `chat-cancelled` event arrives; the handler
+  ignores events for other ids, so clearing it early leaves the UI stuck "streaming".
+- **Reasoning is display-only.** `NormalizedResponse.reasoning` is persisted on the assistant event but
+  `startChat` sends only `role` and `content`. Ledger and context exclusion (`CX-5`) are PB-011.
+- **Reasoning format:** the PO believes the reference model sends `reasoning_content` (OpenAI-compatible
+  field). Not yet confirmed from raw output; inline `<think>` and `reasoning` are parsed as fallbacks.
+- **Launching on Windows:** `tauri dev` can fail with "Access is denied" on the incremental cache; run it
+  with `CARGO_INCREMENTAL=0`.
+- **Resume restores `user` and `assistant` events.** `chat` persists the new user turn before queueing
+  and the completed assistant turn after streaming; `reconstructMessages` reads both kinds.
+- **A locked `target/debug/incremental/` dir can fail `cargo test`** with "Access is denied (os error 5)"
+  on Windows; retrying after the lock clears worked. `CARGO_INCREMENTAL=0` avoids it.
+- **Run `cargo build --workspace` before `cargo test`.** The provider-contract tests launch
+  `target/debug/catalysta-mock.exe`, and `cargo test` alone does not rebuild that binary (it is
+  another package's bin). Without the build, tests run against a stale mock (K-019). CI builds first.
+- **`chat_resume`'s `Event[]` IS camelCase.** Unlike event payloads, `chat_resume` is a command
+  *return*, so its `Event` fields are camelCased (`createdAt`, etc.). The frontend `reconstructMessages`
+  reads `payload.role`/`payload.content` from the generic `Event.payload` (raw JSON), which is unaffected.
+- **Chat.tsx load effect must be frozen with `useEffect(..., [])`.** The initial version used
+  `[status]` deps, re-running `load()` on every status change (resetting messages to persisted events)
+  and wiping the live conversation. The listener callbacks read `statusRef.current` (a ref mirror)
+  instead of a stale closure.
 
 ## Environment & Setup Notes
 
 - Path with spaces: `E:\Software Projects\Catalysta` — quote all paths.
 - Rust installs to `~/.rustup/...`, not `~/.cargo/bin`, by default.
-- `git` on Windows: quote the repo path in `cd "..."` and use `&&` (cmd.exe).
+- DB at `%APPDATA%/catalysta/events.sqlite`, migrated to version 1.
 
-## Git Status (dirty)
+## Resume Here
 
-Working tree is DIRTY with uncommitted changes in `apps/desktop/src-tauri/src/tauri_app.rs`, `apps/desktop/frontend/src/App.tsx`, `crates/catalysta-core/src/settings/service.rs`, and `crates/catalysta-core/tests/provider_contract.rs` (the Phase 0 quality-gate fixes). Per project rules, do not commit/stage/push unless asked. Branch: `feature/sprint-1` @ `8e1b733` ("fix: Corrected provider settings IPC serialization and UI rendering"), one commit ahead of `7803eb5` ("feature: Implemented Sprint 2 provider configuration and connectivity"), up to date with `origin/feature/sprint-1`.
+**Sprint 3 close-out is done except two items** (`docs/DYNAMIC-SCRUM.md` §7a.1):
+- **S3-16:** run and record the live smoke test AC-PR-2 (chat, tool-call round trip, cancel) on a real
+  server. No server was reachable on 2026-12-09 (nothing on `127.0.0.1:1234`), so it was not run.
+- **S3-18:** merge PR 4 (`feature/sprint-3` → `main`; the PO merges). PR 3 was already merged into `feature/sprint-3`; no retarget needed.
+
+Done 2026-12-09: SSE parser fix committed (comments and `event:`/`id:`/`retry:` ignored, stream
+diagnostics at `debug!`); `cargo fmt` applied and `rust-toolchain.toml` pinned to `1.100.1` (K-018);
+mock now emits comment/field lines and a contract test streams them (K-017); user messages persisted
+as `user` events and resume restores both roles in order via `conversation::history` (K-015 minimal
+fix). **Also 2026-12-10 (user-testing fixes, all in PR 4):** app shell layout (composer pinned, only the
+message list scrolls); typed-out replies; `main-capability` scoped to the `main` window, which fixed
+streamed events never reaching the UI; streaming no longer blocks 200 ms per chunk; chat bubbles with
+plain assistant replies; safe markdown (minimal PB-053); a collapsed grey "Thought" block fed by
+`reasoning_content`/`reasoning`/`<think>`; a "User cancelled." note. Gates now: fmt and clippy clean,
+80 core + 13 contract + 9 mock Rust tests, frontend 18 tests, typecheck/lint/format/build green.
+**Sprint 4 comes after the close-out** and still needs explicit authorization.
+
+**PO decisions recorded 2026-12-09 (D-026):** only project memory waits for EXP-1; EXP-1 analysis is
+paired, Arm D is required, the baseline is the better of A and D, and the decision-rule gaps are closed;
+path confinement moves into PB-015; `docs/DECISIONS.md` is the single log (spec D1–D22 → PD-01–PD-22).
+**Then (D-027):** EXP-1 rewritten around the two product claims, small window ≈ large window on an
+existing large project (W1) and a whole app built in one chat from one prompt (W2, the PO's idea), on one
+model (Tiel Coder 35B-A3B) with Arm R at 128k as the reference; DCG = destructive command guard (`PM-9`);
+Git CLI with no mutating model tools; memory in SQLite only; three modes; D-020–D-024 accepted. **No PO
+decisions are open.** Backlog total 259 points (PB-055 added).
+
+**Do NOT:** start Sprint 4 work; implement orchestration, subagents, the knowledge base, or scrum views
+(all deferred); build a chat path that bypasses the request queue or the future preflight guard; use a
+real API key before K-009 is resolved; stage/commit/push unless asked.
+
+**Re-launch the app to inspect:** from `apps/desktop/src-tauri/`, run
+`node ..\..\frontend\node_modules\@tauri-apps\cli\tauri.js dev` (cargo on PATH); open the chat UI.
+
+## Git Status
+
+Branch `feature/sprint-3`, clean and pushed, with PR 4 open to `main`. PR 3 (the rescope docs) was
+merged into `feature/sprint-3`, so it needs no retarget. `CLAUDE.md` is committed.

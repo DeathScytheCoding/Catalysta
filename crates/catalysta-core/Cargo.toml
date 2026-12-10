@@ -21,6 +21,8 @@ tracing.workspace = true
 tracing-core.workspace = true
 tracing-subscriber.workspace = true
 reqwest.workspace = true
+futures-util = { version = "0.3", features = ["sink"] }
+rand.workspace = true
 
 # The mock endpoint is test support only: it is a dev-dependency, never a
 # production dependency, so the core stays isolated from mock implementation

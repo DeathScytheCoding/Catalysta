@@ -3,7 +3,7 @@
 - **Priority:** P0 (foundational / release-critical)
 - **Estimate:** 5 points (provisional)
 - **Status:** To Do
-- **Traceability:** Phase 0; ARCH-1–5; D2
+- **Traceability:** Phase 0; ARCH-1–5; PD-02
 - **Depends on:** none (foundation)
 
 ## Objective
