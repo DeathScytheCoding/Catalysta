@@ -165,6 +165,11 @@ function Chat(): JSX.Element {
   // The queue entry id of the in-flight chat, so terminal events can be gated to
   // it and queued/steering messages stay visible.
   const activeEntryIdRef = useRef<number | null>(null);
+  // Set while `sendChat` has been called but its entry id has not come back. A
+  // turn the guard refuses can end before then, so terminal events that arrive
+  // in that window are held here by entry id and replayed once the id is known.
+  const awaitingEntryRef = useRef(false);
+  const earlyTerminalRef = useRef(new Map<number, () => void>());
   // A queued (steered) message the user typed while streaming; sent once the
   // in-flight turn ends.
   const queuedMessageRef = useRef<string | null>(null);
@@ -266,14 +271,23 @@ function Chat(): JSX.Element {
       setLiveIndex(liveIndexRef.current);
     };
 
+    // Run a terminal handler only for the active turn. While its id is still on
+    // its way back from `sendChat`, hold the handler until it arrives; events
+    // for any other turn (one steered past) are ignored.
+    const forActiveTurn = (entryId: number, run: () => void) => {
+      if (entryId === activeEntryIdRef.current) {
+        run();
+      } else if (awaitingEntryRef.current) {
+        earlyTerminalRef.current.set(entryId, run);
+      }
+    };
+
     // Terminal: stream finished successfully.
     const onComplete = (event: Event<ChatCompletePayload>) => {
       const payload = event.payload;
-      // Only finalize the turn that actually finished; ignore stale events left
-      // over from a previous turn that was steered past.
-      if (payload.entryId !== activeEntryIdRef.current) {
-        return;
-      }
+      forActiveTurn(payload.entryId, () => finishComplete(payload));
+    };
+    const finishComplete = (payload: ChatCompletePayload) => {
       setUsage(payload.usage);
       setContext(payload.context);
       activeEntryIdRef.current = null;
@@ -286,9 +300,9 @@ function Chat(): JSX.Element {
     // Terminal: stream failed.
     const onError = (event: Event<ChatErrorPayload>) => {
       const payload = event.payload;
-      if (payload.entryId !== activeEntryIdRef.current) {
-        return;
-      }
+      forActiveTurn(payload.entryId, () => finishError(payload));
+    };
+    const finishError = (payload: ChatErrorPayload) => {
       activeEntryIdRef.current = null;
       setStatus('error');
       setStatusMsg('');
@@ -311,10 +325,9 @@ function Chat(): JSX.Element {
     // Terminal: stream was cancelled. Distinct from failure so the UI shows a
     // neutral "Cancelled." message instead of an error state.
     const onCancelled = (event: Event<{ entryId: number }>) => {
-      const payload = event.payload;
-      if (payload.entryId !== activeEntryIdRef.current) {
-        return;
-      }
+      forActiveTurn(event.payload.entryId, finishCancelled);
+    };
+    const finishCancelled = () => {
       activeEntryIdRef.current = null;
       setStatus('cancelled');
       setStatusMsg('');
@@ -335,6 +348,16 @@ function Chat(): JSX.Element {
         fn();
       }
     };
+  }, []);
+
+  // Make `entryId` the active turn and replay any terminal event that arrived
+  // before its id did.
+  const trackTurn = useCallback((entryId: number) => {
+    awaitingEntryRef.current = false;
+    activeEntryIdRef.current = entryId;
+    const early = earlyTerminalRef.current.get(entryId);
+    earlyTerminalRef.current.clear();
+    early?.();
   }, []);
 
   const onSubmit = useCallback(async () => {
@@ -374,15 +397,17 @@ function Chat(): JSX.Element {
     setMessages(history);
 
     try {
-      const entryId = await sendChat(profileId, conversationId, trimmed);
-      activeEntryIdRef.current = entryId;
+      awaitingEntryRef.current = true;
+      earlyTerminalRef.current.clear();
+      trackTurn(await sendChat(profileId, conversationId, trimmed));
     } catch (err) {
+      awaitingEntryRef.current = false;
       activeEntryIdRef.current = null;
       setStatus('error');
       setStatusMsg('');
       setError(String(err instanceof Error ? err.message : err));
     }
-  }, [input, profiles, messages, selectedProfileId, conversationId]);
+  }, [input, profiles, messages, selectedProfileId, conversationId, trackTurn]);
 
   const onSendQueued = useCallback(async () => {
     const queued = queuedMessageRef.current;
@@ -409,15 +434,17 @@ function Chat(): JSX.Element {
     setMessages(history);
 
     try {
-      const entryId = await sendChat(profileId, conversationId, queued);
-      activeEntryIdRef.current = entryId;
+      awaitingEntryRef.current = true;
+      earlyTerminalRef.current.clear();
+      trackTurn(await sendChat(profileId, conversationId, queued));
     } catch (err) {
+      awaitingEntryRef.current = false;
       activeEntryIdRef.current = null;
       setStatus('error');
       setStatusMsg('');
       setError(String(err instanceof Error ? err.message : err));
     }
-  }, [messages, profiles, selectedProfileId, conversationId]);
+  }, [messages, profiles, selectedProfileId, conversationId, trackTurn]);
 
   // Refresh the meter when the profile or conversation changes.
   useEffect(() => {

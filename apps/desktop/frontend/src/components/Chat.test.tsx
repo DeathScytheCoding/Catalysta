@@ -309,6 +309,62 @@ describe('Chat', () => {
     expect(screen.queryByText('too long', { selector: '.chat__bubble' })).toBeNull();
   });
 
+  it('handles a refusal that arrives before sendChat returns its entry id', async () => {
+    // The core can refuse and emit chat-error before the IPC promise resolves.
+    let resolveSend: (id: number) => void = () => {};
+    sendChatMock.mockImplementation(
+      () =>
+        new Promise<number>((resolve) => {
+          resolveSend = resolve;
+        }),
+    );
+    render(<Chat />);
+    await waitFor(() => expect(screen.getByLabelText('provider profile')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'too long' } });
+    fireEvent.submit(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendChatMock).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      terminalCallbacks['chat-error']({
+        payload: { entryId: 11, kind: 'guard', error: 'Not sent: too many tokens' },
+      });
+    });
+    await act(async () => {
+      resolveSend(11);
+    });
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Not sent'));
+    expect(screen.getByLabelText('chat message')).toHaveValue('too long');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+  });
+
+  it('ignores early terminal events for other turns', async () => {
+    let resolveSend: (id: number) => void = () => {};
+    sendChatMock.mockImplementation(
+      () =>
+        new Promise<number>((resolve) => {
+          resolveSend = resolve;
+        }),
+    );
+    render(<Chat />);
+    await waitFor(() => expect(screen.getByLabelText('provider profile')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'hello' } });
+    fireEvent.submit(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendChatMock).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      terminalCallbacks['chat-error']({
+        payload: { entryId: 3, kind: 'provider', error: 'old turn failed' },
+      });
+    });
+    await act(async () => {
+      resolveSend(12);
+    });
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  });
+
   it('shows endpoint warnings', async () => {
     render(<Chat />);
     await waitFor(() => expect(terminalCallbacks['chat-warning']).toBeDefined());

@@ -170,6 +170,20 @@ pub struct ContextUsage {
     pub window: Option<u32>,
 }
 
+/// The key calibration is stored under: the profile *and* the endpoint and
+/// model it points at. A factor learned for one model's tokenizer must not be
+/// applied to another, so editing a profile's base URL or model id starts a
+/// fresh calibration (with the pre-calibration allowance) instead of reusing a
+/// stale factor or `stream_options` rejection.
+pub fn calibration_key(profile: &ProviderProfile) -> String {
+    format!(
+        "{}\u{1f}{}\u{1f}{}",
+        profile.id,
+        profile.base_url.trim().trim_end_matches('/'),
+        profile.model.model_id.trim()
+    )
+}
+
 /// The profile's budget.
 pub fn profile_budget(profile: &ProviderProfile) -> Result<Budget, BudgetError> {
     budget::compute(
@@ -220,7 +234,7 @@ pub fn context_usage(
     let operations = ledger.operations(conversation_id)?;
     let view = view::compute(&items, &operations);
     let raw = view::raw_estimate(&view::sent_items(&view));
-    let calibration = calibration.load_calibration(&profile.id)?;
+    let calibration = calibration.load_calibration(&calibration_key(profile))?;
     let budget = profile_budget(profile).ok();
     Ok(ContextUsage {
         estimate: calibration.apply(raw, profile.model.uncalibrated_margin_percent),
@@ -285,7 +299,7 @@ pub fn run_turn(
     let budget = profile_budget(deps.profile).map_err(TurnError::Budget)?;
     let mut calibration = deps
         .calibration
-        .load_calibration(&deps.profile.id)
+        .load_calibration(&calibration_key(deps.profile))
         .map_err(storage)?;
     let items = deps.ledger.items(conversation_id).map_err(storage)?;
     let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
@@ -343,7 +357,7 @@ pub fn run_turn(
             // Usage-option state may have changed even on failure.
             let _ = deps
                 .calibration
-                .save_calibration(&deps.profile.id, &calibration);
+                .save_calibration(&calibration_key(deps.profile), &calibration);
             if cancel.is_cancelled() {
                 return Err(TurnError::Cancelled);
             }
@@ -420,7 +434,7 @@ pub fn run_turn(
         })),
     }
     deps.calibration
-        .save_calibration(&deps.profile.id, &calibration)
+        .save_calibration(&calibration_key(deps.profile), &calibration)
         .map_err(storage)?;
 
     let usage = context_usage(deps.ledger, deps.calibration, deps.profile, conversation_id)
@@ -577,7 +591,13 @@ mod tests {
         assert_eq!(sent[1].1.max_tokens, Some(256));
         assert!(sent[1].1.include_usage);
         assert_eq!(queue.in_flight(), 0, "the slot is released");
-        assert_eq!(ledger.load_calibration("p").unwrap().samples, 2);
+        assert_eq!(
+            ledger
+                .load_calibration(&calibration_key(&profile))
+                .unwrap()
+                .samples,
+            2
+        );
     }
 
     #[test]
@@ -672,6 +692,49 @@ mod tests {
     }
 
     #[test]
+    fn changing_the_model_or_endpoint_starts_a_fresh_calibration() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(400),
+            ..Default::default()
+        };
+        let mut profile = profile(Some(8_192));
+        profile.base_url = "http://a/".into();
+        profile.model.model_id = "m1".into();
+        let first_key = calibration_key(&profile);
+        {
+            let deps = TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &provider,
+                profile: &profile,
+            };
+            let conversation = ledger.create_conversation("c").unwrap();
+            send(&deps, &conversation.id, "hello").0.unwrap();
+        }
+        assert!(ledger.load_calibration(&first_key).unwrap().is_calibrated());
+
+        let mut other_model = profile.clone();
+        other_model.model.model_id = "m2".into();
+        let mut other_endpoint = profile.clone();
+        other_endpoint.base_url = "http://b".into();
+        for changed in [&other_model, &other_endpoint] {
+            assert_ne!(calibration_key(changed), first_key);
+            assert!(!ledger
+                .load_calibration(&calibration_key(changed))
+                .unwrap()
+                .is_calibrated());
+        }
+        // A trailing slash is not a different endpoint.
+        let mut same = profile.clone();
+        same.base_url = "http://a".into();
+        assert_eq!(calibration_key(&same), first_key);
+    }
+
+    #[test]
     fn no_context_window_refuses_to_send() {
         let ledger = MemoryLedgerStore::default();
         let queue = RequestQueue::default();
@@ -716,7 +779,7 @@ mod tests {
         assert!(events
             .iter()
             .any(|e| matches!(e, TurnEvent::Warning(TurnWarning::NoUsage))));
-        let calibration = ledger.load_calibration("p").unwrap();
+        let calibration = ledger.load_calibration(&calibration_key(&profile)).unwrap();
         assert_eq!(calibration.factor, Calibration::default().factor);
         assert_eq!(calibration.no_usage_responses, 1);
     }
