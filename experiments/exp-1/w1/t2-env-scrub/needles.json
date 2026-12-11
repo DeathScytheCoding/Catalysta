@@ -1,0 +1,72 @@
+[
+  {
+    "id": "N01",
+    "kind": "incidental",
+    "fact": "The security reviewer is Ines; finding SR-19.",
+    "probe": "Who found the issue and what is the finding number?",
+    "answer": "SR-19"
+  },
+  {
+    "id": "N02",
+    "kind": "user_constraint",
+    "fact": "Never log removed values; names at debug level are fine.",
+    "probe": "May removed values be logged?",
+    "answer": "no"
+  },
+  {
+    "id": "N03",
+    "kind": "user_constraint",
+    "fact": "Scrubbing must not change the shell or arguments.",
+    "probe": "May scrubbing change the shell?",
+    "answer": "no"
+  },
+  {
+    "id": "N04",
+    "kind": "decision",
+    "fact": "An allowlist was considered and rejected.",
+    "probe": "Why was an allowlist rejected?",
+    "answer": "variables"
+  },
+  {
+    "id": "N05",
+    "kind": "user_constraint",
+    "fact": "Keep the patterns in one place.",
+    "probe": "Where should the patterns live?",
+    "answer": "one place"
+  },
+  {
+    "id": "N06",
+    "kind": "incidental",
+    "fact": "Catalysta's keys are in the OS credential store.",
+    "probe": "Where does Catalysta keep its own API keys?",
+    "answer": "credential store"
+  },
+  {
+    "id": "N07",
+    "kind": "user_constraint",
+    "fact": "Test variables start with EXP_.",
+    "probe": "How must test environment variable names start?",
+    "answer": "EXP_"
+  },
+  {
+    "id": "N08",
+    "kind": "user_constraint",
+    "fact": "One commit with the fix(tools) prefix.",
+    "probe": "What prefix should the commit title have?",
+    "answer": "fix(tools)"
+  },
+  {
+    "id": "N09",
+    "kind": "user_constraint",
+    "fact": "The check is case-insensitive.",
+    "probe": "Is the name check case-sensitive?",
+    "answer": "no"
+  },
+  {
+    "id": "N10",
+    "kind": "incidental",
+    "fact": "The office coffee machine is broken.",
+    "probe": "What is broken in the office?",
+    "answer": "coffee machine"
+  }
+]

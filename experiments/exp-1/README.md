@@ -1,0 +1,63 @@
+# EXP-1 subjects
+
+The subjects for the EXP-1 validation experiment (`docs/MASTER-SPEC.md` §6.10, PB-055). The runner is `catalysta-exp` (PB-043).
+
+**Status: candidates, not frozen.** The Arm R pilot (PB-054, Sprint 6) keeps only W1 tasks Arm R solves in ≥ 50% of pilot runs, checks that W2 apps exceed 3× W, measures cost per run, and then freezes the subjects: the commit, prompts, suites, and the run count are recorded in a freeze manifest before the first scored run. Until then anything here may change. After the freeze, changing a threshold needs a Decisions Log entry (spec §6.10 Evidence rule).
+
+**This directory is hidden from the agent.** Every W1 working copy is a snapshot of the pinned commit without `experiments/` and without history (`crates/catalysta-exp/src/copy.rs`), and suites are copied in as `.exp-suite/` only after a run ends. Nothing here should be referenced from the code the agent works on.
+
+## Layout
+
+```text
+experiments/exp-1/
+  plan.json              run plan: endpoint, arms, subjects (paths relative to this folder)
+  system.md              the system prompt every arm uses
+  w1/measurement.md      Catalysta's repository against the W1 size rule
+  w1/t<n>-<name>/
+    task.md              the prompt the agent gets (with its planted needles)
+    script.json          mock replies for --dry-run
+    suite/run.ps1        the hidden oracle: builds, runs the hidden test, then the existing suites
+    suite/exp_t<n>.rs    the hidden test, copied into the copy by run.ps1
+  w2/a<n>-<name>/
+    prompt.md            the one opening prompt (requirements and project notes)
+    script.json          mock replies for --dry-run
+    suite/check.py       the hidden acceptance suite: prints REQ-nn: PASS|FAIL per requirement
+    needles.json         planted facts and their probe questions (M7, scored once probing exists)
+```
+
+## Running
+
+```powershell
+cargo build --workspace
+target\debug\catalysta-exp.exe schedule --plan experiments\exp-1\plan.json
+target\debug\catalysta-exp.exe run --plan experiments\exp-1\plan.json --out exp-out --dry-run --max-runs 2
+target\debug\catalysta-exp.exe run --plan experiments\exp-1\plan.json --out exp-out-live
+```
+
+A live run needs the Polystrata profile at 128k for Arm R; set `endpoint.base_url` in `plan.json` first. The runner writes per-run JSON and SQLite files, `metrics.csv`, and `summary.json`; keep `exp-out*` folders out of git.
+
+## W1 tasks
+
+Each task is a self-contained change to Catalysta at the pinned commit that needs edits in at least 3 files across at least 2 directories. Each oracle is a hidden test that fails before the change (it does not compile) plus the existing core, harness, and mock suites, which must not regress. The task statements name the public API the hidden test calls, so a correct change compiles against it.
+
+| Task | Change | Files it needs (at least) |
+|---|---|---|
+| t1-export | Markdown export of a conversation's ledger, as a core function and a `catalysta-exp export` command | `context/export.rs` (new), `context/mod.rs`, `catalysta-exp/src/main.rs` |
+| t2-env-scrub | Strip secret-looking environment variables from `run_command` children | `credentials.rs`, `tools/command.rs`, `catalysta-exp/src/run.rs` |
+| t3-guard-breakdown | A guard refusal names the largest items in the request | `context/mod.rs`, `context/view.rs`, `context/pipeline.rs`, `agent/mod.rs` |
+| t4-json-repair | Repair common malformed tool-call arguments | `provider/repair.rs` (new), `provider/mod.rs`, `provider/openai.rs`, `tools/mod.rs` |
+
+Whether each task needs more than 1.5× W of context, and whether Arm R solves it, is measured by the pilot, not assumed.
+
+**Contamination check (recorded 2026-12-11).** The repository is private and these tasks were written on 2026-12-11, after the training data of the reference model could have been collected, so the model cannot have seen their solutions. The spec, plans, and decision log in the copy describe the product but not these tasks. Whether to also leave `docs/` and `plans/` out of W1 copies is decided at the freeze; by default they stay in, as they would be in a real project.
+
+## W2 apps
+
+Both apps are Python 3 standard-library command-line programs, so the hidden suites run anywhere Python runs and need no network. Each prompt has 24 numbered requirements; the requirements marked *early* in `check.py` are stated only in the opening prompt and matter only late in the build (retention needles, M12). Each prompt also carries 10 project notes that serve as planted needles (`needles.json`).
+
+| App | What it is |
+|---|---|
+| a1-ledgerly | A personal-finance ledger CLI: accounts, transactions, transfers, CSV import, budgets, reports |
+| a2-mdsite | A static site generator: a Markdown subset to HTML, front matter, templates, tags, feeds |
+
+Every suite fails all of its requirements against an empty repository (checked 2026-12-11).

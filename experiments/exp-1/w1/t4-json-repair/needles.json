@@ -1,0 +1,72 @@
+[
+  {
+    "id": "N01",
+    "kind": "incidental",
+    "fact": "The test model is a 35B mixture-of-experts coder that mostly adds trailing commas.",
+    "probe": "How does the test model usually fail?",
+    "answer": "trailing commas"
+  },
+  {
+    "id": "N02",
+    "kind": "decision",
+    "fact": "No fixing of single quotes or comments.",
+    "probe": "Are single quotes repaired?",
+    "answer": "no"
+  },
+  {
+    "id": "N03",
+    "kind": "user_constraint",
+    "fact": "Repairs are deterministic.",
+    "probe": "Must repairs be deterministic?",
+    "answer": "yes"
+  },
+  {
+    "id": "N04",
+    "kind": "user_constraint",
+    "fact": "Keep the repair in one function.",
+    "probe": "Why keep the repair in one function?",
+    "answer": "count"
+  },
+  {
+    "id": "N05",
+    "kind": "user_constraint",
+    "fact": "No JSON5 dependency.",
+    "probe": "May a JSON5 dependency be added?",
+    "answer": "no"
+  },
+  {
+    "id": "N06",
+    "kind": "incidental",
+    "fact": "Bug report CAT-451 from Mateo.",
+    "probe": "Who filed the bug report?",
+    "answer": "Mateo"
+  },
+  {
+    "id": "N07",
+    "kind": "user_constraint",
+    "fact": "Unrepairable raw strings still fail with invalid_arguments.",
+    "probe": "What happens to arguments that cannot be repaired?",
+    "answer": "invalid_arguments"
+  },
+  {
+    "id": "N08",
+    "kind": "user_constraint",
+    "fact": "repair_json does no logging.",
+    "probe": "Does repair_json log?",
+    "answer": "no"
+  },
+  {
+    "id": "N09",
+    "kind": "incidental",
+    "fact": "CI runs on Windows Server 2022.",
+    "probe": "What do the CI runners run?",
+    "answer": "Windows Server 2022"
+  },
+  {
+    "id": "N10",
+    "kind": "user_constraint",
+    "fact": "Only repair after the stream ends.",
+    "probe": "When may streamed arguments be repaired?",
+    "answer": "stream"
+  }
+]

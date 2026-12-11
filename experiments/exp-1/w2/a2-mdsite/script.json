@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "content": "Starting.",
+      "tool_calls": [
+        {
+          "name": "write_file",
+          "arguments": {
+            "path": "mdsite.py",
+            "content": "import sys\nif sys.argv[1:] == ['--version']:\n    print('dry run')\n"
+          }
+        }
+      ]
+    },
+    {
+      "content": "Dry run: stub written."
+    }
+  ]
+}

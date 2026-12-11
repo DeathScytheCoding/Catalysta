@@ -1,0 +1,72 @@
+[
+  {
+    "id": "N01",
+    "kind": "incidental",
+    "fact": "The code review bot is Thistle and rejects functions over 80 lines.",
+    "probe": "What is the review bot called and what does it reject?",
+    "answer": "Thistle"
+  },
+  {
+    "id": "N02",
+    "kind": "user_constraint",
+    "fact": "The export never includes reasoning.",
+    "probe": "Does the export include reasoning?",
+    "answer": "no"
+  },
+  {
+    "id": "N03",
+    "kind": "user_constraint",
+    "fact": "The export uses \\n line endings only.",
+    "probe": "Which line endings does the export use?",
+    "answer": "\\n"
+  },
+  {
+    "id": "N04",
+    "kind": "incidental",
+    "fact": "The ticket is CAT-412.",
+    "probe": "What is the ticket number?",
+    "answer": "CAT-412"
+  },
+  {
+    "id": "N05",
+    "kind": "user_constraint",
+    "fact": "Prefer std::fmt::Write over repeated format! concatenation.",
+    "probe": "How should strings be built?",
+    "answer": "fmt::Write"
+  },
+  {
+    "id": "N06",
+    "kind": "incidental",
+    "fact": "Rowan asked for it and wants it to look good on GitHub.",
+    "probe": "Who asked for the export?",
+    "answer": "Rowan"
+  },
+  {
+    "id": "N07",
+    "kind": "user_constraint",
+    "fact": "No new dependencies.",
+    "probe": "May new dependencies be added?",
+    "answer": "no"
+  },
+  {
+    "id": "N08",
+    "kind": "incidental",
+    "fact": "The flag names were agreed on a Tuesday.",
+    "probe": "On which day were the CLI flag names agreed?",
+    "answer": "Tuesday"
+  },
+  {
+    "id": "N09",
+    "kind": "user_constraint",
+    "fact": "CLI errors go to stderr with a non-zero exit code.",
+    "probe": "Where do CLI errors go?",
+    "answer": "stderr"
+  },
+  {
+    "id": "N10",
+    "kind": "user_constraint",
+    "fact": "The module has a //! header.",
+    "probe": "How must the module be documented?",
+    "answer": "//!"
+  }
+]
