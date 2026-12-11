@@ -367,6 +367,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "catalysta-exp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "catalysta-core",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "catalysta-mock"
 version = "0.1.0"
 dependencies = [

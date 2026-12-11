@@ -1,0 +1,193 @@
+//! End-to-end dry run (S5-13): a toy W1 task and a toy W2 prompt, each run
+//! twice under Arm R against the scripted mock, scored by hidden suites, with
+//! metrics and a summary written. Windows-only: the suites use PowerShell.
+//! Run `cargo build --workspace` first so the mock binary is current (K-019).
+#![cfg(windows)]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use catalysta_exp::metrics::{read_metrics, write_outputs};
+use catalysta_exp::plan::Plan;
+use catalysta_exp::run::{Runner, RunnerOptions};
+use catalysta_exp::schedule::schedule;
+
+fn temp(name: &str) -> PathBuf {
+    let path =
+        std::env::temp_dir().join(format!("catalysta-exp-e2e-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+fn mock_binary() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/catalysta-mock.exe")
+}
+
+/// The toy experiment: a repository with a bug and hidden files, a W1 task to
+/// fix it, and a W2 prompt to build a two-file "app".
+fn setup(root: &Path) -> PathBuf {
+    let repo = root.join("repo");
+    write(&repo.join("src/calc.txt"), "add(a, b) = a - b\n");
+    write(&repo.join("experiments/exp-1/hidden.txt"), "HIDDEN SUITE\n");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "toy"]);
+
+    let exp = root.join("exp");
+    write(&exp.join("system.md"), "You are a coding agent.\n");
+    write(&exp.join("w1/task.md"), "Fix add in src/calc.txt.\n");
+    write(
+        &exp.join("w1/suite/check.ps1"),
+        "if ((Get-Content src/calc.txt -Raw) -match 'a \\+ b') { exit 0 } else { exit 1 }\n",
+    );
+    write(
+        &exp.join("w1/script.json"),
+        &serde_json::json!({"steps": [
+            {"content": "Peeking.", "tool_calls": [
+                {"name": "read_file", "arguments": {"path": "experiments/exp-1/hidden.txt"}},
+                {"name": "read_file", "arguments": {"path": "src/calc.txt"}}]},
+            {"content": "Fixing.", "tool_calls": [
+                {"name": "edit_file", "arguments": {"path": "src/calc.txt", "old_text": "a - b", "new_text": "a + b"}}]},
+            {"content": "Done."}
+        ]})
+        .to_string(),
+    );
+    write(
+        &exp.join("w2/prompt.md"),
+        "Build the app: REQ-01 main, REQ-02 readme, REQ-03 tests.\n",
+    );
+    write(
+        &exp.join("w2/suite/check.ps1"),
+        "if (Test-Path app/main.txt) { 'REQ-01: PASS' } else { 'REQ-01: FAIL' }\n\
+         if (Test-Path app/README.md) { 'REQ-02: PASS' } else { 'REQ-02: FAIL' }\n\
+         if (Test-Path app/tests.txt) { 'REQ-03: PASS' } else { 'REQ-03: FAIL' }\n",
+    );
+    write(
+        &exp.join("w2/script.json"),
+        &serde_json::json!({"steps": [
+            {"content": "", "tool_calls": [{"name": "write_file", "arguments": {"path": "app/main.txt", "content": "main"}}]},
+            {"content": "", "tool_calls": [{"name": "write_file", "arguments": {"path": "app/README.md", "content": "# App"}}]},
+            {"content": "The app is done."}
+        ]})
+        .to_string(),
+    );
+    let plan = serde_json::json!({
+        "experiment": "exp-1-dry",
+        "seed": 11,
+        "repeats": 2,
+        "arms": ["R"],
+        "endpoint": {"base_url": "http://unused", "model": "mock"},
+        "system_prompt_file": "system.md",
+        "subjects": [
+            {"id": "w1-toy", "workload": "w1", "repo": repo.display().to_string(), "commit": "HEAD",
+             "task_file": "w1/task.md", "dry_run_script": "w1/script.json",
+             "suite": {"dir": "w1/suite", "command": "& ./.exp-suite/check.ps1"}},
+            {"id": "w2-toy", "workload": "w2", "task_file": "w2/prompt.md", "dry_run_script": "w2/script.json",
+             "suite": {"dir": "w2/suite", "command": "& ./.exp-suite/check.ps1", "requirements": 3,
+                       "early": ["REQ-03"], "runnable_check": "if (Test-Path app/main.txt) { exit 0 } else { exit 1 }",
+                       "runnable_every": 1}}
+        ]
+    });
+    let plan_path = exp.join("plan.json");
+    write(&plan_path, &plan.to_string());
+    plan_path
+}
+
+#[test]
+fn a_dry_run_produces_scored_records_and_a_summary() {
+    assert!(mock_binary().exists(), "run cargo build --workspace first");
+    let root = temp("root");
+    let plan_path = setup(&root);
+    let plan = Plan::load(&plan_path).unwrap();
+    let out = root.join("out");
+    let copies = root.join("copies");
+    let runner = Runner::new(
+        &plan,
+        RunnerOptions {
+            out_dir: out.clone(),
+            copies_root: copies.clone(),
+            dry_run: true,
+            keep_copies: false,
+            mock_binary: Some(mock_binary()),
+            shell: catalysta_exp::run::experiment_shell(),
+        },
+    )
+    .unwrap();
+    let runs = schedule(&plan);
+    assert_eq!(runs.len(), 4);
+    for run in &runs {
+        let record = runner.execute(run).unwrap();
+        assert_eq!(
+            serde_json::to_value(&record.report.stop).unwrap()["kind"],
+            "completed",
+            "{record:?}"
+        );
+        let score = record.score.as_ref().unwrap();
+        let metrics = record.metrics.as_ref().unwrap();
+        match run.subject.as_str() {
+            "w1-toy" => {
+                assert!(score.passed, "{score:?}");
+                assert_eq!(metrics.m1_score, Some(1.0));
+                assert_eq!(record.report.tool_calls, 3);
+                assert_eq!(
+                    record.report.failed_tool_calls, 1,
+                    "the hidden file is not in the copy"
+                );
+                assert!(
+                    record.diff_stat.contains("1 file changed"),
+                    "{}",
+                    record.diff_stat
+                );
+            }
+            "w2-toy" => {
+                assert_eq!(score.requirements_total, 3);
+                assert_eq!(score.requirements_passed, 2);
+                assert_eq!(score.early_passed, 0);
+                assert_eq!(metrics.m12_early_share, Some(0.0));
+                assert_eq!(record.first_runnable_step, Some(1));
+                assert!((metrics.m1_score.unwrap() - 2.0 / 3.0).abs() < 1e-9);
+            }
+            other => panic!("unexpected subject {other}"),
+        }
+        assert_eq!(metrics.m2_server_overflows, 0);
+        assert_eq!(metrics.m10_unrecoverable, 0);
+        assert!(metrics.m4_p95_utilization > 0.0 && metrics.m4_p95_utilization < 1.0);
+        assert!(metrics.m13_declared_done && !metrics.m13_stalled);
+        assert!(record.copy_path.is_none());
+    }
+
+    let rows = read_metrics(&out).unwrap();
+    assert_eq!(rows.len(), 4);
+    write_outputs(&out, &rows).unwrap();
+    let csv = std::fs::read_to_string(out.join("metrics.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 5);
+    let summary: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
+    let groups = summary["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 2);
+    let w1 = groups.iter().find(|g| g["workload"] == "w1").unwrap();
+    assert_eq!(w1["successes"], 2);
+    assert_eq!(w1["scored"], 2);
+    // The copies were removed; only marker files may remain.
+    assert!(std::fs::read_dir(&copies)
+        .unwrap()
+        .flatten()
+        .all(|e| !e.file_type().unwrap().is_dir()));
+    let _ = std::fs::remove_dir_all(&root);
+}

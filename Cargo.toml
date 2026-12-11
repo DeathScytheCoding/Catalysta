@@ -12,6 +12,7 @@ resolver = "2"
 members = [
     "crates/catalysta-core",
     "crates/catalysta-mock",
+    "crates/catalysta-exp",
     "apps/desktop/src-tauri",
 ]
 

@@ -1,0 +1,372 @@
+//! Executing one scheduled run (`TI-10`).
+//!
+//! For each run: make a fresh disposable copy, open a per-run database, build
+//! the provider for the arm's window, run the agent loop with auto-approve,
+//! record what happened, and write the run record as JSON next to its
+//! database. Scoring against the hidden suite is added by [`crate::score`].
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use catalysta_core::agent::{run_loop, AgentDeps, AgentEvent, RunConfig, RunReport, StopReason};
+use catalysta_core::context::pipeline::{TurnDeps, TurnEvent, TurnWarning};
+use catalysta_core::context::{LedgerStore, SqliteLedgerStore};
+use catalysta_core::credentials::Secret;
+use catalysta_core::provider::openai::OpenAiCompatibleProvider;
+use catalysta_core::request_queue::{CancellationHandle, RequestQueue};
+use catalysta_core::settings::ProviderProfile;
+use catalysta_core::tools::builtin_registry;
+use catalysta_core::tools::command::Shell;
+use catalysta_core::workspace::Workspace;
+use serde::Serialize;
+
+use crate::copy::{DisposableCopy, WorkingCopies};
+use crate::plan::{arm, Arm, Plan, Subject, Workload};
+use crate::policy::AutoApprove;
+use crate::schedule::ScheduledRun;
+
+/// Tools whose success means the working copy changed (M13 stalls).
+const FILE_CHANGE_TOOLS: &[&str] = &["edit_file", "write_file", "delete_file"];
+
+/// The shell experiment runs use: PowerShell with a process-scoped
+/// `-ExecutionPolicy Bypass`, so suites and agent-written scripts run the
+/// same on every machine whatever its execution policy. The app's own default
+/// shell is unchanged; elsewhere this is `sh`.
+pub fn experiment_shell() -> Shell {
+    if cfg!(windows) {
+        let mut shell = Shell::powershell();
+        shell.args = [
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+        ]
+        .map(String::from)
+        .to_vec();
+        shell
+    } else {
+        Shell::sh()
+    }
+}
+
+/// How the runner runs.
+#[derive(Clone, Debug)]
+pub struct RunnerOptions {
+    /// Run records and databases go here.
+    pub out_dir: PathBuf,
+    /// Working copies are made here.
+    pub copies_root: PathBuf,
+    /// Point every run at the mock with the subject's dry-run script.
+    pub dry_run: bool,
+    /// Keep working copies after scoring (for inspection).
+    pub keep_copies: bool,
+    pub mock_binary: Option<PathBuf>,
+    pub shell: Shell,
+}
+
+/// Everything recorded about one run.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunRecord {
+    pub experiment: String,
+    pub run: ScheduledRun,
+    pub workload: Workload,
+    pub arm: Arm,
+    pub model: String,
+    pub dry_run: bool,
+    pub started_at_ms: i64,
+    pub report: RunReport,
+    /// The guard-approved estimate of each step's request (M4).
+    pub step_estimates: Vec<u32>,
+    /// Silent-truncation warnings (M2).
+    pub truncation_warnings: u32,
+    /// Server context-overflow errors (M2; must be 0).
+    pub server_overflow_errors: u32,
+    /// Steps at which a file-changing tool succeeded (M13).
+    pub file_change_steps: Vec<u32>,
+    /// Steps at which the runnable check was run, and the first it passed (M11).
+    pub runnable_checks: Vec<u32>,
+    pub first_runnable_step: Option<u32>,
+    /// `git diff --shortstat` of the final copy against the snapshot.
+    pub diff_stat: String,
+    /// Ledger items whose content no longer matches their hash (M10).
+    pub ledger_integrity_failures: u32,
+    pub ledger_db: String,
+    /// The working copy, when kept.
+    pub copy_path: Option<String>,
+    /// The hidden suite's verdict (see [`crate::score`]).
+    pub score: Option<crate::score::Score>,
+    /// M1–M13 for this run (see [`crate::metrics`]).
+    pub metrics: Option<crate::metrics::RunMetrics>,
+}
+
+/// Runs scheduled runs for a plan.
+pub struct Runner<'a> {
+    plan: &'a Plan,
+    options: RunnerOptions,
+    copies: WorkingCopies,
+    system_prompt: Option<String>,
+}
+
+impl<'a> Runner<'a> {
+    pub fn new(plan: &'a Plan, options: RunnerOptions) -> Result<Self> {
+        std::fs::create_dir_all(options.out_dir.join("runs"))?;
+        let copies = WorkingCopies::new(&options.copies_root)?;
+        let system_prompt = match &plan.system_prompt_file {
+            Some(file) => Some(
+                std::fs::read_to_string(plan.path(file))
+                    .with_context(|| format!("reading {}", file.display()))?,
+            ),
+            None => None,
+        };
+        Ok(Self {
+            plan,
+            options,
+            copies,
+            system_prompt,
+        })
+    }
+
+    fn subject(&self, id: &str) -> Result<&Subject> {
+        self.plan
+            .subjects
+            .iter()
+            .find(|s| s.id == id)
+            .with_context(|| format!("no subject {id}"))
+    }
+
+    fn make_copy(&self, subject: &Subject, name: &str) -> Result<DisposableCopy> {
+        match subject.workload {
+            Workload::W1 => {
+                let repo = self
+                    .plan
+                    .path(subject.repo.as_deref().context("W1 needs a repo")?);
+                let commit = subject.commit.as_deref().context("W1 needs a commit")?;
+                self.copies
+                    .create_snapshot(name, &repo, commit, &subject.exclude)
+            }
+            Workload::W2 => self.copies.create_empty(name),
+        }
+    }
+
+    fn profile(&self, arm: &Arm, base_url: &str) -> ProviderProfile {
+        let endpoint = &self.plan.endpoint;
+        let mut profile = ProviderProfile::with_id(format!("exp-{}", arm.id));
+        profile.base_url = base_url.to_string();
+        profile.model.model_id = endpoint.model.clone();
+        profile.model.context_window = Some(arm.window);
+        profile.model.max_output_tokens = Some(endpoint.max_output_tokens);
+        profile.model.thinking_enabled = endpoint.thinking;
+        profile.model.response_start_timeout_ms = endpoint.response_start_timeout_secs * 1000;
+        profile
+    }
+
+    /// The file name stem for a run's record and database.
+    pub fn run_name(run: &ScheduledRun) -> String {
+        format!(
+            "{:04}-{}-r{}-{}",
+            run.index, run.subject, run.repeat, run.arm
+        )
+    }
+
+    /// Execute `run` and write its record. Returns the record.
+    pub fn execute(&self, run: &ScheduledRun) -> Result<RunRecord> {
+        let subject = self.subject(&run.subject)?;
+        let arm = arm(&run.arm)?;
+        let name = Self::run_name(run);
+        let prompt = std::fs::read_to_string(self.plan.path(&subject.task_file))
+            .with_context(|| format!("reading {}", subject.task_file.display()))?;
+
+        let _mock;
+        let base_url = if self.options.dry_run {
+            let script = subject
+                .dry_run_script
+                .as_ref()
+                .with_context(|| format!("subject {} has no dry_run_script", subject.id))?;
+            let binary = match &self.options.mock_binary {
+                Some(path) => path.clone(),
+                None => crate::mock::default_mock_binary()?,
+            };
+            let mock = crate::mock::start(&binary, &self.plan.path(script), arm.window)?;
+            let url = mock.base_url.clone();
+            _mock = Some(mock);
+            url
+        } else {
+            _mock = None;
+            self.plan.endpoint.base_url.clone()
+        };
+        let api_key = match &self.plan.endpoint.api_key_env {
+            Some(var) if !self.options.dry_run => Some(Secret::new(
+                std::env::var(var).with_context(|| format!("environment variable {var}"))?,
+            )),
+            _ => None,
+        };
+
+        let copy = self.make_copy(subject, &name)?;
+        let workspace = Workspace::new(copy.path())?;
+        let policy = AutoApprove::for_copy(&self.copies, &copy, &workspace)?;
+        let db_path = self
+            .options
+            .out_dir
+            .join("runs")
+            .join(format!("{name}.sqlite"));
+        if db_path.exists() {
+            bail!(
+                "{} already exists; use a fresh output directory",
+                db_path.display()
+            );
+        }
+        let ledger = SqliteLedgerStore::open(&db_path)?;
+        let queue = RequestQueue::default();
+        let profile = self.profile(&arm, &base_url);
+        let provider = OpenAiCompatibleProvider::with_api_key(profile.clone(), api_key);
+        let registry = builtin_registry(self.options.shell.clone());
+        let conversation = ledger.create_conversation(&name)?;
+        let deps = AgentDeps {
+            turn: TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &provider,
+                profile: &profile,
+            },
+            blobs: &ledger,
+            executions: &ledger,
+            registry: &registry,
+            policy: &policy,
+            workspace: &workspace,
+        };
+        let config = RunConfig {
+            conversation_id: &conversation.id,
+            system_prompt: self.system_prompt.as_deref(),
+            prompt: &prompt,
+            limits: subject.limits(),
+        };
+
+        let started_at_ms = catalysta_core::event::Event::now_ms();
+        let mut step_estimates = Vec::new();
+        let mut truncation_warnings = 0;
+        let mut file_change_steps = Vec::new();
+        let mut runnable_checks = Vec::new();
+        let mut first_runnable_step = None;
+        let mut current_step = 0;
+        let runnable = subject.suite.as_ref().and_then(|s| {
+            s.runnable_check
+                .clone()
+                .map(|c| (c, s.runnable_every.max(1)))
+        });
+        let cancel = CancellationHandle::new();
+        let report = run_loop(&deps, &config, &cancel, &mut |event| match event {
+            AgentEvent::Step { step, event } => {
+                current_step = step;
+                match event {
+                    TurnEvent::Started { estimate, .. } => step_estimates.push(estimate),
+                    TurnEvent::ToolResultsRecorded { estimate, .. } => {
+                        step_estimates.push(estimate);
+                        // The previous step's tools are done: probe M11.
+                        let done = step - 1;
+                        if let Some((command, every)) = &runnable {
+                            if first_runnable_step.is_none() && done % every == 0 {
+                                runnable_checks.push(done);
+                                if crate::score::command_succeeds(
+                                    &self.options.shell,
+                                    copy.path(),
+                                    command,
+                                    300,
+                                ) {
+                                    first_runnable_step = Some(done);
+                                }
+                            }
+                        }
+                    }
+                    TurnEvent::Warning(TurnWarning::SuspectedTruncation { .. }) => {
+                        truncation_warnings += 1
+                    }
+                    _ => {}
+                }
+            }
+            AgentEvent::ToolResult { call, result } => {
+                if result.error_kind.is_none()
+                    && FILE_CHANGE_TOOLS.contains(&call.function_name.as_str())
+                    && file_change_steps.last() != Some(&current_step)
+                {
+                    file_change_steps.push(current_step);
+                }
+            }
+            AgentEvent::Tool(_) => {}
+        });
+        let server_overflow_errors = match &report.stop {
+            StopReason::Failed { error } if error.contains("longer than its context window") => 1,
+            _ => 0,
+        };
+
+        let ledger_integrity_failures = ledger
+            .items(&conversation.id)?
+            .iter()
+            .filter(|item| {
+                item.content_hash != catalysta_core::context::content_hash(item.kind, &item.content)
+            })
+            .count() as u32;
+        let diff_stat = crate::score::diff_stat(copy.path()).unwrap_or_default();
+
+        let mut record = RunRecord {
+            experiment: self.plan.experiment.clone(),
+            run: run.clone(),
+            workload: subject.workload,
+            arm,
+            model: self.plan.endpoint.model.clone(),
+            dry_run: self.options.dry_run,
+            started_at_ms,
+            report,
+            step_estimates,
+            truncation_warnings,
+            server_overflow_errors,
+            file_change_steps,
+            runnable_checks,
+            first_runnable_step,
+            diff_stat,
+            ledger_integrity_failures,
+            ledger_db: db_path.display().to_string(),
+            copy_path: None,
+            score: None,
+            metrics: None,
+        };
+        if let Some(suite) = &subject.suite {
+            record.score = Some(crate::score::score(
+                self.plan,
+                subject,
+                suite,
+                copy.path(),
+                &self.options.shell,
+            )?);
+            if record.first_runnable_step.is_none() {
+                if let Some(command) = &suite.runnable_check {
+                    record.runnable_checks.push(record.report.steps);
+                    if crate::score::command_succeeds(
+                        &self.options.shell,
+                        copy.path(),
+                        command,
+                        300,
+                    ) {
+                        record.first_runnable_step = Some(record.report.steps);
+                    }
+                }
+            }
+        }
+        record.metrics = Some(crate::metrics::RunMetrics::from_record(&record));
+        if self.options.keep_copies {
+            record.copy_path = Some(copy.path().display().to_string());
+        } else {
+            copy.remove()?;
+        }
+        write_record(&self.options.out_dir, &name, &record)?;
+        Ok(record)
+    }
+}
+
+fn write_record(out_dir: &Path, name: &str, record: &RunRecord) -> Result<()> {
+    let path = out_dir.join("runs").join(format!("{name}.json"));
+    std::fs::write(&path, serde_json::to_string_pretty(record)?)
+        .with_context(|| format!("writing {}", path.display()))
+}

@@ -1,0 +1,24 @@
+//! The EXP-1 experiment runner (`TI-10`, spec §6.10, PB-043).
+//!
+//! * [`plan`]: the run plan (subjects, arms, endpoint, limits).
+//! * [`schedule`]: paired blocks in a seeded, randomized, interleaved order.
+//! * [`copy`]: disposable working copies without history or hidden files.
+//! * [`policy`]: experiment-only auto-approve, bound to one disposable copy.
+//! * [`run`]: one run through the core's agent loop, recorded as JSON.
+//! * [`score`]: the hidden acceptance suite on the final copy.
+//! * [`metrics`]: M1–M13 per run, and the summary with Wilson intervals.
+//! * [`measure`]: a repository's size by the app's token estimator.
+//! * [`mock`]: the mock endpoint for dry runs.
+//!
+//! This crate is experiment-only. The desktop app never links it, so its
+//! auto-approve can never reach a user (D-041).
+
+pub mod copy;
+pub mod measure;
+pub mod metrics;
+pub mod mock;
+pub mod plan;
+pub mod policy;
+pub mod run;
+pub mod schedule;
+pub mod score;
