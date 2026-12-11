@@ -114,6 +114,23 @@ impl OpenAiCompatibleProvider {
         Duration::from_millis(self.profile.request_timeout_ms() as u64)
     }
 
+    /// How long a streamed chat may wait for the reply to start: for the
+    /// response and its first chunk. A local server can take minutes to read a
+    /// long prompt before it writes anything (D-038).
+    pub fn response_start_timeout(&self) -> Duration {
+        Duration::from_millis(self.profile.model.response_start_timeout_ms as u64)
+    }
+
+    /// The error for a reply that did not start in time.
+    fn start_timeout_error(&self) -> ProviderError {
+        ProviderError::Connection(format!(
+            "the server did not start replying within {} s; a long prompt can take a local \
+             server longer than that to read, so raise \"Response start timeout\" in the \
+             provider settings if the server is busy rather than down",
+            self.response_start_timeout().as_secs()
+        ))
+    }
+
     /// Build the shared HTTP client.
     ///
     /// Non-2xx responses are surfaced (the K-012 fix) by checking the response
@@ -137,13 +154,14 @@ impl OpenAiCompatibleProvider {
     /// A streamed reply takes as long as the model needs to write it, so the
     /// profile's request timeout must not cap the whole request: a total
     /// timeout cut off every reply that took longer to generate and lost it
-    /// (only completed replies are recorded). Here the timeout bounds
-    /// connecting and each wait for the next chunk, including the wait for the
-    /// response to start, so a stalled server still fails.
+    /// (only completed replies are recorded). The client bounds only
+    /// connecting; [`Self::chat_stream`] bounds the wait for the reply to start
+    /// with the response start timeout and [`Self::consume_stream`] each later
+    /// wait for the next chunk with the request timeout, so a stalled server
+    /// still fails (D-033, D-038).
     fn streaming_client(&self) -> anyhow::Result<Client> {
         Client::builder()
             .connect_timeout(self.timeout())
-            .read_timeout(self.timeout())
             .build()
             .map_err(|e| anyhow::anyhow!("failed to build HTTP client: {e}"))
     }
@@ -279,11 +297,25 @@ impl OpenAiCompatibleProvider {
                 Err(e) => return Err(ProviderError::from(e)),
             };
 
-            match self.with_auth(request).send().await {
+            let started = std::time::Instant::now();
+            let sent = match within(
+                self.response_start_timeout(),
+                self.with_auth(request).send(),
+            )
+            .await
+            {
+                Some(sent) => sent,
+                // Not retried: a server still reading a long prompt would only
+                // be asked to start again.
+                None => return Err(self.start_timeout_error()),
+            };
+            match sent {
                 Ok(response) => {
                     let status = response.status();
                     if status.is_success() {
-                        return self.consume_stream(response, cancel, on_event).await;
+                        return self
+                            .consume_stream(response, started, cancel, on_event)
+                            .await;
                     }
                     let retry_after = retry_after_header(&response);
                     // A server asking for a longer wait than we are willing to
@@ -304,6 +336,11 @@ impl OpenAiCompatibleProvider {
                         continue;
                     }
                     let body = response.text().await.unwrap_or_default();
+                    // An overflow is never a rejected option, even when the
+                    // error text happens to name one.
+                    if is_context_overflow(status, &body) {
+                        return Err(self.map_status(status, &body));
+                    }
                     // Some servers reject the streamed-usage option outright.
                     // Remember that and retry once without it (`PR-10`); this
                     // does not count against the transient-retry budget.
@@ -357,9 +394,13 @@ impl OpenAiCompatibleProvider {
     ///
     /// Yields a [`NormalizedResponse`] through `on_event` for each streamed
     /// delta, and returns the fully-accumulated response once the stream closes.
+    /// Until the first chunk arrives, the wait since `started` is bounded by the
+    /// response start timeout; after that, each gap between chunks by the
+    /// request timeout. A zero timeout means no limit.
     async fn consume_stream(
         &self,
         response: reqwest::Response,
+        started: std::time::Instant,
         cancel: Option<CancellationHandle>,
         on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
     ) -> Result<NormalizedResponse, ProviderError> {
@@ -379,6 +420,8 @@ impl OpenAiCompatibleProvider {
         let mut stream = response.bytes_stream();
         let mut parser = SseParser::new();
         let mut state = ChatStreamState::default();
+        // When the last chunk arrived, or `None` before the first.
+        let mut last_chunk: Option<std::time::Instant> = None;
 
         loop {
             // Check cancellation between chunks without blocking: the wait for the
@@ -393,12 +436,34 @@ impl OpenAiCompatibleProvider {
 
             let next = match tokio::time::timeout(Duration::from_millis(200), stream.next()).await {
                 Ok(next) => next,
-                // No chunk yet; loop to re-check cancellation.
-                Err(_) => continue,
+                // No chunk yet; check the timeouts, then loop to re-check
+                // cancellation.
+                Err(_) => {
+                    match last_chunk {
+                        None => {
+                            let limit = self.response_start_timeout();
+                            if !limit.is_zero() && started.elapsed() > limit {
+                                return Err(self.start_timeout_error());
+                            }
+                        }
+                        Some(at) => {
+                            let limit = self.timeout();
+                            if !limit.is_zero() && at.elapsed() > limit {
+                                return Err(ProviderError::Connection(format!(
+                                    "the server stopped sending the reply for more than {} ms \
+                                     (the request timeout in the provider settings)",
+                                    limit.as_millis()
+                                )));
+                            }
+                        }
+                    }
+                    continue;
+                }
             };
 
             match next {
                 Some(chunk) => {
+                    last_chunk = Some(std::time::Instant::now());
                     let bytes = chunk.map_err(|e| {
                         ProviderError::Connection(format!("failed to read stream chunk: {e}"))
                     })?;
@@ -901,6 +966,15 @@ fn parse_chunk(
     })
 }
 
+/// Await `future` for at most `limit`; a zero limit waits without one.
+async fn within<F: std::future::Future>(limit: Duration, future: F) -> Option<F::Output> {
+    if limit.is_zero() {
+        Some(future.await)
+    } else {
+        tokio::time::timeout(limit, future).await.ok()
+    }
+}
+
 /// Whether an error response says the request is longer than the model's
 /// context window. Servers word this differently; these are the common forms
 /// (OpenAI's `context_length_exceeded`, llama.cpp, vLLM, LM Studio).
@@ -922,9 +996,52 @@ fn is_context_overflow(status: StatusCode, body: &str) -> bool {
 }
 
 /// Whether an error response rejects an optional request field by name.
+///
+/// Only the error's own description is searched (see [`error_description`]),
+/// never the whole body: some servers echo the request in validation errors,
+/// and a match there would turn the option off for good after an unrelated
+/// error.
 fn rejects_field(status: StatusCode, body: &str, field: &str) -> bool {
     (status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY)
-        && body.contains(field)
+        && error_description(body).contains(field)
+}
+
+/// The parts of an error body that describe the error, without any echoed
+/// input: OpenAI's `error.message` and `error.param`, a top-level `message`
+/// or `detail` string, and for FastAPI/pydantic `detail` lists each entry's
+/// `loc` and `msg`. A body that is not JSON is used as it is.
+fn error_description(body: &str) -> String {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return body.to_string();
+    };
+    let mut parts: Vec<String> = Vec::new();
+    let mut push = |v: Option<&serde_json::Value>| {
+        if let Some(text) = v.and_then(|v| v.as_str()) {
+            parts.push(text.to_string());
+        }
+    };
+    if let Some(error) = value.get("error") {
+        if error.is_string() {
+            push(Some(error));
+        }
+        push(error.get("message"));
+        push(error.get("param"));
+    }
+    push(value.get("message"));
+    match value.get("detail") {
+        Some(serde_json::Value::Array(entries)) => {
+            for entry in entries {
+                if let Some(loc) = entry.get("loc").and_then(|l| l.as_array()) {
+                    for part in loc {
+                        push(Some(part));
+                    }
+                }
+                push(entry.get("msg"));
+            }
+        }
+        detail => push(detail),
+    }
+    parts.join("\n")
 }
 
 /// Whether a non-2xx status should be retried.
@@ -1026,6 +1143,48 @@ fn parse_model_list(body: &str) -> Vec<ModelInfo> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_rejected_field_is_read_from_the_error_not_the_echoed_request() {
+        use reqwest::StatusCode;
+        let named =
+            r#"{"error":{"message":"Unrecognized request argument supplied: reasoning_effort"}}"#;
+        assert!(super::rejects_field(
+            StatusCode::BAD_REQUEST,
+            named,
+            "reasoning_effort"
+        ));
+        let param = r#"{"error":{"message":"bad value","param":"stream_options"}}"#;
+        assert!(super::rejects_field(
+            StatusCode::BAD_REQUEST,
+            param,
+            "stream_options"
+        ));
+        let pydantic = r#"{"detail":[{"loc":["body","chat_template_kwargs"],"msg":"Extra inputs are not permitted","input":{"enable_thinking":false}}]}"#;
+        assert!(super::rejects_field(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            pydantic,
+            "chat_template_kwargs"
+        ));
+        // An unrelated error that echoes the whole request names every field.
+        let echoed = r#"{"detail":[{"loc":["body","messages",0,"role"],"msg":"Input should be 'user'","input":{"model":"m","reasoning_effort":"low","stream_options":{"include_usage":true}}}]}"#;
+        assert!(!super::rejects_field(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            echoed,
+            "reasoning_effort"
+        ));
+        assert!(!super::rejects_field(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            echoed,
+            "stream_options"
+        ));
+        // A plain-text error is searched as it is.
+        assert!(super::rejects_field(
+            StatusCode::BAD_REQUEST,
+            "unknown field stream_options",
+            "stream_options"
+        ));
+    }
+
     use super::split_think;
 
     #[test]
@@ -1088,6 +1247,7 @@ mod tests {
                 context_window_source: crate::settings::CapabilitySource::UserConfigured,
                 max_output_tokens: None,
                 request_timeout_ms: 30_000,
+                response_start_timeout_ms: 300_000,
                 thinking_enabled: true,
                 reasoning_level: Default::default(),
                 uncalibrated_margin_percent: 25,

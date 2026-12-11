@@ -82,8 +82,8 @@ Work in this order; each task builds and passes its tests before the next starts
 | S4-09 | Streamed usage: `include_usage`, fallback when rejected, no-usage recording, silent-truncation warning | PB-012 | Contract tests against the mock for each case; K-016 resolved | Done: contract tests for usage on request, `stream_options` fallback, overflow mapping |
 | S4-10 | Mock: `--context-window`, true `prompt_tokens`, `--token-skew`, overflow error body | PB-012 | Mock unit tests; contract test for the overflow error mapping | Done: mock flags and unit tests |
 | S4-11 | Move the chat path into the core: `chat_send(conversation_id, text)`, resume from the ledger, new conversation | PB-011 | Core tests for send and resume; the Tauri command no longer accepts a message history | Done: `chat_send`, `chat_resume(conversationId)`, conversations, `context_usage` |
-| S4-12 | Frontend: send only the new message, render from ledger items, show guard and truncation warnings, context meter from the core's view estimate | PB-011, PB-012 | Frontend tests; typecheck, lint, format, build | Done: Chat and ProviderSettings updated (API key, reasoning level, warnings, meter, refusals); 23 frontend tests |
-| S4-13 | Zero-overflow soak (AC-CX-1, reduced): ≥ 3 window tiers × ≥ 5 seeds × scripted turns against the skewed mock, including wrong usage and no usage | PB-012 | Soak test in CI: 0 requests with true tokens + R > W; 0 sent with estimate > InputBudget; 0 server overflow errors | Done: `tests/context_soak.rs`, 14 runs × 300 turns, 0 overflows (D-030) |
+| S4-12 | Frontend: send only the new message, render from ledger items, show guard and truncation warnings, context meter from the core's view estimate | PB-011, PB-012 | Frontend tests; typecheck, lint, format, build | Done: Chat and ProviderSettings updated (API key, reasoning level, warnings, meter, refusals); 23 frontend tests at implementation, 41 after the review fixes |
+| S4-13 | Zero-overflow soak (AC-CX-1, reduced): ≥ 3 window tiers × ≥ 5 seeds × scripted turns against the skewed mock, including wrong usage and no usage | PB-012 | Soak test in CI: 0 requests with true tokens + R > W; 0 sent with estimate > InputBudget; 0 server overflow errors | Done: `tests/context_soak.rs`, 14 runs × 300 turns, 0 overflows (D-030); widened after review to 26 runs, 0 overflows, 0 truncation warnings (D-040) |
 | S4-14 | Docs: `PROJECT_CONTEXT.md`, `DECISIONS.md` (S4-Q1–Q6 and any new decisions), `KNOWN_ISSUES.md` (overflow retry deferred), `DYNAMIC-SCRUM.md` statuses | All | Docs match the code | Done: this plan, `DECISIONS.md` D-029/D-030, `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md`, `PROJECT_CONTEXT.md` |
 
 ## Acceptance summary
@@ -138,6 +138,10 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 | "Can think" and "has reasoning levels" capabilities; detection from replies; chat controls hidden when they do not apply | Controls showed for models they do nothing for | D-036 (server-specific detection: PB-056, backlog) |
 | Calibration fits a fixed per-request overhead as well as a multiplier; truncation warning needs a 256-token gap | False truncation warning on a live server (K-023) | D-037 |
 | Copy button under each finished reply, copying its raw markdown (reasoning excluded) | PO request | — |
+| A configurable response start timeout (default 5 min) separate from the per-chunk request timeout | Review: a long prompt on a local server could take longer than 30 s to start | D-038 |
+| Review fixes: stricter rejected-field detection, profile loaded when a queued turn runs, capabilities reset on model change, overflow guidance, queued-message and stream handling in the chat page | Sprint 4 review | D-038 |
+| Calibration does not extrapolate a fitted line far below the multiplier; truncation judged against the lower estimate | Review: possible underestimate of large prompts; false truncation warnings found by the stronger soak | D-039 |
+| Soak widened to 9 endpoint behaviours per tier (under-reporting, content-dependent ratio, no-usage bounds) and asserts no truncation warnings | Review: soak narrower than AC-CX-1 without a decision | D-040 |
 
 ## Sprint Review
 

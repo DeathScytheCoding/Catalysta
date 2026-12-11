@@ -411,7 +411,7 @@ impl CalibrationStore for SqliteLedgerStore {
             .query_row(
                 "SELECT factor, samples, no_usage_responses, usage_option_rejected,
                         reasoning_option_rejected, thinking_option_rejected,
-                        overhead, fit_w, fit_x, fit_y, fit_xx, fit_xy
+                        overhead, fit_w, fit_x, fit_y, fit_xx, fit_xy, max_raw
                  FROM token_calibration WHERE profile_id = ?1",
                 params![profile_id],
                 |row| {
@@ -430,6 +430,7 @@ impl CalibrationStore for SqliteLedgerStore {
                             xx: row.get(10)?,
                             xy: row.get(11)?,
                         },
+                        max_raw: row.get(12)?,
                     })
                 },
             )
@@ -442,8 +443,8 @@ impl CalibrationStore for SqliteLedgerStore {
             "INSERT INTO token_calibration
                 (profile_id, factor, samples, no_usage_responses, usage_option_rejected,
                  reasoning_option_rejected, thinking_option_rejected,
-                 overhead, fit_w, fit_x, fit_y, fit_xx, fit_xy)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 overhead, fit_w, fit_x, fit_y, fit_xx, fit_xy, max_raw)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT(profile_id) DO UPDATE SET
                 factor = excluded.factor,
                 samples = excluded.samples,
@@ -456,7 +457,8 @@ impl CalibrationStore for SqliteLedgerStore {
                 fit_x = excluded.fit_x,
                 fit_y = excluded.fit_y,
                 fit_xx = excluded.fit_xx,
-                fit_xy = excluded.fit_xy",
+                fit_xy = excluded.fit_xy,
+                max_raw = excluded.max_raw",
             params![
                 profile_id,
                 calibration.factor,
@@ -470,7 +472,8 @@ impl CalibrationStore for SqliteLedgerStore {
                 calibration.fit.x,
                 calibration.fit.y,
                 calibration.fit.xx,
-                calibration.fit.xy
+                calibration.fit.xy,
+                calibration.max_raw,
             ],
         )?;
         Ok(())

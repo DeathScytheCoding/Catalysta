@@ -36,6 +36,12 @@
 //!   `max_tokens` exceed the window.
 //! * `--token-skew FACTOR` / `MOCK_TOKEN_SKEW` — scale the mock's true prompt
 //!   count, imitating a server whose tokenizer differs from the app's.
+//! * `--code-skew FACTOR` / `MOCK_CODE_SKEW` — count messages that contain a
+//!   fenced code block (```` ``` ````) this many times higher again, imitating a
+//!   tokenizer whose ratio to the app's depends on the content.
+//! * `--start-delay-ms MS` / `MOCK_START_DELAY_MS` — with `--stream`, send the
+//!   response headers, then wait this long before the first chunk, as a server
+//!   reading a long prompt does.
 //! * `--prompt-overhead TOKENS` / `MOCK_PROMPT_OVERHEAD` — add a fixed number
 //!   of tokens to every request's true prompt count, as a server's chat
 //!   template or preamble does.
@@ -63,7 +69,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 
 use catalysta_mock::{
     chat_completion_body, chat_completion_stream_body, chat_completion_tool_call_stream_body,
-    context_overflow_body, count_prompt_tokens, model_detail_body, model_list_body,
+    context_overflow_body, count_prompt_tokens_with_code_skew, model_detail_body, model_list_body,
     stream_options_rejected_body, unrecognized_argument_body,
 };
 
@@ -94,6 +100,10 @@ struct Args {
     context_window: Option<u32>,
     /// Multiplier on the true prompt count.
     token_skew: f64,
+    /// Further multiplier for messages that contain a fenced code block.
+    code_skew: f64,
+    /// Wait after the headers before the first streamed chunk.
+    start_delay: Option<Duration>,
     /// Fixed tokens added to every request's true prompt count.
     prompt_overhead: u32,
     /// Multiplier from the true count to the reported `prompt_tokens`.
@@ -126,6 +136,8 @@ fn parse_args() -> Args {
         tool_calls: false,
         context_window: None,
         token_skew: 1.0,
+        code_skew: 1.0,
+        start_delay: None,
         prompt_overhead: 0,
         usage_factor: 1.0,
         no_usage: false,
@@ -175,6 +187,13 @@ fn parse_args() -> Args {
                 args.context_window = Some(parse_or_exit(iter.next(), "--context-window"))
             }
             "--token-skew" => args.token_skew = parse_or_exit(iter.next(), "--token-skew"),
+            "--code-skew" => args.code_skew = parse_or_exit(iter.next(), "--code-skew"),
+            "--start-delay-ms" => {
+                args.start_delay = Some(Duration::from_millis(parse_or_exit(
+                    iter.next(),
+                    "--start-delay-ms",
+                )))
+            }
             "--prompt-overhead" => {
                 args.prompt_overhead = parse_or_exit(iter.next(), "--prompt-overhead")
             }
@@ -187,7 +206,7 @@ fn parse_args() -> Args {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--context-window N] [--token-skew F] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--context-window N] [--token-skew F] [--code-skew F] [--start-delay-ms MS] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs]");
                 std::process::exit(0);
             }
             other => {
@@ -234,6 +253,15 @@ fn parse_args() -> Args {
     }
     if let Ok(value) = env::var("MOCK_TOKEN_SKEW") {
         args.token_skew = parse_or_exit(Some(value), "MOCK_TOKEN_SKEW");
+    }
+    if let Ok(value) = env::var("MOCK_CODE_SKEW") {
+        args.code_skew = parse_or_exit(Some(value), "MOCK_CODE_SKEW");
+    }
+    if let Ok(value) = env::var("MOCK_START_DELAY_MS") {
+        args.start_delay = Some(Duration::from_millis(parse_or_exit(
+            Some(value),
+            "MOCK_START_DELAY_MS",
+        )));
     }
     if let Ok(value) = env::var("MOCK_PROMPT_OVERHEAD") {
         args.prompt_overhead = parse_or_exit(Some(value), "MOCK_PROMPT_OVERHEAD");
@@ -387,6 +415,10 @@ fn stream_chat_completion(
     if writer.write_all(preamble.as_bytes()).is_err() {
         return;
     }
+    let _ = writer.flush();
+    if let Some(delay) = args.start_delay {
+        std::thread::sleep(delay);
+    }
 
     let body = if args.tool_calls {
         chat_completion_tool_call_stream_body(usage_prompt_tokens)
@@ -443,7 +475,8 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         .cloned()
         .unwrap_or_default();
     let true_prompt =
-        count_prompt_tokens(&messages, args.token_skew).saturating_add(args.prompt_overhead);
+        count_prompt_tokens_with_code_skew(&messages, args.token_skew, args.code_skew)
+            .saturating_add(args.prompt_overhead);
     let max_tokens = request
         .get("max_tokens")
         .and_then(|m| m.as_u64())

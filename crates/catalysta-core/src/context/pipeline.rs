@@ -134,6 +134,10 @@ pub enum TurnError {
     Cancelled,
     /// No budget could be computed for the profile.
     Budget(BudgetError),
+    /// The provider profile could not be loaded when the turn reached the
+    /// front of the queue (deleted or made unusable while queued). Nothing was
+    /// sent or recorded.
+    Profile(String),
     /// The guard refused the request; nothing was sent.
     Guard(GuardRefusal),
     /// The provider failed.
@@ -147,7 +151,16 @@ impl std::fmt::Display for TurnError {
         match self {
             TurnError::Cancelled => write!(f, "cancelled"),
             TurnError::Budget(e) => write!(f, "{e}"),
+            TurnError::Profile(e) => write!(f, "{e}"),
             TurnError::Guard(e) => write!(f, "{e}"),
+            TurnError::Provider(ProviderError::ContextOverflow(message)) => write!(
+                f,
+                "The model server rejected the request as longer than its context window, \
+                 although Catalysta's estimate fitted. Your message is kept in this \
+                 conversation, so sending again here will fail the same way: start a new \
+                 conversation. Automatic shrinking of long conversations arrives in a later \
+                 sprint. The server said: {message}"
+            ),
             TurnError::Provider(e) => write!(f, "{e}"),
             TurnError::Storage(e) => write!(f, "storage error: {e}"),
         }
@@ -330,13 +343,33 @@ pub fn preflight(
     Ok((raw, estimate))
 }
 
-/// Releases the queue's in-flight slot however the turn ends.
-struct InFlight<'a>(&'a RequestQueue);
+/// The queue's in-flight slot, held by a turn whose entry reached it. Dropping
+/// it releases the slot however the turn ends.
+pub struct TurnSlot<'a>(&'a RequestQueue);
 
-impl Drop for InFlight<'_> {
+impl Drop for TurnSlot<'_> {
     fn drop(&mut self) {
         self.0.end_in_flight();
     }
+}
+
+/// Wait until the entry `entry_id` (from enqueuing on `queue`) reaches the
+/// in-flight slot. A caller that loads the profile only now, rather than when
+/// the message was queued, sends with the settings current when the request
+/// actually goes out.
+pub fn wait_for_slot<'a>(
+    queue: &'a RequestQueue,
+    entry_id: QueueEntryId,
+    cancel: &CancellationHandle,
+) -> Result<TurnSlot<'a>, TurnError> {
+    if queue.wait_for_turn(entry_id).is_err() {
+        return Err(TurnError::Cancelled);
+    }
+    let slot = TurnSlot(queue);
+    if cancel.is_cancelled() {
+        return Err(TurnError::Cancelled);
+    }
+    Ok(slot)
 }
 
 /// Run one chat turn. See the module documentation for the steps.
@@ -350,13 +383,21 @@ pub fn run_turn(
     cancel: CancellationHandle,
     on_event: &mut dyn FnMut(TurnEvent),
 ) -> Result<TurnOutcome, TurnError> {
-    if deps.queue.wait_for_turn(entry_id).is_err() {
-        return Err(TurnError::Cancelled);
-    }
-    let _slot = InFlight(deps.queue);
-    if cancel.is_cancelled() {
-        return Err(TurnError::Cancelled);
-    }
+    let slot = wait_for_slot(deps.queue, entry_id, &cancel)?;
+    run_turn_in_slot(deps, slot, conversation_id, text, cancel, on_event)
+}
+
+/// Run one chat turn whose queue entry already holds the in-flight slot (from
+/// [`wait_for_slot`]). Steps 2–5 of the module documentation.
+pub fn run_turn_in_slot(
+    deps: &TurnDeps<'_>,
+    slot: TurnSlot<'_>,
+    conversation_id: &str,
+    text: &str,
+    cancel: CancellationHandle,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<TurnOutcome, TurnError> {
+    let _slot = slot;
 
     let budget = profile_budget(deps.profile).map_err(TurnError::Budget)?;
     let mut calibration = deps
@@ -1043,6 +1084,14 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].kind, ItemKind::UserMessage);
         assert_eq!(queue.in_flight(), 0);
+    }
+
+    #[test]
+    fn a_server_overflow_tells_the_user_to_start_a_new_conversation() {
+        let error = TurnError::Provider(ProviderError::ContextOverflow("too long".into()));
+        let text = error.to_string();
+        assert!(text.contains("start a new conversation"), "{text}");
+        assert!(text.contains("too long"), "{text}");
     }
 
     #[test]

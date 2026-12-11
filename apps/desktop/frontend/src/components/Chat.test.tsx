@@ -60,6 +60,14 @@ vi.mock('@tauri-apps/api/event', () => ({
   },
 }));
 
+// Send a message so a turn (queue entry `sendChatMock`'s id) is in flight.
+const startTurn = async () => {
+  await waitFor(() => expect(screen.getByLabelText('provider profile')).toBeInTheDocument());
+  fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'hi' } });
+  fireEvent.submit(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(sendChatMock).toHaveBeenCalled());
+};
+
 const profile = (id: string): Profile => {
   const base = createEmptyProfile(id);
   return {
@@ -134,8 +142,10 @@ describe('Chat', () => {
     await waitFor(() => {
       expect(chatCallbacks.length).toBeGreaterThan(0);
     });
+    await startTurn();
 
     const payload = {
+      entryId: 1,
       message: { role: 'assistant', content: 'streamed' },
       toolCalls: [],
       usage: { prompt_tokens: 4, completion_tokens: 6, total_tokens: 10 },
@@ -194,10 +204,12 @@ describe('Chat', () => {
   it('renders markdown in assistant replies', async () => {
     render(<Chat />);
     await waitFor(() => expect(chatCallbacks.length).toBeGreaterThan(0));
+    await startTurn();
 
     await act(async () => {
       chatCallbacks[0]({
         payload: {
+          entryId: 1,
           message: { role: 'assistant', content: '**bold** and `code`\n\n- one\n- two' },
           usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
         },
@@ -207,17 +219,19 @@ describe('Chat', () => {
     await waitFor(() => {
       expect(screen.getByText('bold').tagName).toBe('STRONG');
     });
-    expect(screen.getByText('code').tagName).toBe('CODE');
+    expect((await screen.findByText('code')).tagName).toBe('CODE');
     expect(screen.getAllByRole('listitem').some((li) => li.tagName === 'LI')).toBe(true);
   });
 
   it('does not load images or render raw HTML from a reply', async () => {
     render(<Chat />);
     await waitFor(() => expect(chatCallbacks.length).toBeGreaterThan(0));
+    await startTurn();
 
     await act(async () => {
       chatCallbacks[0]({
         payload: {
+          entryId: 1,
           message: {
             role: 'assistant',
             content: '![pic](https://example.com/x.png) <script>alert(1)</script>',
@@ -235,10 +249,12 @@ describe('Chat', () => {
   it('shows reasoning in a collapsed thought block', async () => {
     render(<Chat />);
     await waitFor(() => expect(chatCallbacks.length).toBeGreaterThan(0));
+    await startTurn();
 
     await act(async () => {
       chatCallbacks[0]({
         payload: {
+          entryId: 1,
           message: { role: 'assistant', content: 'final answer' },
           reasoning: 'secret plan',
           usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
@@ -495,6 +511,7 @@ describe('Chat', () => {
     await act(async () => {
       chatCallbacks[0]({
         payload: {
+          entryId: 5,
           message: { role: 'assistant', content: 'partial' },
           usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
         },
@@ -512,6 +529,77 @@ describe('Chat', () => {
       });
     });
     expect(await screen.findByRole('button', { name: 'Copy' })).toBeInTheDocument();
+  });
+
+  it('ignores reply snapshots from a turn that is not the active one', async () => {
+    render(<Chat />);
+    await startTurn();
+    await act(async () => {
+      chatCallbacks[0]({
+        payload: {
+          entryId: 99,
+          message: { role: 'assistant', content: 'from another turn' },
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        },
+      });
+    });
+    expect(screen.queryByText('from another turn')).toBeNull();
+  });
+
+  it('sends a queued message once the active turn completes', async () => {
+    sendChatMock.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+    render(<Chat />);
+    await startTurn();
+    // While a reply streams, Enter queues the message (there is no Send button).
+    fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'next one' } });
+    fireEvent.submit(screen.getByLabelText('chat message').closest('form') as HTMLFormElement);
+    expect(await screen.findByText('next one')).toBeInTheDocument();
+    expect(sendChatMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      terminalCallbacks['chat-complete']({
+        payload: {
+          entryId: 1,
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+          context: { estimate: 10, inputBudget: 1000, window: 2048 },
+        },
+      });
+    });
+    await waitFor(() => expect(sendChatMock).toHaveBeenLastCalledWith('p1', 'c1', 'next one'));
+    expect(sendChatMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('"Send now" stops the streaming reply, then sends the queued message', async () => {
+    sendChatMock.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+    render(<Chat />);
+    await startTurn();
+    // While a reply streams, Enter queues the message (there is no Send button).
+    fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'steer' } });
+    fireEvent.submit(screen.getByLabelText('chat message').closest('form') as HTMLFormElement);
+    fireEvent.click(await screen.findByRole('button', { name: 'Send queued message now' }));
+
+    await waitFor(() => expect(cancelChatMock).toHaveBeenCalledWith(1));
+    expect(sendChatMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      terminalCallbacks['chat-cancelled']({ payload: { entryId: 1 } });
+    });
+    await waitFor(() => expect(sendChatMock).toHaveBeenLastCalledWith('p1', 'c1', 'steer'));
+  });
+
+  it('keeps a queued message when the active turn fails', async () => {
+    render(<Chat />);
+    await startTurn();
+    // While a reply streams, Enter queues the message (there is no Send button).
+    fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'later' } });
+    fireEvent.submit(screen.getByLabelText('chat message').closest('form') as HTMLFormElement);
+    await act(async () => {
+      terminalCallbacks['chat-error']({
+        payload: { entryId: 1, kind: 'provider', error: 'server down' },
+      });
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(sendChatMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('later')).toBeInTheDocument();
   });
 
   it('shows endpoint warnings', async () => {

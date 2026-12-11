@@ -807,6 +807,50 @@ fn a_stalled_stream_still_times_out() {
 }
 
 #[test]
+fn a_slow_start_within_the_response_start_timeout_completes() {
+    // A local server reading a long prompt sends nothing for longer than the
+    // request timeout; the response start timeout covers that wait (D-038).
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--start-delay-ms", "1200"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let mut profile = connectable_profile("p1", &base_url);
+    profile.model.request_timeout_ms = 300;
+    profile.model.response_start_timeout_ms = 5_000;
+    let provider = OpenAiCompatibleProvider::new(profile);
+
+    let response = provider
+        .chat(vec![Message::user("hello")], None, &mut |_| Ok(()))
+        .expect("a slow start within the start timeout must complete");
+    assert_eq!(
+        response.message.content,
+        catalysta_mock::STREAM_WORDS.concat()
+    );
+}
+
+#[test]
+fn a_reply_that_never_starts_hits_the_response_start_timeout() {
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--start-delay-ms", "5000"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let mut profile = connectable_profile("p1", &base_url);
+    profile.model.request_timeout_ms = 30_000;
+    profile.model.response_start_timeout_ms = 600;
+    let provider = OpenAiCompatibleProvider::new(profile);
+
+    let start = std::time::Instant::now();
+    let error = provider
+        .chat(vec![Message::user("hello")], None, &mut |_| Ok(()))
+        .expect_err("the reply never started in time");
+    assert!(
+        error.to_string().contains("Response start timeout"),
+        "the error names the setting: {error}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(4), "not retried");
+}
+
+#[test]
 fn rejected_reasoning_effort_falls_back_once_and_is_remembered() {
     // PR-12: a server that refuses `reasoning_effort` still chats.
     let port = free_port();

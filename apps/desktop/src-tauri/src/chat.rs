@@ -9,8 +9,8 @@
 //!
 //! * [`CHAT_STARTED_NAME`]: the guard passed; carries the stored user item and
 //!   the estimate against the input budget.
-//! * [`CHAT_EVENT_NAME`]: a streamed `NormalizedResponse` snapshot, sent verbatim
-//!   (snake_case, K-013).
+//! * [`CHAT_EVENT_NAME`]: a streamed `NormalizedResponse` snapshot (snake_case,
+//!   K-013) with the turn's `entryId` added.
 //! * [`CHAT_WARNING_NAME`]: missing usage, rejected `stream_options`, or
 //!   suspected silent truncation (`PR-10`, `PR-11`).
 //! * [`CHAT_COMPLETE_NAME`], [`CHAT_ERROR_NAME`], [`CHAT_CANCELLED_NAME`]: how the
@@ -79,7 +79,10 @@ pub async fn chat_send(
     conversation_id: String,
     text: String,
 ) -> Result<u64, String> {
-    let (profile, provider) = provider_for(&app, &profile_id)?;
+    // Checked now so a broken profile fails at once; loaded again once the
+    // turn reaches the front of the queue, so a queued turn uses the settings
+    // current when it is sent.
+    provider_for(&app, &profile_id)?;
     let (entry_id, cancel) = {
         let queue = app.state::<RequestQueue>();
         let (entry, _depth) = queue
@@ -92,6 +95,18 @@ pub async fn chat_send(
     tauri::async_runtime::spawn_blocking(move || {
         let ledger = handle.state::<SqliteLedgerStore>();
         let queue = handle.state::<RequestQueue>();
+        let loaded = pipeline::wait_for_slot(&queue, entry_id, &cancel).and_then(|slot| {
+            provider_for(&handle, &profile_id)
+                .map(|loaded| (slot, loaded))
+                .map_err(TurnError::Profile)
+        });
+        let (slot, (profile, provider)) = match loaded {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                report_failure(&handle, entry_id, &error);
+                return;
+            }
+        };
         let deps = TurnDeps {
             ledger: &*ledger,
             calibration: &*ledger,
@@ -99,11 +114,11 @@ pub async fn chat_send(
             provider: &provider,
             profile: &profile,
         };
-        let result = pipeline::run_turn(
+        let result = pipeline::run_turn_in_slot(
             &deps,
+            slot,
             &conversation_id,
             &text,
-            entry_id,
             cancel,
             &mut |event| match event {
                 TurnEvent::Started {
@@ -120,11 +135,13 @@ pub async fn chat_send(
                         "inputBudget": budget.input_budget,
                     }),
                 ),
-                TurnEvent::Delta(response) => {
-                    if let Err(e) = handle.emit(CHAT_EVENT_NAME, &response) {
-                        tracing::error!("failed to emit {CHAT_EVENT_NAME}: {e}");
+                TurnEvent::Delta(response) => match serde_json::to_value(&response) {
+                    Ok(mut payload) => {
+                        payload["entryId"] = json!(entry_id);
+                        emit(&handle, CHAT_EVENT_NAME, payload);
                     }
-                }
+                    Err(e) => tracing::error!("failed to serialize {CHAT_EVENT_NAME}: {e}"),
+                },
                 TurnEvent::Warning(warning) => emit(
                     &handle,
                     CHAT_WARNING_NAME,
@@ -163,33 +180,41 @@ pub async fn chat_send(
                     }
                 }
             }
-            Err(TurnError::Cancelled) => {
-                emit(&handle, CHAT_CANCELLED_NAME, json!({ "entryId": entry_id }));
-                tracing::info!("chat cancelled for entry {entry_id}");
-            }
-            Err(error) => {
-                let kind = match &error {
-                    TurnError::Guard(_) => "guard",
-                    TurnError::Budget(_) => "budget",
-                    TurnError::Provider(_) => "provider",
-                    TurnError::Storage(_) => "storage",
-                    TurnError::Cancelled => "cancelled",
-                };
-                emit(
-                    &handle,
-                    CHAT_ERROR_NAME,
-                    json!({
-                        "entryId": entry_id,
-                        "kind": kind,
-                        "error": error.to_string(),
-                    }),
-                );
-                tracing::warn!("chat failed for entry {entry_id}: {error}");
-            }
+            Err(error) => report_failure(&handle, entry_id, &error),
         }
     });
 
     Ok(entry_id)
+}
+
+/// Tell the frontend how a turn that did not complete ended.
+fn report_failure(handle: &AppHandle, entry_id: u64, error: &TurnError) {
+    if matches!(error, TurnError::Cancelled) {
+        emit(handle, CHAT_CANCELLED_NAME, json!({ "entryId": entry_id }));
+        tracing::info!("chat cancelled for entry {entry_id}");
+        return;
+    }
+    let kind = match error {
+        TurnError::Guard(_) => "guard",
+        TurnError::Budget(_) => "budget",
+        TurnError::Profile(_) => "profile",
+        TurnError::Provider(catalysta_core::provider::errors::ProviderError::ContextOverflow(
+            _,
+        )) => "overflow",
+        TurnError::Provider(_) => "provider",
+        TurnError::Storage(_) => "storage",
+        TurnError::Cancelled => "cancelled",
+    };
+    emit(
+        handle,
+        CHAT_ERROR_NAME,
+        json!({
+            "entryId": entry_id,
+            "kind": kind,
+            "error": error.to_string(),
+        }),
+    );
+    tracing::warn!("chat failed for entry {entry_id}: {error}");
 }
 
 /// Cancel a queued or in-flight chat request by its queue entry id.

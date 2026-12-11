@@ -37,8 +37,13 @@ export interface ModelConfig {
   contextWindow: number | null;
   contextWindowSource: CapabilitySource;
   maxOutputTokens: number | null;
+  /** For chat, the longest gap between parts of a reply once it has started. */
   requestTimeoutMs: number;
-  /** Reasoning allowance reserved from the window (PR-12). */
+  /**
+   * For chat, the longest wait for a reply to start, which covers the server
+   * reading the prompt (default 5 minutes; 0 means no limit).
+   */
+  responseStartTimeoutMs: number;
   /** Whether the model should think (the chat page's lightbulb). */
   thinkingEnabled: boolean;
   /** How much the model may reason when thinking is on. */
@@ -57,6 +62,9 @@ export interface ModelConfig {
 
 /** The default context safety margin, mirroring the core. */
 export const DEFAULT_SAFETY_MARGIN_PERCENT = 10;
+
+/** The default wait for a chat reply to start (D-038), in milliseconds. */
+export const DEFAULT_RESPONSE_START_TIMEOUT_MS = 300_000;
 
 /** The default allowance before calibration, mirroring the core. */
 export const DEFAULT_UNCALIBRATED_MARGIN_PERCENT = 25;
@@ -176,6 +184,7 @@ export function createEmptyProfile(id: string): ProviderProfile {
       contextWindowSource: 'user_configured',
       maxOutputTokens: null,
       requestTimeoutMs: 30_000,
+      responseStartTimeoutMs: DEFAULT_RESPONSE_START_TIMEOUT_MS,
       thinkingEnabled: true,
       reasoningLevel: 'medium',
       uncalibratedMarginPercent: DEFAULT_UNCALIBRATED_MARGIN_PERCENT,
@@ -237,6 +246,8 @@ export interface ChatUsage {
 
 /** Payload of the streamed `chat-event` (verbatim NormalizedResponse). */
 export interface ChatEventPayload {
+  /** The queue entry of the turn this snapshot belongs to. */
+  entryId: number;
   message: ChatMessage;
   /** Reasoning text accumulated so far (empty when the model sends none). */
   reasoning?: string;
@@ -271,8 +282,12 @@ export interface ChatCompletePayload {
 /** Payload of the terminal `chat-error` event. */
 export interface ChatErrorPayload {
   entryId: number;
-  /** `guard` and `budget` mean nothing was sent or recorded. */
-  kind: 'guard' | 'budget' | 'provider' | 'storage' | 'cancelled';
+  /**
+   * `guard`, `budget` and `profile` mean nothing was sent or recorded.
+   * `overflow` means the server rejected the request as too long; the message
+   * was recorded.
+   */
+  kind: 'guard' | 'budget' | 'profile' | 'overflow' | 'provider' | 'storage' | 'cancelled';
   error: string;
 }
 

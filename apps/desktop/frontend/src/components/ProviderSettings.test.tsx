@@ -36,6 +36,7 @@ vi.mock('../settings', () => ({
       contextWindowSource: 'user_configured',
       maxOutputTokens: null,
       requestTimeoutMs: 30_000,
+      responseStartTimeoutMs: 300_000,
       thinkingEnabled: true,
       reasoningLevel: 'medium',
       uncalibratedMarginPercent: 25,
@@ -67,6 +68,7 @@ const emptyProfile = (): ProviderProfile => ({
     contextWindowSource: 'user_configured',
     maxOutputTokens: null,
     requestTimeoutMs: 30_000,
+    responseStartTimeoutMs: 300_000,
     thinkingEnabled: true,
     reasoningLevel: 'medium',
     uncalibratedMarginPercent: 25,
@@ -176,6 +178,23 @@ describe('ProviderSettings', () => {
     const [saved] = saveProfileMock.mock.calls[0] as [ProviderProfile];
     expect(saved.model.safetyMarginPercent).toBe(20);
     expect(saved.model.uncalibratedMarginPercent).toBe(40);
+  });
+
+  it('edits the response start timeout in seconds and saves it in milliseconds', async () => {
+    render(<ProviderSettings />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'New profile' })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
+
+    const start = screen.getByLabelText('response start timeout seconds');
+    expect(start).toHaveValue(300);
+    fireEvent.change(start, { target: { value: '600' } });
+    fireEvent.submit(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(saveProfileMock).toHaveBeenCalledTimes(1));
+    const [saved] = saveProfileMock.mock.calls[0] as [ProviderProfile];
+    expect(saved.model.responseStartTimeoutMs).toBe(600_000);
   });
 
   it('sets the thinking capabilities and can return to automatic detection', async () => {

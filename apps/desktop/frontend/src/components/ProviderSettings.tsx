@@ -572,8 +572,29 @@ function ProfileEditor({
           }}
         />
         <span className="field__hint">
-          For chat, the longest wait for the reply to start or for the next part of it to arrive. A
-          reply can take as long as it needs while it keeps streaming.
+          For chat, the longest wait for the next part of a reply once it has started. A reply can
+          take as long as it needs while it keeps streaming.
+        </span>
+      </div>
+
+      <div className="field">
+        <label htmlFor="profile-start-timeout">Response start timeout (seconds)</label>
+        <input
+          id="profile-start-timeout"
+          type="number"
+          min={0}
+          value={Math.round(profile.model.responseStartTimeoutMs / 1000)}
+          aria-label="response start timeout seconds"
+          onChange={(e) => {
+            const raw = Number(e.target.value);
+            onUpdateModel({
+              responseStartTimeoutMs: Number.isNaN(raw) ? 0 : Math.max(0, raw) * 1000,
+            });
+          }}
+        />
+        <span className="field__hint">
+          For chat, the longest wait for a reply to start. A local server may take minutes to read a
+          long conversation before it writes anything. 0 waits without a limit.
         </span>
       </div>
 

@@ -106,18 +106,34 @@ pub const STREAM_COMPLETION_TOKENS: u32 = 13;
 /// zero-overflow tests measure against, so the app's guard is never checked
 /// against its own estimate (AC-CX-1).
 pub fn count_prompt_tokens(messages: &[serde_json::Value], skew: f64) -> u32 {
-    let base: u32 = messages
+    count_prompt_tokens_with_code_skew(messages, skew, 1.0)
+}
+
+/// [`count_prompt_tokens`], with messages that contain a fenced code block
+/// counted `code_skew` times higher again: a tokenizer whose ratio to the
+/// app's depends on the content.
+pub fn count_prompt_tokens_with_code_skew(
+    messages: &[serde_json::Value],
+    skew: f64,
+    code_skew: f64,
+) -> u32 {
+    let base: f64 = messages
         .iter()
         .map(|message| {
-            let chars = message
+            let content = message
                 .get("content")
                 .and_then(|c| c.as_str())
-                .map_or(0, |c| c.chars().count() as u32);
-            chars.div_ceil(4) + 4
+                .unwrap_or_default();
+            let tokens = f64::from((content.chars().count() as u32).div_ceil(4) + 4);
+            if content.contains("```") {
+                tokens * code_skew
+            } else {
+                tokens
+            }
         })
-        .sum::<u32>()
-        + 3;
-    (f64::from(base) * skew).ceil() as u32
+        .sum::<f64>()
+        + 3.0;
+    (base * skew).ceil() as u32
 }
 
 /// The OpenAI-style error body for a request over the context window.
@@ -480,6 +496,18 @@ mod tests {
         // (2 + 4) + (1 + 4) + 3 = 14
         assert_eq!(count_prompt_tokens(&messages, 1.0), 14);
         assert_eq!(count_prompt_tokens(&messages, 1.5), 21);
+    }
+
+    #[test]
+    fn code_skew_applies_only_to_messages_with_a_code_block() {
+        let prose = serde_json::json!({"role": "user", "content": "abcdefgh"});
+        let code = serde_json::json!({"role": "user", "content": "```\nab\n```"});
+        assert_eq!(
+            count_prompt_tokens_with_code_skew(std::slice::from_ref(&prose), 1.0, 2.0),
+            count_prompt_tokens(std::slice::from_ref(&prose), 1.0)
+        );
+        // 12 chars: 3 + 4 per message, doubled, plus 3 per request.
+        assert_eq!(count_prompt_tokens_with_code_skew(&[code], 1.0, 2.0), 17);
     }
 
     #[test]

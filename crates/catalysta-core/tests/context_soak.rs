@@ -1,4 +1,4 @@
-//! Zero-overflow soak (AC-CX-1, reduced scope for Sprint 4).
+//! Zero-overflow soak (AC-CX-1; scope recorded in decision D-040).
 //!
 //! Runs the real chat pipeline ([`run_turn`]: ledger, view, calibration,
 //! preflight guard, request queue, OpenAI-compatible provider) against the mock
@@ -8,17 +8,33 @@
 //! soak's pass condition is measured against the mock's count, never against
 //! the guard's own estimate.
 //!
-//! Matrix: 3 window tiers × 5 seeds. Each seed is an endpoint behaviour (token
-//! skew, usage correct / over-reported / missing) and a reasoning level or
-//! thinking off; every combination of the two settings is covered. Each run sends `SOAK_TURNS` (default 300) seeded messages,
-//! including large pastes. When the guard refuses, the run starts a new
-//! conversation, as a user would; nothing grows the window back, because
-//! truncation and folding arrive in Sprints 6–7.
+//! Matrix: 3 window tiers × 9 endpoint behaviours × `SOAK_SEEDS` seeds
+//! (default 1, so 9 distinct seeds per tier). An endpoint behaviour is a token
+//! skew, a fixed per-request overhead, usage that is correct, over- or
+//! under-reported, or missing, a tokenizer ratio that depends on the content
+//! (code counts more than prose), and a reasoning level or thinking off. Each
+//! run sends `SOAK_TURNS` (default 300) seeded messages, including large code
+//! pastes. When the guard refuses, the run starts a new conversation, as a
+//! user would; nothing grows the window back, because truncation and folding
+//! arrive in Sprints 6–7.
 //!
-//! Not covered here (see `docs/KNOWN_ISSUES.md` K-020): a server that
-//! *under*-reports usage, and a very large first message to an uncalibrated
-//! profile whose server counts far more tokens than `cl100k_base`. Both need the
-//! server-overflow retry deferred to Sprint 6.
+//! Pass conditions (AC-CX-1): no request whose true prompt tokens plus `R`
+//! exceed `W` (the mock rejects it as an overflow), no request sent with
+//! `estimate > InputBudget`, and no silent-truncation warning (the mock never
+//! truncates, so any warning is the app's). AC-CX-10's accuracy is checked
+//! where usage is reported correctly and the tokenizer ratio is constant.
+//!
+//! Skews are relative to the mock's own count (a token per 4 characters), which
+//! for this vocabulary is already 1.24–1.42 times the app's `cl100k_base`
+//! estimate; "same tokenizer" means skew 1.0 against that count.
+//!
+//! Limits (`docs/KNOWN_ISSUES.md` K-020): a server that under-reports usage by
+//! more than the safety margin, or one that reports no usage and counts more
+//! than (1 + allowance) / (1 − margin) times the app's estimate, can still
+//! overflow until the server-overflow retry (Sprint 6). The soak covers both up
+//! to those bounds: the plain no-usage case (skew 1.05, about 1.3–1.5 times the
+//! app's estimate) sits at the second, and two cases past it pass with the
+//! allowance raised as the settings warning advises.
 
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -26,7 +42,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use catalysta_core::context::budget::ReasoningLevel;
-use catalysta_core::context::pipeline::{self, run_turn, TurnDeps, TurnError};
+use catalysta_core::context::pipeline::{
+    self, run_turn, TurnDeps, TurnError, TurnEvent, TurnWarning,
+};
 use catalysta_core::context::{ItemKind, LedgerStore, MemoryLedgerStore};
 use catalysta_core::provider::errors::ProviderError;
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
@@ -151,31 +169,43 @@ const WORDS: &[&str] = &[
 ];
 
 /// A seeded user message: usually a sentence or two, sometimes a large paste.
+/// Large pastes are fenced code blocks, which a content-dependent endpoint
+/// counts differently.
 fn message(rng: &mut Rng) -> String {
-    let words = match rng.below(10) {
-        0 => 300 + rng.below(1_200),
-        1 | 2 => 60 + rng.below(140),
-        _ => 3 + rng.below(40),
+    let (words, code) = match rng.below(10) {
+        0 => (300 + rng.below(1_200), true),
+        1 | 2 => (60 + rng.below(140), false),
+        _ => (3 + rng.below(40), false),
     };
-    (0..words)
+    let text = (0..words)
         .map(|_| WORDS[rng.below(WORDS.len() as u64) as usize])
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    if code {
+        format!("```rust\n{text}\n```")
+    } else {
+        text
+    }
 }
 
 struct Endpoint {
     name: &'static str,
     skew: f64,
+    /// Further skew for messages with a code block (content-dependent ratio).
+    code_skew: f64,
     /// Fixed tokens the server adds to every request (its chat template).
     overhead: u32,
     usage: Usage,
     /// `None` is thinking off.
     level: Option<ReasoningLevel>,
+    /// The profile's allowance before calibration, in percent.
+    allowance: u32,
 }
 
 enum Usage {
     Correct,
-    OverReported(f64),
+    /// Reported `prompt_tokens` = true count × this factor.
+    Misreported(f64),
     Missing,
 }
 
@@ -184,36 +214,82 @@ const ENDPOINTS: &[Endpoint] = &[
         name: "same tokenizer",
         overhead: 0,
         skew: 1.0,
+        code_skew: 1.0,
         usage: Usage::Correct,
         level: None,
+        allowance: 25,
     },
     Endpoint {
         name: "server counts 30% more, +16 per request",
         overhead: 16,
         skew: 1.3,
+        code_skew: 1.0,
         usage: Usage::Correct,
         level: Some(ReasoningLevel::Low),
+        allowance: 25,
     },
     Endpoint {
         name: "server counts 20% fewer, +24 per request",
         overhead: 24,
         skew: 0.8,
+        code_skew: 1.0,
         usage: Usage::Correct,
         level: Some(ReasoningLevel::Medium),
+        allowance: 25,
     },
     Endpoint {
         name: "server counts 60% more and over-reports usage",
         overhead: 8,
         skew: 1.6,
-        usage: Usage::OverReported(1.2),
+        code_skew: 1.0,
+        usage: Usage::Misreported(1.2),
         level: Some(ReasoningLevel::High),
+        allowance: 25,
+    },
+    Endpoint {
+        name: "server under-reports usage by 5%",
+        overhead: 16,
+        skew: 1.1,
+        code_skew: 1.0,
+        usage: Usage::Misreported(0.95),
+        level: Some(ReasoningLevel::Low),
+        allowance: 25,
+    },
+    Endpoint {
+        name: "code counts 15% more than prose",
+        overhead: 16,
+        skew: 1.1,
+        code_skew: 1.15,
+        usage: Usage::Correct,
+        level: None,
+        allowance: 25,
     },
     Endpoint {
         name: "no usage reported",
         overhead: 16,
         skew: 1.05,
+        code_skew: 1.0,
         usage: Usage::Missing,
         level: Some(ReasoningLevel::Medium),
+        allowance: 25,
+    },
+    Endpoint {
+        name: "no usage, server counts 15% more, allowance raised to 40%",
+        overhead: 16,
+        skew: 1.15,
+        code_skew: 1.0,
+        usage: Usage::Missing,
+        level: Some(ReasoningLevel::Low),
+        allowance: 40,
+    },
+    Endpoint {
+        name: "no usage, server counts 60% more, allowance raised to 80%",
+        overhead: 8,
+        skew: 1.6,
+        code_skew: 1.0,
+        usage: Usage::Missing,
+        level: None,
+        allowance: 80,
     },
 ];
 
@@ -225,6 +301,9 @@ struct Tally {
     refused: u32,
     conversations: u32,
     overflows: Vec<String>,
+    /// Silent-truncation warnings; the mock never truncates, so each one is
+    /// the app's fault (AC-CX-1).
+    truncation_warnings: Vec<String>,
     /// |estimate − true| / true for each sent request after warm-up, when the
     /// endpoint reports usage correctly (AC-CX-10 on the mock).
     errors: Vec<f64>,
@@ -237,6 +316,14 @@ fn soak_turns() -> u32 {
         .unwrap_or(300)
 }
 
+fn soak_seeds() -> u64 {
+    std::env::var("SOAK_SEEDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(1)
+}
+
 fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
     let mut profile = ProviderProfile::with_id(format!("soak-{window}-{seed}"));
     profile.base_url = "unused".into();
@@ -246,6 +333,7 @@ fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
     profile.model.thinking_enabled = endpoint.level.is_some();
     profile.capabilities.has_reasoning_levels = true;
     profile.model.reasoning_level = endpoint.level.unwrap_or_default();
+    profile.model.uncalibrated_margin_percent = endpoint.allowance;
     let budget = match pipeline::profile_budget(&profile) {
         Ok(budget) => budget,
         // For example High reasoning in an 8k window: the profile is refused
@@ -260,10 +348,12 @@ fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
         endpoint.skew.to_string(),
         "--prompt-overhead".to_string(),
         endpoint.overhead.to_string(),
+        "--code-skew".to_string(),
+        endpoint.code_skew.to_string(),
     ];
     match endpoint.usage {
         Usage::Correct => {}
-        Usage::OverReported(factor) => {
+        Usage::Misreported(factor) => {
             args.push("--usage-factor".into());
             args.push(factor.to_string());
         }
@@ -299,7 +389,13 @@ fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
                 &text,
                 entry.id,
                 entry.cancel,
-                &mut |_| {},
+                &mut |event| {
+                    if let TurnEvent::Warning(warning @ TurnWarning::SuspectedTruncation { .. }) =
+                        event
+                    {
+                        tally.truncation_warnings.push(warning.message());
+                    }
+                },
             ) {
                 Ok(outcome) => {
                     tally.sent += 1;
@@ -311,7 +407,10 @@ fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
                         .expect("every turn records usage");
                     let report: serde_json::Value = serde_json::from_str(&report.content).unwrap();
                     let estimate = report["estimate"].as_u64().unwrap() as u32;
-                    if matches!(endpoint.usage, Usage::Correct) && tally.sent > 5 {
+                    if matches!(endpoint.usage, Usage::Correct)
+                        && endpoint.code_skew == 1.0
+                        && tally.sent > 5
+                    {
                         let reported = report["prompt_tokens"].as_u64().unwrap() as f64;
                         tally
                             .errors
@@ -334,6 +433,10 @@ fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
                     }
                 }
                 Err(TurnError::Provider(ProviderError::ContextOverflow(message))) => {
+                    // The user message stays in the ledger, so the next turn
+                    // would be refused or overflow again: start afresh.
+                    conversation = ledger.create_conversation("soak").unwrap().id;
+                    tally.conversations += 1;
                     tally.overflows.push(message);
                     break;
                 }
@@ -349,45 +452,61 @@ fn zero_requests_overflow_the_true_window() {
     let mut ran = 0;
     let mut failures = Vec::new();
     for &window in TIERS {
-        for (seed, endpoint) in ENDPOINTS.iter().enumerate() {
-            let Some(tally) = run(window, seed as u64, endpoint) else {
+        for round in 0..soak_seeds() {
+            for (index, endpoint) in ENDPOINTS.iter().enumerate() {
+                let seed = index as u64 + round * ENDPOINTS.len() as u64;
+                let Some(tally) = run(window, seed, endpoint) else {
+                    eprintln!(
+                        "{window} / {}: profile refused (reserve too large)",
+                        endpoint.name
+                    );
+                    continue;
+                };
+                ran += 1;
                 eprintln!(
-                    "{window} / {}: profile refused (reserve too large)",
-                    endpoint.name
-                );
-                continue;
-            };
-            ran += 1;
-            eprintln!(
-                "{window} / {}: {} sent, {} refused, {} conversations, {} overflows",
+                "{window} / seed {seed} / {}: {} sent, {} refused, {} conversations, {} overflows, \
+                 {} truncation warnings",
                 endpoint.name,
                 tally.sent,
                 tally.refused,
                 tally.conversations,
-                tally.overflows.len()
+                tally.overflows.len(),
+                tally.truncation_warnings.len()
             );
-            assert!(tally.sent > 0);
-            if !tally.errors.is_empty() {
-                let mut errors = tally.errors.clone();
-                errors.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                let median = errors[errors.len() / 2];
-                let p95 = errors[errors.len() * 95 / 100];
-                eprintln!("    estimate error: median {median:.3}, p95 {p95:.3}");
-                if median > 0.05 || p95 > 0.10 {
+                assert!(tally.sent > 0);
+                if !tally.errors.is_empty() {
+                    let mut errors = tally.errors.clone();
+                    errors.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    let median = errors[errors.len() / 2];
+                    let p95 = errors[errors.len() * 95 / 100];
+                    eprintln!("    estimate error: median {median:.3}, p95 {p95:.3}");
+                    if median > 0.05 || p95 > 0.10 {
+                        failures.push(format!(
+                            "{window} / {}: estimate error median {median:.3}, p95 {p95:.3}",
+                            endpoint.name
+                        ));
+                    }
+                }
+                if !tally.overflows.is_empty() {
                     failures.push(format!(
-                        "{window} / {}: estimate error median {median:.3}, p95 {p95:.3}",
-                        endpoint.name
+                        "{window} / {}: {:?}",
+                        endpoint.name, tally.overflows
+                    ));
+                }
+                if !tally.truncation_warnings.is_empty() {
+                    failures.push(format!(
+                        "{window} / {}: false truncation warnings {:?}",
+                        endpoint.name, tally.truncation_warnings
                     ));
                 }
             }
-            if !tally.overflows.is_empty() {
-                failures.push(format!(
-                    "{window} / {}: {:?}",
-                    endpoint.name, tally.overflows
-                ));
-            }
         }
     }
-    assert!(ran >= 14, "only {ran} tier/seed runs were possible");
+    // High reasoning cannot fit an 8k window, so that one run is refused.
+    let expected = (TIERS.len() * ENDPOINTS.len() - 1) as u64 * soak_seeds();
+    assert!(
+        ran >= expected,
+        "only {ran} of {expected} runs were possible"
+    );
     assert!(failures.is_empty(), "failures: {failures:#?}");
 }

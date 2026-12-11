@@ -249,8 +249,14 @@ function Chat(): JSX.Element {
   const awaitingEntryRef = useRef(false);
   const earlyTerminalRef = useRef(new Map<number, () => void>());
   // A queued (steered) message the user typed while streaming; sent once the
-  // in-flight turn ends.
+  // in-flight turn completes, or at once with "Send now", which stops the
+  // reply first. Kept, not sent, when the turn fails or the user stops it.
   const queuedMessageRef = useRef<string | null>(null);
+  // Set by "Send now" while streaming: send the queued message once the
+  // cancellation it asked for arrives.
+  const sendQueuedAfterCancelRef = useRef(false);
+  // The latest `onSendQueued`, for the listeners registered once on mount.
+  const sendQueuedRef = useRef<() => Promise<void>>(async () => {});
 
   // Mirror of `status` so the frozen listener callbacks below read the live
   // value instead of the one captured on the first render.
@@ -332,6 +338,13 @@ function Chat(): JSX.Element {
     // Streamed assistant content (full accumulated after each token batch).
     const onChat = (event: Event<ChatEventPayload>) => {
       const payload = event.payload;
+      // Only the active turn's reply is shown. While its id is on its way back
+      // from `sendChat`, no other turn can be streaming.
+      const active = activeEntryIdRef.current;
+      const awaitingThis = awaitingEntryRef.current && active === null;
+      if (payload.entryId !== active && !awaitingThis) {
+        return;
+      }
       setUsage(payload.usage);
       const reply: ChatMessage = {
         role: 'assistant',
@@ -373,6 +386,10 @@ function Chat(): JSX.Element {
         setStatus('idle');
       }
       setStatusMsg('');
+      if (queuedMessageRef.current !== null) {
+        // After React has rendered the finished reply.
+        setTimeout(() => void sendQueuedRef.current(), 0);
+      }
     };
 
     // Terminal: stream failed.
@@ -385,7 +402,8 @@ function Chat(): JSX.Element {
       setStatus('error');
       setStatusMsg('');
       setError(payload.error || 'Streaming failed.');
-      if (payload.kind === 'guard' || payload.kind === 'budget') {
+      sendQueuedAfterCancelRef.current = false;
+      if (payload.kind === 'guard' || payload.kind === 'budget' || payload.kind === 'profile') {
         // Nothing was sent or recorded: take the message back out of the view
         // and return its text to the input box.
         setMessages((prev) => {
@@ -412,6 +430,10 @@ function Chat(): JSX.Element {
       setError('');
       // Mark where the turn was cut off, right after the partial reply.
       setCancelledAfter(messagesRef.current.length);
+      if (sendQueuedAfterCancelRef.current) {
+        sendQueuedAfterCancelRef.current = false;
+        setTimeout(() => void sendQueuedRef.current(), 0);
+      }
     };
 
     track(listen<ChatEventPayload>('chat-event', onChat));
@@ -501,17 +523,21 @@ function Chat(): JSX.Element {
       return;
     }
     // The in-flight turn has ended; start a fresh turn with the queued text.
-    setStatus('streaming');
-    setStatusMsg('Streaming…');
     const profileId = selectedProfileId || profiles[0]?.id;
     if (!profileId) {
+      queuedMessageRef.current = queued;
       setError('Select a provider profile first.');
       return;
     }
+    setStatus('streaming');
+    setStatusMsg('Streaming…');
     setError('');
+    setWarning('');
 
     const userMessage: ChatMessage = { role: 'user', content: queued };
-    const history = [...messages, userMessage];
+    // The ref, not the render's `messages`: this may run straight after the
+    // previous turn finished, before a render.
+    const history = [...messagesRef.current, userMessage];
     liveIndexRef.current = history.length;
     pendingTextRef.current = queued;
     setCancelledAfter(null);
@@ -529,7 +555,8 @@ function Chat(): JSX.Element {
       setStatusMsg('');
       setError(String(err instanceof Error ? err.message : err));
     }
-  }, [messages, profiles, selectedProfileId, conversationId, trackTurn]);
+  }, [profiles, selectedProfileId, conversationId, trackTurn]);
+  sendQueuedRef.current = onSendQueued;
 
   // Refresh the meter when the profile or conversation changes.
   useEffect(() => {
@@ -608,12 +635,24 @@ function Chat(): JSX.Element {
         await cancelChat(entryId);
       } catch (err) {
         activeEntryIdRef.current = null;
+        sendQueuedAfterCancelRef.current = false;
         setStatus('error');
         setStatusMsg('');
         setError(String(err instanceof Error ? err.message : err));
       }
     }
   }, []);
+
+  // "Send now" on a queued message: while a reply streams, stop it first, so
+  // the queued message is the next turn rather than a second one in flight.
+  const onSendNow = useCallback(() => {
+    if (statusRef.current === 'streaming' && activeEntryIdRef.current !== null) {
+      sendQueuedAfterCancelRef.current = true;
+      void onCancel();
+    } else {
+      void onSendQueued();
+    }
+  }, [onCancel, onSendQueued]);
 
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? null;
   const thinkingOn = selectedProfile?.model.thinkingEnabled ?? true;
@@ -776,7 +815,7 @@ function Chat(): JSX.Element {
               <button
                 type="button"
                 className="button button--queued"
-                onClick={onSendQueued}
+                onClick={onSendNow}
                 aria-label="Send queued message now"
               >
                 Send now

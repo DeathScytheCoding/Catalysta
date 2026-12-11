@@ -126,6 +126,10 @@ ALTER TABLE token_calibration ADD COLUMN fit_xy REAL NOT NULL DEFAULT 0;
 UPDATE token_calibration SET factor = 1.0, samples = 0;
 "#,
         ),
+        // Migration 6 (Sprint 4 review): the largest prompt a usage report was
+        // learned from, so the fit is not extrapolated far below it. 0 (unknown)
+        // makes existing calibrations use the safer estimate for every prompt.
+        M::up("ALTER TABLE token_calibration ADD COLUMN max_raw INTEGER NOT NULL DEFAULT 0;"),
     ])
 }
 

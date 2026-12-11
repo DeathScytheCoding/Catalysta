@@ -50,10 +50,12 @@ authorized by the PO with the plan's decisions S4-Q1–Q6 approved (D-029). Plan
 - Tauri: `chat_send(profileId, conversationId, text)`, `chat_resume(conversationId)`,
   `conversations_list`, `conversation_create`, `context_usage`, `profiles_set_key`, `profiles_has_key`,
   `profiles_warnings`. The old `chat(messages)` command is gone.
-- Mock: `--context-window`, `--token-skew`, `--usage-factor`, `--no-usage`, `--reject-stream-options`;
-  usage is sent only when `stream_options.include_usage` is requested.
-- Soak: `crates/catalysta-core/tests/context_soak.rs` (3 tiers × 5 endpoint behaviours × 300 turns,
-  ~25 s). `SOAK_TURNS` overrides the turn count.
+- Mock: `--context-window`, `--token-skew`, `--code-skew`, `--prompt-overhead`, `--usage-factor`,
+  `--no-usage`, `--start-delay-ms`, `--reject-stream-options`; usage is sent only when
+  `stream_options.include_usage` is requested.
+- Soak: `crates/catalysta-core/tests/context_soak.rs` (3 tiers × 9 endpoint behaviours × 300 turns,
+  ~85 s in a debug build; scope in D-040). `SOAK_TURNS` and `SOAK_SEEDS` override the turn and seed
+  counts.
 
 ## Rescope (2026-12-09): what changed in the docs
 
@@ -196,8 +198,12 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
   and the completed assistant turn after streaming; `reconstructMessages` reads both kinds.
 - **A locked `target/debug/incremental/` dir can fail `cargo test`** with "Access is denied (os error 5)"
   on Windows; retrying after the lock clears worked. `CARGO_INCREMENTAL=0` avoids it.
-- **The profile's request timeout is per-read for chat, total for the model list** (D-033). A total
-  timeout on a streamed reply silently lost every reply that took longer to generate (K-022).
+- **Chat has two timeouts** (D-033, D-038): the "Response start timeout" (default 5 min) bounds the
+  wait for a reply's headers and first chunk, and the request timeout each later gap. The request
+  timeout is a total timeout only for the model list. A total timeout on a streamed reply silently
+  lost every reply that took longer to generate (K-022).
+- **A queued turn loads its profile when it reaches the front of the queue** (D-038), through
+  `pipeline::wait_for_slot` then `run_turn_in_slot`; `run_turn` does both for tests.
 - **The reasoning level is edited on the chat page**, not in provider settings, but is still stored on
   the provider profile (D-033). It is sent as `reasoning_effort` (D-034). Thinking itself is the
   lightbulb switch beside it (D-035): off sends `chat_template_kwargs: {"enable_thinking": false}` and
@@ -226,9 +232,11 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 4 is implemented on `feature/sprint-4` (2026-12-10); next is its review and PR.** Gates on
+**Sprint 4 is implemented on `feature/sprint-4` (2026-12-10) and its review findings are fixed
+(2026-12-11, D-038 to D-040); next is the PR.** Gates on
 that date: fmt and clippy clean; 127 core unit + 21 provider-contract + 1 soak + 12 mock Rust tests;
-frontend typecheck/lint/format/build green with 23 tests. Not yet done: launching the desktop app
+frontend typecheck/lint/format/build green with 23 tests. After the review fixes (2026-12-11): 150 core
+unit + 29 provider-contract + 1 soak + 13 mock Rust tests and 41 frontend tests, all green. Not yet done: launching the desktop app
 against a real Sprint 3 database (the import is tested on temporary databases only) and a live-server
 check of usage reporting and the guard.
 

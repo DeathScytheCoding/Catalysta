@@ -96,8 +96,14 @@ pub struct ModelConfig {
     /// The maximum number of output tokens, if constrained. `None` means
     /// unconstrained / unknown.
     pub max_output_tokens: Option<u32>,
-    /// The request timeout in milliseconds.
+    /// The request timeout in milliseconds. For a streamed chat, the longest
+    /// gap between parts of the reply once it has started.
     pub request_timeout_ms: u32,
+    /// For a streamed chat, the longest wait in milliseconds for the reply to
+    /// start, which covers the server reading the prompt. Default 5 minutes;
+    /// 0 means no limit (D-038).
+    #[serde(default = "default_response_start_timeout_ms")]
+    pub response_start_timeout_ms: u32,
     /// Whether the model should think (the chat page's lightbulb, D-035). Off
     /// asks the server to skip thinking and reserves nothing for reasoning.
     pub thinking_enabled: bool,
@@ -129,6 +135,8 @@ struct ModelConfigWire {
     context_window_source: CapabilitySource,
     max_output_tokens: Option<u32>,
     request_timeout_ms: u32,
+    #[serde(default = "default_response_start_timeout_ms")]
+    response_start_timeout_ms: u32,
     #[serde(default)]
     thinking_enabled: Option<bool>,
     #[serde(default)]
@@ -164,12 +172,20 @@ impl From<ModelConfigWire> for ModelConfig {
             context_window_source: wire.context_window_source,
             max_output_tokens: wire.max_output_tokens,
             request_timeout_ms: wire.request_timeout_ms,
+            response_start_timeout_ms: wire.response_start_timeout_ms,
             thinking_enabled: wire.thinking_enabled.unwrap_or(!legacy_off),
             reasoning_level: level,
             uncalibrated_margin_percent: wire.uncalibrated_margin_percent,
             safety_margin_percent: wire.safety_margin_percent,
         }
     }
+}
+
+/// The default wait for a streamed reply to start (D-038).
+pub const DEFAULT_RESPONSE_START_TIMEOUT_MS: u32 = 300_000;
+
+fn default_response_start_timeout_ms() -> u32 {
+    DEFAULT_RESPONSE_START_TIMEOUT_MS
 }
 
 fn default_safety_margin_percent() -> u32 {
@@ -188,6 +204,7 @@ impl Default for ModelConfig {
             context_window_source: CapabilitySource::UserConfigured,
             max_output_tokens: None,
             request_timeout_ms: 30_000,
+            response_start_timeout_ms: DEFAULT_RESPONSE_START_TIMEOUT_MS,
             thinking_enabled: true,
             reasoning_level: Default::default(),
             uncalibrated_margin_percent: default_uncalibrated_margin_percent(),

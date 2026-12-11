@@ -11,6 +11,12 @@
 //! multiplier alone is used, which overestimates longer prompts (the safe
 //! direction). Responses without usage are counted and change nothing.
 //!
+//! A line fitted from short prompts can have a low slope and a large
+//! overhead, and extrapolating it to a much larger prompt would underestimate
+//! it. So for a prompt more than [`EXTRAPOLATION_LIMIT`] times the largest one
+//! reported, the estimate is the larger of the fitted line and the multiplier
+//! fitted through zero, which errs high for large prompts.
+//!
 //! Until the first report, estimates are raised by the profile's
 //! *uncalibrated allowance* (`ModelConfig::uncalibrated_margin_percent`,
 //! default [`DEFAULT_UNCALIBRATED_MARGIN_PERCENT`]). The app's tokenizer is only
@@ -45,6 +51,10 @@ pub const MIN_TRUNCATION_GAP_TOKENS: u32 = 256;
 /// Reports needed before truncation is suspected, so an uncalibrated first
 /// guess cannot raise a false alarm.
 pub const MIN_SAMPLES_FOR_TRUNCATION_CHECK: u32 = 3;
+
+/// A prompt more than this many times the largest reported one is outside the
+/// range the fitted line was learned from (see the module documentation).
+pub const EXTRAPOLATION_LIMIT: f64 = 2.0;
 
 /// Multipliers outside this range are clamped (a corrupt report must not run
 /// away).
@@ -85,6 +95,10 @@ pub struct Calibration {
     pub fit: FitSums,
     /// Usage reports folded in.
     pub samples: u32,
+    /// The largest raw estimate a usage report was folded in for, which bounds
+    /// the range the fit was learned from. 0 when unknown.
+    #[serde(default)]
+    pub max_raw: u32,
     /// Responses that carried no usage.
     pub no_usage_responses: u32,
     /// The endpoint rejected `stream_options`, so usage is no longer requested.
@@ -104,6 +118,7 @@ impl Default for Calibration {
             overhead: 0.0,
             fit: FitSums::default(),
             samples: 0,
+            max_raw: 0,
             no_usage_responses: 0,
             usage_option_rejected: false,
             reasoning_option_rejected: false,
@@ -131,14 +146,32 @@ impl Calibration {
 
     /// The estimate the guard uses for a raw estimate, rounded up: the fitted
     /// `factor × raw + overhead` once calibrated, otherwise the raw estimate
-    /// raised by `uncalibrated_margin_percent`.
+    /// raised by `uncalibrated_margin_percent`. Far beyond the largest
+    /// reported prompt, the through-zero multiplier is used when it is higher.
     pub fn apply(&self, raw: u32, uncalibrated_margin_percent: u32) -> u32 {
         let estimate = if self.is_calibrated() {
-            f64::from(raw) * self.factor + self.overhead
+            let line = f64::from(raw) * self.factor + self.overhead;
+            if self.overhead > 0.0 && f64::from(raw) > f64::from(self.max_raw) * EXTRAPOLATION_LIMIT
+            {
+                line.max(f64::from(raw) * self.origin_factor())
+            } else {
+                line
+            }
         } else {
             f64::from(raw) * (1.0 + f64::from(uncalibrated_margin_percent) / 100.0)
         };
         estimate.ceil().max(0.0) as u32
+    }
+
+    /// The multiplier fitted through zero (all of the count put down to the
+    /// tokenizer difference), which overestimates prompts larger than those it
+    /// was learned from whenever the endpoint has a fixed overhead.
+    fn origin_factor(&self) -> f64 {
+        if self.fit.xx > 0.0 {
+            (self.fit.xy / self.fit.xx).clamp(FACTOR_BOUNDS.0, FACTOR_BOUNDS.1)
+        } else {
+            self.factor
+        }
     }
 
     /// Fold one response's usage into the calibration.
@@ -151,8 +184,15 @@ impl Calibration {
             self.no_usage_responses += 1;
             return UsageObservation::NoUsage;
         };
-        // Only consulted once calibrated, so the allowance does not matter here.
-        let estimated = self.apply(raw_estimate, 0);
+        // Only consulted once calibrated, so no allowance applies. The lower of
+        // the fitted line and the through-zero multiplier: the line's overhead
+        // can carry another prompt's content (a code paste counted at a higher
+        // ratio than prose), and only a report far below every plausible
+        // estimate suggests truncation.
+        let estimated = (f64::from(raw_estimate) * self.factor + self.overhead)
+            .min(f64::from(raw_estimate) * self.origin_factor())
+            .ceil()
+            .max(0.0) as u32;
         if self.samples >= MIN_SAMPLES_FOR_TRUNCATION_CHECK
             && f64::from(reported) < f64::from(estimated) * TRUNCATION_THRESHOLD
             && estimated.saturating_sub(reported) >= MIN_TRUNCATION_GAP_TOKENS
@@ -167,6 +207,7 @@ impl Calibration {
         let y = f64::from(reported);
         self.fit.add(x, y);
         self.samples += 1;
+        self.max_raw = self.max_raw.max(raw_estimate);
         self.refit(x, y);
         UsageObservation::Recorded {
             reported,
@@ -347,6 +388,53 @@ mod tests {
         ));
         assert!((calibration.factor - 1.0).abs() < 1e-9);
         assert_eq!(calibration.samples, 3, "the outlier was not learned");
+    }
+
+    #[test]
+    fn a_low_slope_from_short_prompts_is_not_extrapolated_downward() {
+        // Short prompts whose sizes give a shallow line with a large overhead.
+        // Applied to a prompt 50 times larger, the line alone would estimate
+        // far below a server that counts 1.5 tokens per raw token.
+        let mut calibration = Calibration::default();
+        for (raw, reported) in [(20, 70), (40, 85), (60, 95), (80, 110), (100, 120)] {
+            calibration.observe(raw, Some(reported));
+        }
+        assert!(calibration.factor < 1.0, "slope {}", calibration.factor);
+        let line = f64::from(5_000) * calibration.factor + calibration.overhead;
+        let estimate = f64::from(calibration.apply(5_000, 25));
+        assert!(
+            estimate > line * 1.4,
+            "estimate {estimate} should exceed the line {line}"
+        );
+        // Within the learned range the fitted line is used as is.
+        assert_eq!(
+            calibration.apply(100, 25),
+            (100.0 * calibration.factor + calibration.overhead).ceil() as u32
+        );
+    }
+
+    #[test]
+    fn an_overhead_learned_from_a_paste_does_not_raise_a_false_alarm() {
+        // A conversation whose early code paste counts 15% more than prose: the
+        // fitted overhead carries the paste's extra tokens. A fresh prose
+        // conversation then counts far less than the line, but no less than
+        // the through-zero multiplier, so it is not called truncation.
+        let mut calibration = Calibration::default();
+        let paste = 2_400.0 * 0.15;
+        for raw in [2_500u32, 2_700, 2_900, 3_100, 3_300, 3_500] {
+            let reported = (f64::from(raw) * 1.1 + 16.0 + paste) as u32;
+            calibration.observe(raw, Some(reported));
+        }
+        for raw in [2_000u32, 2_100, 2_200] {
+            let reported = (f64::from(raw) * 1.1 + 16.0) as u32;
+            assert!(
+                matches!(
+                    calibration.observe(raw, Some(reported)),
+                    UsageObservation::Recorded { .. }
+                ),
+                "false alarm at {raw}"
+            );
+        }
     }
 
     #[test]

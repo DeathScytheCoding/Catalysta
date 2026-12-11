@@ -15,7 +15,7 @@ use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::sync::Mutex;
 
-use crate::settings::models::{AppSettings, ProviderProfile};
+use crate::settings::models::{AppSettings, CapabilityFlags, ProviderProfile};
 
 use super::models;
 
@@ -89,8 +89,39 @@ where
     }
 
     /// Insert or update a provider profile.
+    ///
+    /// The thinking capabilities (D-036) describe one model, so when the model
+    /// id or base URL changes and the save leaves them as stored, they return
+    /// to unknown and are detected again, as calibration is (PR 5 review). A
+    /// save that sets them itself keeps what it sets.
     pub fn save_profile(&self, profile: &ProviderProfile) -> Result<()> {
-        self.store.upsert_provider_profile(profile)
+        let mut profile = profile.clone();
+        if let Some(stored) = self.store.get_provider_profile(&profile.id)? {
+            let target = |p: &ProviderProfile| {
+                (
+                    p.base_url.trim().trim_end_matches('/').to_string(),
+                    p.model.model_id.trim().to_string(),
+                )
+            };
+            let thinking = |c: &CapabilityFlags| {
+                (
+                    c.can_think,
+                    c.can_think_source.clone(),
+                    c.can_think_detected_at,
+                    c.has_reasoning_levels,
+                )
+            };
+            if target(&stored) != target(&profile)
+                && thinking(&stored.capabilities) == thinking(&profile.capabilities)
+            {
+                let defaults = CapabilityFlags::default();
+                profile.capabilities.can_think = defaults.can_think;
+                profile.capabilities.can_think_source = defaults.can_think_source;
+                profile.capabilities.can_think_detected_at = defaults.can_think_detected_at;
+                profile.capabilities.has_reasoning_levels = defaults.has_reasoning_levels;
+            }
+        }
+        self.store.upsert_provider_profile(&profile)
     }
 
     /// Record that a reply from `id`'s model carried reasoning text (D-036).
@@ -409,6 +440,7 @@ mod tests {
                 context_window_source: CapabilitySource::Discovered,
                 max_output_tokens: Some(4096),
                 request_timeout_ms: 30_000,
+                response_start_timeout_ms: 300_000,
                 thinking_enabled: true,
                 reasoning_level: Default::default(),
                 uncalibrated_margin_percent: 25,
@@ -422,6 +454,45 @@ mod tests {
                 ..Default::default()
             },
         }
+    }
+
+    #[test]
+    fn changing_the_model_resets_its_thinking_capabilities() {
+        let path = temp_db("model-change");
+        let service = SettingsService::new(SqliteSettingsStore::open(&path).unwrap());
+        let mut p = profile("p1");
+        p.capabilities.can_think = None;
+        p.capabilities.has_reasoning_levels = true;
+        service.save_profile(&p).unwrap();
+        let learned = service.record_reasoning_seen("p1", 7).unwrap().unwrap();
+
+        // Same model: what was learned is kept.
+        let mut same = learned.clone();
+        same.name = "renamed".into();
+        service.save_profile(&same).unwrap();
+        let stored = service.get_profile("p1").unwrap().unwrap();
+        assert_eq!(stored.capabilities.can_think, Some(true));
+
+        // Another model, capabilities untouched: back to unknown.
+        let mut other = stored.clone();
+        other.model.model_id = "another-model".into();
+        service.save_profile(&other).unwrap();
+        let stored = service.get_profile("p1").unwrap().unwrap();
+        assert_eq!(stored.capabilities.can_think, None);
+        assert_eq!(stored.capabilities.can_think_detected_at, None);
+        assert!(!stored.capabilities.has_reasoning_levels);
+        assert!(
+            stored.capabilities.has_model_list,
+            "other capabilities stay"
+        );
+
+        // Another model with capabilities set in the same save: kept.
+        let mut set = stored.clone();
+        set.model.model_id = "third-model".into();
+        set.capabilities.can_think = Some(false);
+        service.save_profile(&set).unwrap();
+        let stored = service.get_profile("p1").unwrap().unwrap();
+        assert_eq!(stored.capabilities.can_think, Some(false));
     }
 
     #[test]
