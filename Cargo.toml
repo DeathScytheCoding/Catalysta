@@ -43,6 +43,7 @@ tiktoken-rs = "0.7"
 keyring = { version = "3", features = ["windows-native"] }
 ignore = "0.4"
 regex = "1"
+windows-sys = "0.61"
 
 # Lints are defined once at the workspace level and enabled in each member with
 # `[lints] workspace = true`.

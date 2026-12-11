@@ -28,6 +28,10 @@ keyring.workspace = true
 ignore.workspace = true
 regex.workspace = true
 
+# Job Objects end a command's whole process tree on timeout or cancel (D-041).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
+
 # The mock endpoint is test support only: it is a dev-dependency, never a
 # production dependency, so the core stays isolated from mock implementation
 # details (see plans/sprint-2.md "Mock isolation"). It lets the integration

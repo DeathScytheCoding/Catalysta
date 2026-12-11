@@ -51,6 +51,9 @@ pub trait Killer: Send {
     fn kill(&mut self, child: &mut std::process::Child) {
         let _ = child.kill();
     }
+    /// Called once the direct child has exited, before its output is drained:
+    /// anything it left running would otherwise hold the pipes open.
+    fn finish(&mut self) {}
 }
 
 /// Kills only the direct child.
@@ -109,7 +112,10 @@ pub fn run_captured(
 
     let (code, stopped) = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break (status.code(), None),
+            Ok(Some(status)) => {
+                killer.finish();
+                break (status.code(), None);
+            }
             Ok(None) => {}
             Err(e) => {
                 killer.kill(&mut child);

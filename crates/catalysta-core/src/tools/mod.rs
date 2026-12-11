@@ -14,6 +14,7 @@
 
 pub mod blob;
 pub mod cap;
+pub mod command;
 pub mod fs;
 pub mod git;
 pub mod lifecycle;
@@ -208,6 +209,26 @@ pub trait Tool: Send + Sync {
     fn execute(&self, args: &Value, ctx: &ToolContext<'_>) -> ToolResult;
 }
 
+/// The Sprint 5 built-in tool set (D-041): file, search, edit, command, and
+/// read-only Git tools. `ask_user` and `outline_file` are not included, and
+/// the context and memory tools arrive with PB-020, PB-021, and PB-045.
+pub fn builtin_registry(shell: command::Shell) -> ToolRegistry {
+    let mut registry = ToolRegistry::new();
+    let tools = fs::read_tools()
+        .into_iter()
+        .chain(write::write_tools())
+        .chain(std::iter::once(
+            Box::new(command::RunCommand { shell }) as Box<dyn Tool>
+        ))
+        .chain(git::git_tools());
+    for tool in tools {
+        registry
+            .register(tool)
+            .expect("built-in tool names are unique");
+    }
+    registry
+}
+
 /// The registered tools, in registration order.
 #[derive(Default)]
 pub struct ToolRegistry {
@@ -337,6 +358,42 @@ mod tests {
         let ws = Workspace::new(dir.path()).unwrap();
         let cancel = CancellationHandle::new();
         f(&ToolContext::new(&ws, &cancel, Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn the_builtin_set_matches_the_sprint_5_tool_list() {
+        let registry = builtin_registry(command::Shell::platform_default());
+        assert_eq!(
+            registry.names(),
+            vec![
+                "read_file",
+                "list_dir",
+                "find_files",
+                "search_text",
+                "edit_file",
+                "write_file",
+                "delete_file",
+                "run_command",
+                "git_status",
+                "git_diff"
+            ]
+        );
+        for (spec, _) in &registry.tools {
+            assert_eq!(spec.parameters["type"], "object", "{}", spec.name);
+            assert_eq!(
+                spec.parameters["additionalProperties"], false,
+                "{}",
+                spec.name
+            );
+        }
+        assert_eq!(
+            registry.get("delete_file").unwrap().permission,
+            PermissionClass::Destructive
+        );
+        assert_eq!(
+            registry.get("run_command").unwrap().permission,
+            PermissionClass::Execute
+        );
     }
 
     #[test]
