@@ -4,7 +4,7 @@
 |---|---|
 | Branch | `sprint/sprint-5` |
 | Sprint | 5 |
-| State | **Planned 2026-12-11; awaiting PO authorization.** No implementation may start until the PO authorizes Sprint 5 and approves or amends decisions S5-Q1–Q10 below (`CLAUDE.md`) |
+| State | **Authorized 2026-12-11; in progress.** The PO authorized Sprint 5 and approved S5-Q1–Q10 as recommended (D-041). Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-5`; nothing is pushed until the PO approves |
 | Sprint Goal | A headless agent can work on a repository through confined, capped, cancellable tools in a loop that runs every model request through the Sprint 4 pipeline (ledger, queue, preflight guard); an experiment runner can execute EXP-1 Arm R end to end against the mock; and the EXP-1 subjects are authored, so the Arm R pilot (PB-054) can start on the model server at the beginning of Sprint 6 |
 | Selected PBIs | PB-015 (tool registry, built-in tools, confinement, caps, 13), PB-024 (headless tool loop with autonomy limits, 8), PB-043 (EXP-1 headless harness, 8), PB-055 (EXP-1 subjects, 5): **34 points**, against observed velocity of 29 (S2), 34 (S3), and 29 planned for S4 (plus about a sprint's worth of PO-requested additions, D-031–D-040) |
 | Traceability | `MASTER-SPEC.md` TL-1, TL-2, TL-4, TL-5, TL-6, CX-5(a), CX-5b, PI-6, PM-7, ARCH-3, ARCH-7, GIT-5, GIT-6, TI-1, TI-10, §6.10 (EXP-1 W1/W2, Arm R, metrics M1–M13); D-022, D-026, D-027 |
@@ -55,7 +55,7 @@ Sprint 4 made the pipeline the only chat path. This sprint adds a second caller 
 
 **Subjects (PB-055).** Measure Catalysta's repository with the app's estimator against the W1 rule (≥ 3× W = 96k tokens at W = 32k); if it qualifies, write ≥ 4 W1 candidate tasks (≥ 3 files across ≥ 2 directories, deterministic oracle, > 1.5× W of context needed), with a recorded contamination check. Write ≥ 2 W2 app prompts with ≥ 20 numbered requirements each, some stated only in the opening prompt (retention needles), plus hidden acceptance suites, and ≥ 10 planted needles per workload. Everything is stored under `experiments/exp-1/` and excluded from working copies (S5-Q9). The subjects are **frozen by the pilot (PB-054)**, not here.
 
-## Decisions (for the PO; none approved yet)
+## Decisions (approved by the PO 2026-12-11, D-041)
 
 | ID | Question | Recommendation |
 |---|---|---|

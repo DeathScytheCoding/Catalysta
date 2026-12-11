@@ -34,11 +34,12 @@ scrum-style Backlog/Sprint/Task views over project memory.
 **Sprint 4 (Context core I: PB-011, PB-012, PB-042) is Done**: merged to `main` through PR 5 on 2026-12-11
 after the review fixes (D-038 to D-040). Plan and review: [`plans/sprint-4.md`](plans/sprint-4.md).
 
-**Sprint 5 (Tool loop and EXP-1 harness: PB-015, PB-024, PB-043, PB-055; 34 points) is planned, not authorized**
-(2026-12-11). Plan: [`plans/sprint-5.md`](plans/sprint-5.md), on branch `sprint/sprint-5`. Implementation needs
-the PO's explicit authorization (`CLAUDE.md`) and answers to decisions S5-Q1–Q10.
+**Sprint 5 (Tool loop and EXP-1 harness: PB-015, PB-057, PB-024, PB-043, PB-055; 34 points) is authorized and in
+progress** (2026-12-11, D-041, S5-Q1–Q10 approved as recommended). Plan: [`plans/sprint-5.md`](plans/sprint-5.md),
+on branch `sprint/sprint-5`. **Workflow:** each feature or fix on its own branch, squash-merged into
+`sprint/sprint-5` (one commit per feature or fix); nothing is pushed until the PO approves after review.
 
-### Sprint 5 at a glance (proposed; nothing built yet)
+### Sprint 5 at a glance
 
 - **Goal:** a headless agent loop with confined, capped, cancellable tools that calls `run_turn` for every model
   request, plus an experiment runner that executes EXP-1 Arm R end to end against the mock, and the EXP-1 subjects,
@@ -51,7 +52,7 @@ the PO's explicit authorization (`CLAUDE.md`) and answers to decisions S5-Q1–Q
 - **Mock (proposed):** `--script <file>` for deterministic tool-calling transcripts.
 - **Subjects (proposed, S5-Q9):** `experiments/exp-1/` (W1 tasks measured on Catalysta's own repo first; ≥ 2 W2 app
   prompts with hidden suites; needles). Frozen later by the pilot, not in Sprint 5.
-- **Key open decisions:** split PB-015 into PB-015 (8) + PB-057 (5); move `CX-5`(a) ingestion caps from PB-020 to
+- **Decisions (D-041):** PB-015 split into PB-015 (8) + PB-057 (5); `CX-5`(a) ingestion caps moved from PB-020 to
   PB-015 (every arm shares them); `run_command` as a plain child process with Job Object tree kill (PTY stays in
   PB-018); new deps `ignore`, `regex` (direct), `windows-sys` features.
 - **Carried over from Sprint 4 (S5-00):** launch the app against a real Sprint 3 database; live-server check of
@@ -254,9 +255,8 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 5 is planned on `sprint/sprint-5` (2026-12-11) and waits for PO authorization.** Next: the PO
-authorizes Sprint 5 and answers S5-Q1–Q10 in [`plans/sprint-5.md`](plans/sprint-5.md); record the answers as a
-decision (D-041) and update the plan before any code. Then start with S5-00 (Sprint 4 carry-over checks) and S5-01.
+**Sprint 5 is authorized and in progress on `sprint/sprint-5` (2026-12-11, D-041).** Task status lives in
+[`plans/sprint-5.md`](plans/sprint-5.md)'s Sprint Backlog.
 
 *Sprint 4 (merged 2026-12-11, PR 5):* gates on
 that date: fmt and clippy clean; 127 core unit + 21 provider-contract + 1 soak + 12 mock Rust tests;
@@ -288,7 +288,7 @@ model (Tiel Coder 35B-A3B) with Arm R at 128k as the reference; DCG = destructiv
 Git CLI with no mutating model tools; memory in SQLite only; three modes; D-020–D-024 accepted. **No PO
 decisions are open.** Backlog total 259 points (PB-055 added).
 
-**Do NOT:** start Sprint 5 implementation before the PO authorizes it (planning docs are done); expose the tool
+**Do NOT:** start Sprint 6 work without authorization; push before the PO approves; expose the tool
 loop through Tauri or the chat page before PB-016; let experiment auto-approve exist outside `catalysta-exp`; implement orchestration, subagents, the knowledge
 base, or scrum views (all deferred); build a chat path that bypasses `context::pipeline::run_turn` (the
 queue and the preflight guard); store an API key anywhere but the credential store; commit to `main`.
