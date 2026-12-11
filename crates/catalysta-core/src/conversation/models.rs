@@ -20,6 +20,8 @@ pub enum Role {
     Assistant,
     /// System-level instructions.
     System,
+    /// A tool's result, answering one of the assistant's tool calls.
+    Tool,
 }
 
 /// A normalized conversation message.
@@ -29,30 +31,45 @@ pub struct Message {
     pub role: Role,
     /// The text content of the message.
     pub content: String,
+    /// Tool calls an assistant message requested.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<ToolCall>,
+    /// For a tool message: the id of the call it answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
 }
 
 impl Message {
+    /// A message with a role and text only.
+    pub fn new(role: Role, content: impl Into<String>) -> Self {
+        Self {
+            role,
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+        }
+    }
+
     /// Build a user message.
     pub fn user(content: impl Into<String>) -> Self {
-        Self {
-            role: Role::User,
-            content: content.into(),
-        }
+        Self::new(Role::User, content)
     }
 
     /// Build an assistant message.
     pub fn assistant(content: impl Into<String>) -> Self {
-        Self {
-            role: Role::Assistant,
-            content: content.into(),
-        }
+        Self::new(Role::Assistant, content)
     }
 
     /// Build a system message.
     pub fn system(content: impl Into<String>) -> Self {
+        Self::new(Role::System, content)
+    }
+
+    /// Build a tool message answering the call `call_id`.
+    pub fn tool(call_id: impl Into<String>, content: impl Into<String>) -> Self {
         Self {
-            role: Role::System,
-            content: content.into(),
+            tool_call_id: Some(call_id.into()),
+            ..Self::new(Role::Tool, content)
         }
     }
 }
@@ -125,6 +142,17 @@ mod tests {
     fn message_roles_serialize_to_snake_case() {
         let json = serde_json::to_string(&Role::Assistant).unwrap();
         assert_eq!(json, "\"assistant\"");
+    }
+
+    #[test]
+    fn plain_messages_serialize_without_tool_fields() {
+        let json = serde_json::to_value(Message::user("hi")).unwrap();
+        assert_eq!(json, serde_json::json!({"role": "user", "content": "hi"}));
+        let old: Message = serde_json::from_str(r#"{"role":"assistant","content":"x"}"#).unwrap();
+        assert_eq!(old, Message::assistant("x"));
+        let tool = serde_json::to_value(Message::tool("c1", "out")).unwrap();
+        assert_eq!(tool["tool_call_id"], "c1");
+        assert_eq!(tool["role"], "tool");
     }
 
     #[test]

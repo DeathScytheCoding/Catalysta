@@ -109,6 +109,7 @@ fn with_usage() -> ChatOptions {
         include_usage: true,
         reasoning_effort: None,
         disable_thinking: false,
+        tools: Vec::new(),
     }
 }
 
@@ -698,6 +699,7 @@ fn a_request_over_the_window_surfaces_as_context_overflow() {
         include_usage: true,
         reasoning_effort: None,
         disable_thinking: false,
+        tools: Vec::new(),
     };
     provider
         .chat_with_options(vec![Message::user("hi")], &small, None, &mut |_| Ok(()))
@@ -728,6 +730,7 @@ fn max_tokens_counts_against_the_window() {
         include_usage: false,
         reasoning_effort: None,
         disable_thinking: false,
+        tools: Vec::new(),
     };
     let result =
         provider.chat_with_options(vec![Message::user("hi")], &options, None, &mut |_| Ok(()));
@@ -863,6 +866,7 @@ fn rejected_reasoning_effort_falls_back_once_and_is_remembered() {
         include_usage: true,
         reasoning_effort: Some("high".into()),
         disable_thinking: false,
+        tools: Vec::new(),
     };
     for _ in 0..2 {
         let response = provider
@@ -916,6 +920,7 @@ fn rejected_thinking_switch_falls_back_once_and_is_remembered() {
         include_usage: true,
         reasoning_effort: None,
         disable_thinking: true,
+        tools: Vec::new(),
     };
     for _ in 0..2 {
         let response = provider

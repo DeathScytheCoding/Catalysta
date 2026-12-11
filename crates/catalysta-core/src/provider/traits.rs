@@ -124,6 +124,9 @@ pub struct ChatOptions {
     /// Ask the model not to think
     /// (`chat_template_kwargs: {"enable_thinking": false}`, D-035).
     pub disable_thinking: bool,
+    /// Tool definitions offered to the model (the OpenAI `tools` array,
+    /// `TL-1`). Empty means no tools are offered.
+    pub tools: Vec<serde_json::Value>,
 }
 
 /// A provider that can be constructed from a provider profile.

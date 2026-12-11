@@ -36,6 +36,16 @@ pub fn request_tokens(item_estimates: impl IntoIterator<Item = u32>) -> u32 {
         .fold(REQUEST_OVERHEAD, |total, item| total.saturating_add(item))
 }
 
+/// Raw estimate of the tool definitions offered with a request: the servers
+/// render them into the prompt, so they count like text.
+pub fn tools_tokens(tools: &[serde_json::Value]) -> u32 {
+    if tools.is_empty() {
+        0
+    } else {
+        text_tokens(&serde_json::Value::Array(tools.to_vec()).to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,6 +60,13 @@ mod tests {
     #[test]
     fn special_token_text_does_not_panic() {
         assert!(text_tokens("<|endoftext|> and <|im_start|>") > 0);
+    }
+
+    #[test]
+    fn tool_definitions_count_only_when_offered() {
+        assert_eq!(tools_tokens(&[]), 0);
+        let tool = serde_json::json!({"type": "function", "function": {"name": "read_file"}});
+        assert!(tools_tokens(&[tool]) > 5);
     }
 
     #[test]

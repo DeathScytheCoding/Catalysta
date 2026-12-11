@@ -45,7 +45,7 @@ pub fn messages_from_events(events: &[Event]) -> Vec<Message> {
                 _ => return None,
             };
             let content = event.payload.get("content")?.as_str()?.to_string();
-            Some(Message { role, content })
+            Some(Message::new(role, content))
         })
         .collect()
 }
