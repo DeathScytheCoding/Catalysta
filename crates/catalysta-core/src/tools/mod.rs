@@ -19,6 +19,7 @@ pub mod git;
 pub mod lifecycle;
 pub mod process;
 pub mod schema;
+pub mod write;
 
 use std::time::{Duration, Instant};
 

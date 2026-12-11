@@ -48,7 +48,8 @@ fn u64_arg(args: &Value, name: &str) -> Option<u64> {
 }
 
 /// Read a text file: refuses directories, binary files, and huge files.
-fn read_text(path: &Path, shown: &str) -> Result<String, ToolResult> {
+/// Returns the text and its [`version_of`] the raw bytes.
+pub(crate) fn read_text(path: &Path, shown: &str) -> Result<(String, String), ToolResult> {
     let meta = std::fs::metadata(path).map_err(|e| not_found_or_io(e, shown))?;
     if meta.is_dir() {
         return Err(ToolResult::error(
@@ -72,7 +73,22 @@ fn read_text(path: &Path, shown: &str) -> Result<String, ToolResult> {
             format!("{shown} looks like a binary file"),
         ));
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok((
+        String::from_utf8_lossy(&bytes).into_owned(),
+        version_of(&bytes),
+    ))
+}
+
+/// A short content version (64-bit FNV-1a, hex) that `edit_file` and
+/// `write_file` can check to refuse writing over a file that changed since it
+/// was read.
+pub fn version_of(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
 }
 
 pub(crate) fn is_binary(bytes: &[u8]) -> bool {
@@ -136,7 +152,8 @@ impl Tool for ReadFile {
             name: "read_file",
             description: "Read a text file in the workspace. Returns numbered lines \
                 (`<number>| <text>`; the number and bar are not part of the file). Without a \
-                range, returns the first 400 lines; use start_line and end_line to read more.",
+                range, returns the first 400 lines; use start_line and end_line to read more. The \
+                header shows the file's version, which edit_file and write_file can check.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -158,7 +175,7 @@ impl Tool for ReadFile {
             Err(e) => return e,
         };
         let shown = ctx.workspace.relative(&path);
-        let text = match read_text(&path, &shown) {
+        let (text, version) = match read_text(&path, &shown) {
             Ok(t) => t,
             Err(e) => return e,
         };
@@ -170,7 +187,7 @@ impl Tool for ReadFile {
             .unwrap_or(start + READ_FILE_DEFAULT_LINES - 1)
             .min(total);
         if total == 0 {
-            return ToolResult::ok(format!("{shown} is empty"));
+            return ToolResult::ok(format!("{shown} is empty (version {version})"));
         }
         if start > total {
             return ToolResult::error(
@@ -185,7 +202,7 @@ impl Tool for ReadFile {
             );
         }
         let width = end.to_string().len();
-        let mut out = format!("{shown} (lines {start}-{end} of {total})\n");
+        let mut out = format!("{shown} (lines {start}-{end} of {total}, version {version})\n");
         for (i, line) in lines[start - 1..end].iter().enumerate() {
             let _ = writeln!(out, "{:>width$}| {line}", start + i);
         }
@@ -510,7 +527,9 @@ mod tests {
     fn read_file_returns_numbered_ranges_and_a_continuation_hint() {
         let dir = fixture();
         let first = run(&ReadFile, &dir, json!({"path": "big.txt"}));
-        assert!(first.content.starts_with("big.txt (lines 1-400 of 1000)\n"));
+        assert!(first
+            .content
+            .starts_with("big.txt (lines 1-400 of 1000, version "));
         assert!(first.content.contains("  1| row 1\n"));
         assert!(first.content.contains("400| row 400\n"));
         assert!(!first.content.contains("row 401"));
