@@ -755,3 +755,47 @@ fn skewed_and_wrong_usage_are_reported_as_configured() {
         (f64::from(true_count) * 0.5).round() as u32
     );
 }
+
+#[test]
+fn a_reply_longer_than_the_request_timeout_still_completes() {
+    // Regression: the request timeout was a total timeout, so any reply that
+    // took longer to stream than the timeout was cut off and lost. ~27 lines at
+    // 50 ms take well over the 400 ms timeout; each gap is far under it.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--token-delay-ms", "50"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let mut profile = connectable_profile("p1", &base_url);
+    profile.model.request_timeout_ms = 400;
+    let provider = OpenAiCompatibleProvider::new(profile);
+
+    let start = std::time::Instant::now();
+    let response = provider
+        .chat(vec![Message::user("hello")], None, &mut |_| Ok(()))
+        .expect("a slow but steady stream must not time out");
+    assert!(
+        start.elapsed() > Duration::from_millis(400),
+        "the stream outlasted the timeout"
+    );
+    assert_eq!(
+        response.message.content,
+        catalysta_mock::STREAM_WORDS.concat()
+    );
+}
+
+#[test]
+fn a_stalled_stream_still_times_out() {
+    // A gap between chunks longer than the request timeout fails the request.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--token-delay-ms", "1500"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let mut profile = connectable_profile("p1", &base_url);
+    profile.model.request_timeout_ms = 300;
+    let provider = OpenAiCompatibleProvider::new(profile);
+
+    let start = std::time::Instant::now();
+    let result = provider.chat(vec![Message::user("hello")], None, &mut |_| Ok(()));
+    assert!(result.is_err(), "expected a timeout, got {result:?}");
+    assert!(start.elapsed() < Duration::from_secs(10));
+}

@@ -116,9 +116,28 @@ impl OpenAiCompatibleProvider {
     /// available. Without the explicit status check, `reqwest` treats a non-2xx
     /// response (for example 401 or 503) as a successful `Ok` body, so
     /// authentication and server failures were silently read as `Connected`.
+    ///
+    /// The profile's request timeout is a *total* timeout for short requests
+    /// such as the model list.
     fn http_client(&self) -> anyhow::Result<Client> {
         Client::builder()
             .timeout(self.timeout())
+            .build()
+            .map_err(|e| anyhow::anyhow!("failed to build HTTP client: {e}"))
+    }
+
+    /// Build the HTTP client for a streamed chat.
+    ///
+    /// A streamed reply takes as long as the model needs to write it, so the
+    /// profile's request timeout must not cap the whole request: a total
+    /// timeout cut off every reply that took longer to generate and lost it
+    /// (only completed replies are recorded). Here the timeout bounds
+    /// connecting and each wait for the next chunk, including the wait for the
+    /// response to start, so a stalled server still fails.
+    fn streaming_client(&self) -> anyhow::Result<Client> {
+        Client::builder()
+            .connect_timeout(self.timeout())
+            .read_timeout(self.timeout())
             .build()
             .map_err(|e| anyhow::anyhow!("failed to build HTTP client: {e}"))
     }
@@ -179,7 +198,7 @@ impl OpenAiCompatibleProvider {
             body["stream_options"] = serde_json::json!({ "include_usage": true });
         }
         let payload = body.to_string();
-        let client = self.http_client()?;
+        let client = self.streaming_client()?;
         Ok(client
             .post(self.chat_url())
             .header(reqwest::header::CONTENT_TYPE, "application/json")

@@ -20,6 +20,8 @@
 //!   to exercise authentication-failure handling.
 //! * `--stream` / `MOCK_STREAM=1` — serve `/v1/chat/completions` as a
 //!   Server-Sent Events stream (honoring `stream: true` in the request body).
+//! * `--token-delay-ms MS` / `MOCK_TOKEN_DELAY_MS` — with `--stream`, wait this
+//!   long between streamed lines (overrides `--slow`'s delay).
 //! * `--slow` / `MOCK_SLOW=1` — with `--stream`, add a small delay between
 //!   streamed tokens so contract tests can observe incremental arrival.
 //! * `--fail-once` / `MOCK_FAIL_ONCE=1` — with `--stream`, fail the first
@@ -75,6 +77,8 @@ struct Args {
     fail_once: bool,
     stream: bool,
     slow: bool,
+    /// Delay between streamed lines, overriding `--slow`'s default.
+    token_delay: Option<Duration>,
     /// Seconds to send in a `Retry-After` header on a `--fail-once` failure.
     retry_after: Option<u64>,
     /// Stream tool calls instead of text.
@@ -104,6 +108,7 @@ fn parse_args() -> Args {
         fail_once: false,
         stream: false,
         slow: false,
+        token_delay: None,
         retry_after: None,
         tool_calls: false,
         context_window: None,
@@ -139,6 +144,12 @@ fn parse_args() -> Args {
             "--fail-once" => args.fail_once = true,
             "--stream" => args.stream = true,
             "--slow" => args.slow = true,
+            "--token-delay-ms" => {
+                args.token_delay = Some(Duration::from_millis(parse_or_exit(
+                    iter.next(),
+                    "--token-delay-ms",
+                )))
+            }
             "--tool-calls" => args.tool_calls = true,
             "--no-usage" => args.no_usage = true,
             "--reject-stream-options" => args.reject_stream_options = true,
@@ -155,7 +166,7 @@ fn parse_args() -> Args {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--tool-calls] [--context-window N] [--token-skew F] [--usage-factor F] [--no-usage] [--reject-stream-options]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--context-window N] [--token-skew F] [--usage-factor F] [--no-usage] [--reject-stream-options]");
                 std::process::exit(0);
             }
             other => {
@@ -190,6 +201,12 @@ fn parse_args() -> Args {
     }
     if is_truthy(env::var("MOCK_SLOW").ok()) {
         args.slow = true;
+    }
+    if let Ok(value) = env::var("MOCK_TOKEN_DELAY_MS") {
+        args.token_delay = Some(Duration::from_millis(parse_or_exit(
+            Some(value),
+            "MOCK_TOKEN_DELAY_MS",
+        )));
     }
     if let Ok(value) = env::var("MOCK_CONTEXT_WINDOW") {
         args.context_window = Some(parse_or_exit(Some(value), "MOCK_CONTEXT_WINDOW"));
@@ -354,7 +371,9 @@ fn stream_chat_completion(
             return;
         }
         let _ = writer.flush();
-        if slow {
+        if let Some(delay) = args.token_delay {
+            std::thread::sleep(delay);
+        } else if slow {
             std::thread::sleep(SLOW_TOKEN_DELAY);
         }
     }
