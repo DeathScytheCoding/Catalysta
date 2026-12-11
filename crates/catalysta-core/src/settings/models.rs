@@ -51,6 +51,36 @@ pub struct CapabilityFlags {
     pub has_usage: bool,
     /// The endpoint exposes tool/function calling.
     pub has_tool_call: bool,
+    /// Whether the model can think: `None` until known (D-036). Set by the user,
+    /// or detected from a reply that carried reasoning text.
+    #[serde(default)]
+    pub can_think: Option<bool>,
+    /// Where `can_think` came from.
+    #[serde(default)]
+    pub can_think_source: CapabilitySource,
+    /// When `can_think` was detected (ms since the Unix epoch), if it was.
+    #[serde(default)]
+    pub can_think_detected_at: Option<i64>,
+    /// Whether the model honors reasoning levels (`reasoning_effort`). Cannot be
+    /// detected, since servers accept the field even when the model ignores it,
+    /// so only the user sets it (D-036). Default off.
+    #[serde(default)]
+    pub has_reasoning_levels: bool,
+}
+
+impl CapabilityFlags {
+    /// Record that a reply carried reasoning text. Fills `can_think` only while
+    /// it is unknown, so the user's own setting always wins. Returns whether
+    /// anything changed (the profile then needs saving).
+    pub fn observe_reasoning(&mut self, now_ms: i64) -> bool {
+        if self.can_think.is_some() {
+            return false;
+        }
+        self.can_think = Some(true);
+        self.can_think_source = CapabilitySource::Discovered;
+        self.can_think_detected_at = Some(now_ms);
+        true
+    }
 }
 
 /// A single model configuration within a [`ProviderProfile`].
@@ -248,6 +278,37 @@ impl AppSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reasoning_is_detected_only_while_unknown() {
+        let mut caps = CapabilityFlags::default();
+        assert_eq!(caps.can_think, None);
+        assert!(!caps.has_reasoning_levels);
+        assert!(caps.observe_reasoning(42));
+        assert_eq!(caps.can_think, Some(true));
+        assert_eq!(caps.can_think_source, CapabilitySource::Discovered);
+        assert_eq!(caps.can_think_detected_at, Some(42));
+        assert!(!caps.observe_reasoning(43), "already known");
+
+        let mut user_said_no = CapabilityFlags {
+            can_think: Some(false),
+            ..Default::default()
+        };
+        assert!(
+            !user_said_no.observe_reasoning(44),
+            "the user's choice wins"
+        );
+        assert_eq!(user_said_no.can_think, Some(false));
+    }
+
+    #[test]
+    fn capabilities_saved_before_the_fields_read_as_unknown() {
+        let json =
+            r#"{"hasModelList":true,"hasContextWindow":false,"hasUsage":true,"hasToolCall":false}"#;
+        let caps: CapabilityFlags = serde_json::from_str(json).unwrap();
+        assert_eq!(caps.can_think, None);
+        assert!(!caps.has_reasoning_levels);
+    }
 
     #[test]
     fn a_legacy_off_reasoning_level_loads_as_thinking_off() {

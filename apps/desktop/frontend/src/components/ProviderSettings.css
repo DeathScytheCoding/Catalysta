@@ -86,3 +86,13 @@
   width: 100%;
   margin: 0;
 }
+
+.button--link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: #1a5fb4;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}

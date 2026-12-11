@@ -127,6 +127,16 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 | R-030 | `keyring` behaves differently on CI runners (no credential service) | The in-memory backend for tests; the `keyring` backend is covered by a Windows-only test that is skipped when no store is available |
 | R-031 | The soak suite is slow in CI | Deterministic mock, no delays; seed and turn counts configurable; full length runs nightly if needed |
 
+## Added during the sprint (PO testing and decisions, 2026-12-11)
+
+| Change | Why | Decision |
+|---|---|---|
+| Two 0–100% margin sliders: context safety margin `M` and the pre-calibration allowance | PO request | D-031, D-032 |
+| Streamed chat uses per-read timeouts instead of a total timeout | Long replies were cut off and lost (K-022) | D-033 |
+| Reasoning level moved to the chat page and sent as `reasoning_effort` | PO request | D-033, D-034 |
+| Lightbulb thinking switch replaces the "Off" level; off sends `chat_template_kwargs.enable_thinking = false` | "Off" did not stop thinking | D-035 |
+| "Can think" and "has reasoning levels" capabilities; detection from replies; chat controls hidden when they do not apply | Controls showed for models they do nothing for | D-036 (server-specific detection: PB-056, backlog) |
+
 ## Sprint Review
 
 **Review date:** TBD

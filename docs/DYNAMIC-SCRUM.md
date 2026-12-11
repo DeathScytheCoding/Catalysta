@@ -163,6 +163,7 @@ The backlog is ordered by a combination of product value, architectural dependen
 | 53 | PB-051 | **New placeholder.** Scrum-style Backlog / Sprint / Task views over project memory (planned v2 layer) | P3 | TBD | Deferred | v2 | `MASTER-SPEC.md` §8.2; MEM-13 |
 | 54 | PB-034 | PWA companion, LAN access, authentication, and remote approvals (mobile / remote agent supervision) | P3 | TBD | Deferred | Post-MVP | Post-MVP Phase 7 |
 | 55 | PB-036 | Anthropic provider, per-subagent model selection, MCP, concurrent subagents, LSP/debugger, and other later extensions | P3 | TBD | Deferred | Post-MVP | `MASTER-SPEC.md` §8 |
+| 56 | PB-056 | **New (D-036).** Detect thinking capability from server-specific metadata where available: Ollama `/api/show` capabilities (`thinking`), llama.cpp `/props` chat template (`enable_thinking`), and LM Studio's native model API if it reports it (to be checked). Fills "can think" only while unknown, as reply-based detection does | P2 | 3 | Backlog | Unscheduled | PR-12; D-036 |
 
 ### 5.2 Backlog refinement notes
 
@@ -548,6 +549,7 @@ The agent maintaining this document MUST:
 | 2026-12-11 | **PO testing fixes.** Long replies were lost because the chat request timeout capped the whole stream (K-022, fixed with per-read timeouts, D-033); the margin sliders jumped near 10% because the value label's width shifted the slider (fixed layout); the reasoning level moved to the chat page header (D-033). | PO testing of Sprint 4 |
 | 2026-12-11 | **Reasoning level sent to the server (D-034).** Low/Medium/High go out as `reasoning_effort`; Off sends nothing; a rejecting server is retried without it, remembered, and warned about. | PO decision |
 | 2026-12-11 | **Thinking switch (D-035).** "Off" removed from reasoning levels; a lightbulb button on the chat page turns thinking off by sending `chat_template_kwargs: {"enable_thinking": false}`, with the same reject-and-remember fallback. Request options are logged at info. | PO request after live testing |
+| 2026-12-11 | **Thinking capabilities (D-036).** Profiles gain "can think" (unknown until detected from a reply with reasoning text, or set by the user) and "has reasoning levels" (user-set, default off); the chat page hides controls that do not apply. Added PB-056 (server-specific detection, 3 points, unscheduled; not in the 259-point roadmap total). | PO decision |
 
 ---
 

@@ -93,6 +93,22 @@ where
         self.store.upsert_provider_profile(profile)
     }
 
+    /// Record that a reply from `id`'s model carried reasoning text (D-036).
+    ///
+    /// Reloads the stored profile, so a stale copy cannot overwrite other
+    /// changes, and marks it as able to think if that was still unknown.
+    /// Returns the updated profile when something changed.
+    pub fn record_reasoning_seen(&self, id: &str, now_ms: i64) -> Result<Option<ProviderProfile>> {
+        let Some(mut profile) = self.store.get_provider_profile(id)? else {
+            return Ok(None);
+        };
+        if !profile.capabilities.observe_reasoning(now_ms) {
+            return Ok(None);
+        }
+        self.store.upsert_provider_profile(&profile)?;
+        Ok(Some(profile))
+    }
+
     /// Delete a provider profile by id.
     ///
     /// If the deleted profile is currently selected, the selected id is cleared
@@ -403,8 +419,28 @@ mod tests {
                 has_context_window: true,
                 has_usage: true,
                 has_tool_call: true,
+                ..Default::default()
             },
         }
+    }
+
+    #[test]
+    fn reasoning_seen_marks_an_unknown_profile_once() {
+        let path = temp_db("reasoning-seen");
+        let service = SettingsService::new(SqliteSettingsStore::open(&path).unwrap());
+        let mut p = profile("p1");
+        p.capabilities.can_think = None;
+        service.save_profile(&p).unwrap();
+
+        let updated = service.record_reasoning_seen("p1", 7).unwrap().unwrap();
+        assert_eq!(updated.capabilities.can_think, Some(true));
+        assert_eq!(updated.capabilities.can_think_detected_at, Some(7));
+        assert_eq!(service.get_profile("p1").unwrap().unwrap(), updated);
+        assert!(service.record_reasoning_seen("p1", 8).unwrap().is_none());
+        assert!(service
+            .record_reasoning_seen("missing", 9)
+            .unwrap()
+            .is_none());
     }
 
     #[test]

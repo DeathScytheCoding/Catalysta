@@ -66,6 +66,7 @@ const profile = (id: string): Profile => {
     ...base,
     name: `Profile ${id}`,
     model: { ...base.model, modelId: 'gpt-4o', contextWindow: 1000 },
+    capabilities: { ...base.capabilities, hasReasoningLevels: true },
   };
 };
 
@@ -424,6 +425,45 @@ describe('Chat', () => {
     const [on] = saveProfileMock.mock.calls[1] as [Profile];
     expect(on.model.thinkingEnabled).toBe(true);
     await waitFor(() => expect(bulb).toHaveAttribute('aria-pressed', 'true'));
+  });
+
+  it('hides the reasoning selector for models without reasoning levels', async () => {
+    const plain = profile('p1');
+    plain.capabilities.hasReasoningLevels = false;
+    listProfilesMock.mockResolvedValue([plain]);
+    render(<Chat />);
+    await screen.findByRole('button', { name: 'Thinking' });
+    expect(screen.queryByLabelText('reasoning level')).toBeNull();
+  });
+
+  it('hides both thinking controls for a model known not to think', async () => {
+    const noThink = profile('p1');
+    noThink.capabilities.canThink = false;
+    listProfilesMock.mockResolvedValue([noThink]);
+    render(<Chat />);
+    await waitFor(() => expect(getContextUsageMock).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull();
+    expect(screen.queryByLabelText('reasoning level')).toBeNull();
+  });
+
+  it('picks up a profile updated by thinking detection', async () => {
+    const plain = profile('p1');
+    plain.capabilities.hasReasoningLevels = false;
+    plain.capabilities.canThink = false;
+    listProfilesMock.mockResolvedValue([plain]);
+    render(<Chat />);
+    await waitFor(() => expect(terminalCallbacks['profile-updated']).toBeDefined());
+    expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull();
+
+    await act(async () => {
+      terminalCallbacks['profile-updated']({
+        payload: {
+          ...plain,
+          capabilities: { ...plain.capabilities, canThink: true, canThinkSource: 'discovered' },
+        },
+      });
+    });
+    expect(screen.getByRole('button', { name: 'Thinking' })).toBeInTheDocument();
   });
 
   it('shows endpoint warnings', async () => {

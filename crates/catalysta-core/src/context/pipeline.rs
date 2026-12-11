@@ -196,15 +196,62 @@ pub fn calibration_key(profile: &ProviderProfile) -> String {
     )
 }
 
+/// What a profile's thinking settings mean for a request (D-035, D-036).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThinkingPlan {
+    /// The level whose allowance is reserved, or `None` to reserve nothing.
+    pub reserve: Option<budget::ReasoningLevel>,
+    /// The `reasoning_effort` to send, before any server rejection.
+    pub reasoning_effort: Option<&'static str>,
+    /// Whether to ask the server not to think, before any server rejection.
+    pub disable_thinking: bool,
+}
+
+/// Combine the thinking switch, the reasoning level, and the model's
+/// capabilities:
+///
+/// * A model known not to think gets nothing: no reserve, no fields.
+/// * Thinking on reserves the level's allowance, or Medium's when the model has
+///   no reasoning levels (it still thinks), and sends `reasoning_effort` only
+///   when the model has levels.
+/// * Thinking off asks the server not to think and reserves nothing.
+pub fn thinking_plan(profile: &ProviderProfile) -> ThinkingPlan {
+    let caps = &profile.capabilities;
+    if caps.can_think == Some(false) {
+        return ThinkingPlan {
+            reserve: None,
+            reasoning_effort: None,
+            disable_thinking: false,
+        };
+    }
+    if !profile.model.thinking_enabled {
+        return ThinkingPlan {
+            reserve: None,
+            reasoning_effort: None,
+            disable_thinking: true,
+        };
+    }
+    if caps.has_reasoning_levels {
+        ThinkingPlan {
+            reserve: Some(profile.model.reasoning_level),
+            reasoning_effort: Some(profile.model.reasoning_level.effort()),
+            disable_thinking: false,
+        }
+    } else {
+        ThinkingPlan {
+            reserve: Some(budget::ReasoningLevel::Medium),
+            reasoning_effort: None,
+            disable_thinking: false,
+        }
+    }
+}
+
 /// The profile's budget.
 pub fn profile_budget(profile: &ProviderProfile) -> Result<Budget, BudgetError> {
     budget::compute(
         profile.model.context_window,
         profile.model.max_output_tokens,
-        profile
-            .model
-            .thinking_enabled
-            .then_some(profile.model.reasoning_level),
+        thinking_plan(profile).reserve,
         f64::from(profile.model.safety_margin_percent.min(100)) / 100.0,
     )
 }
@@ -350,14 +397,15 @@ pub fn run_turn(
     let items = deps.ledger.items(conversation_id).map_err(storage)?;
     let view = view::compute(&items, &operations);
     let messages = view::to_messages(&view::sent_items(&view));
+    let thinking = thinking_plan(deps.profile);
     let options = ChatOptions {
         max_tokens: Some(budget.reserve),
         include_usage: !calibration.usage_option_rejected,
-        reasoning_effort: (deps.profile.model.thinking_enabled
-            && !calibration.reasoning_option_rejected)
-            .then(|| deps.profile.model.reasoning_level.effort().to_string()),
-        disable_thinking: !deps.profile.model.thinking_enabled
-            && !calibration.thinking_option_rejected,
+        reasoning_effort: thinking
+            .reasoning_effort
+            .filter(|_| !calibration.reasoning_option_rejected)
+            .map(str::to_string),
+        disable_thinking: thinking.disable_thinking && !calibration.thinking_option_rejected,
     };
     let result =
         deps.provider
@@ -795,6 +843,7 @@ mod tests {
             ..Default::default()
         };
         let mut profile = profile(Some(32_768));
+        profile.capabilities.has_reasoning_levels = true;
         let conversation = ledger.create_conversation("c").unwrap();
         let mut warnings = Vec::new();
         for (thinking, level) in [
@@ -855,7 +904,9 @@ mod tests {
             "thinking off reserves nothing"
         );
         profile.model.thinking_enabled = true;
+        profile.capabilities.has_reasoning_levels = true;
         assert_eq!(profile_budget(&profile).unwrap().reasoning_reserve, 8_192);
+        profile.capabilities.has_reasoning_levels = false;
         profile.model.thinking_enabled = false;
 
         let conversation = ledger.create_conversation("c").unwrap();
@@ -891,6 +942,32 @@ mod tests {
             ]
         );
         assert_eq!(warnings, vec![TurnWarning::ThinkingOptionRejected]);
+    }
+
+    #[test]
+    fn the_thinking_plan_follows_the_switch_level_and_capabilities() {
+        use budget::ReasoningLevel::{High, Medium};
+        let mut p = profile(Some(32_768));
+        p.model.reasoning_level = High;
+        let plan = |p: &ProviderProfile| {
+            let t = thinking_plan(p);
+            (t.reserve, t.reasoning_effort, t.disable_thinking)
+        };
+
+        // Unknown capability, thinking on, no levels: reserve Medium, send nothing.
+        p.model.thinking_enabled = true;
+        assert_eq!(plan(&p), (Some(Medium), None, false));
+        // With levels: reserve and send the chosen level.
+        p.capabilities.has_reasoning_levels = true;
+        assert_eq!(plan(&p), (Some(High), Some("high"), false));
+        // Thinking off: ask not to think, reserve nothing.
+        p.model.thinking_enabled = false;
+        assert_eq!(plan(&p), (None, None, true));
+        // A model that cannot think: nothing at all, whatever the switches say.
+        p.capabilities.can_think = Some(false);
+        p.model.thinking_enabled = true;
+        assert_eq!(plan(&p), (None, None, false));
+        assert_eq!(profile_budget(&p).unwrap().reasoning_reserve, 0);
     }
 
     #[test]

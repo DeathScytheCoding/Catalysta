@@ -203,6 +203,10 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
   lightbulb switch beside it (D-035): off sends `chat_template_kwargs: {"enable_thinking": false}` and
   reserves nothing. Rejected fields are retried without and remembered (migrations 3 and 4). The
   console (`run_app.bat` window) logs each request's options at info: look for "chat request".
+- **Thinking controls follow the profile's capabilities** (D-036): "can think" is unknown until a reply
+  carries reasoning text (or the user sets it); "has reasoning levels" is user-set. `pipeline::thinking_plan`
+  turns the switch, level, and capabilities into the reserve and request fields; the Tauri layer emits
+  `profile-updated` when detection changes a profile.
 - **Run `cargo build --workspace` before `cargo test`.** The provider-contract tests launch
   `target/debug/catalysta-mock.exe`, and `cargo test` alone does not rebuild that binary (it is
   another package's bin). Without the build, tests run against a stale mock (K-019). CI builds first.

@@ -21,6 +21,14 @@ export interface CapabilityFlags {
   hasContextWindow: boolean;
   hasUsage: boolean;
   hasToolCall: boolean;
+  /** Whether the model can think; null until known (detected or set by the user). */
+  canThink: boolean | null;
+  /** Where `canThink` came from. */
+  canThinkSource: CapabilitySource;
+  /** When `canThink` was detected (ms since the epoch), if it was. */
+  canThinkDetectedAt: number | null;
+  /** Whether the model honors reasoning levels; only the user sets this. */
+  hasReasoningLevels: boolean;
 }
 
 /** A single model configuration within a provider profile. */
@@ -178,6 +186,10 @@ export function createEmptyProfile(id: string): ProviderProfile {
       hasContextWindow: false,
       hasUsage: false,
       hasToolCall: false,
+      canThink: null,
+      canThinkSource: 'user_configured',
+      canThinkDetectedAt: null,
+      hasReasoningLevels: false,
     },
   };
 }

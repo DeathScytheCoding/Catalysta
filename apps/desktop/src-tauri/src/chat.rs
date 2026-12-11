@@ -20,6 +20,7 @@ use catalysta_core::context::calibration::CalibrationStore;
 use catalysta_core::context::pipeline::{self, ContextUsage, TurnDeps, TurnError, TurnEvent};
 use catalysta_core::context::{Conversation, LedgerItem, LedgerStore, SqliteLedgerStore};
 use catalysta_core::credentials::{self, KeyringCredentialStore};
+use catalysta_core::event::Event;
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
 use catalysta_core::request_queue::{Priority, RequestQueue};
 use catalysta_core::settings::{ProviderProfile, SettingsService, SqliteSettingsStore};
@@ -38,6 +39,9 @@ pub const CHAT_COMPLETE_NAME: &str = "chat-complete";
 pub const CHAT_ERROR_NAME: &str = "chat-error";
 /// The turn was cancelled.
 pub const CHAT_CANCELLED_NAME: &str = "chat-cancelled";
+/// A provider profile changed outside the settings screen (for example, its
+/// model was detected as able to think, D-036). Carries the updated profile.
+pub const PROFILE_UPDATED_NAME: &str = "profile-updated";
 
 fn emit(handle: &AppHandle, name: &str, payload: serde_json::Value) {
     if let Err(e) = handle.emit(name, payload) {
@@ -145,6 +149,19 @@ pub async fn chat_send(
                     }),
                 );
                 tracing::info!("chat completed for entry {entry_id}");
+                // A reply with reasoning text shows the model can think (D-036).
+                if !outcome.response.reasoning.is_empty() {
+                    let service = handle.state::<SettingsService<SqliteSettingsStore>>();
+                    match service.record_reasoning_seen(&profile.id, Event::now_ms()) {
+                        Ok(Some(updated)) => {
+                            if let Err(e) = handle.emit(PROFILE_UPDATED_NAME, &updated) {
+                                tracing::error!("failed to emit {PROFILE_UPDATED_NAME}: {e}");
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => tracing::error!("failed to record thinking capability: {e}"),
+                    }
+                }
             }
             Err(TurnError::Cancelled) => {
                 emit(&handle, CHAT_CANCELLED_NAME, json!({ "entryId": entry_id }));

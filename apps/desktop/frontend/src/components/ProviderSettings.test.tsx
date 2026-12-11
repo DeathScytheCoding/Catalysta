@@ -46,6 +46,10 @@ vi.mock('../settings', () => ({
       hasContextWindow: false,
       hasUsage: false,
       hasToolCall: false,
+      canThink: null,
+      canThinkSource: 'user_configured',
+      canThinkDetectedAt: null,
+      hasReasoningLevels: false,
     },
   }),
   validateProfile: () => validationMessage,
@@ -73,6 +77,10 @@ const emptyProfile = (): ProviderProfile => ({
     hasContextWindow: false,
     hasUsage: true,
     hasToolCall: false,
+    canThink: null,
+    canThinkSource: 'user_configured',
+    canThinkDetectedAt: null,
+    hasReasoningLevels: false,
   },
 });
 
@@ -168,6 +176,47 @@ describe('ProviderSettings', () => {
     const [saved] = saveProfileMock.mock.calls[0] as [ProviderProfile];
     expect(saved.model.safetyMarginPercent).toBe(20);
     expect(saved.model.uncalibratedMarginPercent).toBe(40);
+  });
+
+  it('sets the thinking capabilities and can return to automatic detection', async () => {
+    render(<ProviderSettings />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'New profile' })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'New profile' }));
+
+    const canThink = screen.getByLabelText('Can think') as HTMLInputElement;
+    expect(canThink.indeterminate).toBe(true);
+    expect(screen.getByText(/Not known yet/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Has reasoning levels')).not.toBeChecked();
+
+    fireEvent.click(canThink);
+    expect(canThink).toBeChecked();
+    expect(canThink.indeterminate).toBe(false);
+    expect(screen.getByText(/Set by you/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Has reasoning levels'));
+    fireEvent.submit(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveProfileMock).toHaveBeenCalledTimes(1));
+    const [saved] = saveProfileMock.mock.calls[0] as [ProviderProfile];
+    expect(saved.capabilities.canThink).toBe(true);
+    expect(saved.capabilities.canThinkSource).toBe('user_configured');
+    expect(saved.capabilities.hasReasoningLevels).toBe(true);
+  });
+
+  it('describes a detected thinking capability and resets it', async () => {
+    const detected = emptyProfile();
+    detected.capabilities = {
+      ...detected.capabilities,
+      canThink: true,
+      canThinkSource: 'discovered',
+      canThinkDetectedAt: Date.UTC(2026, 11, 11, 12),
+    };
+    listProfilesMock.mockResolvedValue([detected]);
+    render(<ProviderSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    expect(screen.getByText(/Detected from a reply on/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Detect automatically' }));
+    expect((screen.getByLabelText('Can think') as HTMLInputElement).indeterminate).toBe(true);
   });
 
   it('rejects saving a profile without a base URL', async () => {

@@ -363,6 +363,13 @@ function Chat(): JSX.Element {
     track(listen<ChatErrorPayload>('chat-error', onError));
     track(listen<{ entryId: number }>('chat-cancelled', onCancelled));
     track(listen<ChatWarningPayload>('chat-warning', onWarning));
+    // A profile changed outside settings (thinking detected from a reply).
+    track(
+      listen<ProviderProfile>('profile-updated', (event) => {
+        const updated = event.payload;
+        setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      }),
+    );
 
     return () => {
       disposed = true;
@@ -554,6 +561,10 @@ function Chat(): JSX.Element {
 
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? null;
   const thinkingOn = selectedProfile?.model.thinkingEnabled ?? true;
+  // Controls only appear when they can do something (D-036): the switch unless
+  // the model is known not to think, the levels only for models that have them.
+  const canThink = selectedProfile?.capabilities.canThink !== false;
+  const showLevels = canThink && (selectedProfile?.capabilities.hasReasoningLevels ?? false);
   const usagePercent =
     context && context.inputBudget && context.inputBudget > 0
       ? Math.min(100, (context.estimate / context.inputBudget) * 100)
@@ -579,38 +590,44 @@ function Chat(): JSX.Element {
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            className={`chat__thinking${thinkingOn ? ' chat__thinking--on' : ''}`}
-            aria-label="Thinking"
-            aria-pressed={thinkingOn}
-            title={
-              thinkingOn
-                ? 'Thinking is on. Click to ask the model not to think.'
-                : 'Thinking is off. Click to let the model think.'
-            }
-            onClick={() => void onModelChange({ thinkingEnabled: !thinkingOn })}
-            disabled={status === 'streaming' || !selectedProfile}
-          >
-            <LightbulbIcon />
-          </button>
-          <label htmlFor="chat-reasoning">Reasoning</label>
-          <select
-            id="chat-reasoning"
-            aria-label="reasoning level"
-            value={selectedProfile?.model.reasoningLevel ?? 'medium'}
-            onChange={(e) =>
-              void onModelChange({ reasoningLevel: e.target.value as ReasoningLevel })
-            }
-            disabled={status === 'streaming' || !selectedProfile || !thinkingOn}
-            title="Sent to the model as reasoning_effort, and keeps this many tokens free in the context window for its thinking"
-          >
-            {REASONING_LEVELS.map((level) => (
-              <option key={level.value} value={level.value}>
-                {level.label} ({level.tokens.toLocaleString('en-US')} tokens)
-              </option>
-            ))}
-          </select>
+          {canThink && (
+            <button
+              type="button"
+              className={`chat__thinking${thinkingOn ? ' chat__thinking--on' : ''}`}
+              aria-label="Thinking"
+              aria-pressed={thinkingOn}
+              title={
+                thinkingOn
+                  ? 'Thinking is on. Click to ask the model not to think.'
+                  : 'Thinking is off. Click to let the model think.'
+              }
+              onClick={() => void onModelChange({ thinkingEnabled: !thinkingOn })}
+              disabled={status === 'streaming' || !selectedProfile}
+            >
+              <LightbulbIcon />
+            </button>
+          )}
+          {showLevels && (
+            <>
+              <label htmlFor="chat-reasoning">Reasoning</label>
+              <select
+                id="chat-reasoning"
+                aria-label="reasoning level"
+                value={selectedProfile?.model.reasoningLevel ?? 'medium'}
+                onChange={(e) =>
+                  void onModelChange({ reasoningLevel: e.target.value as ReasoningLevel })
+                }
+                disabled={status === 'streaming' || !selectedProfile || !thinkingOn}
+                title="Sent to the model as reasoning_effort, and keeps this many tokens free in the context window for its thinking"
+              >
+                {REASONING_LEVELS.map((level) => (
+                  <option key={level.value} value={level.value}>
+                    {level.label} ({level.tokens.toLocaleString('en-US')} tokens)
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           <button
             type="button"
             className="button"

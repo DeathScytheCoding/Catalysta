@@ -237,6 +237,7 @@ fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
     profile.model.context_window = Some(window);
     profile.model.max_output_tokens = Some(256);
     profile.model.thinking_enabled = endpoint.level.is_some();
+    profile.capabilities.has_reasoning_levels = true;
     profile.model.reasoning_level = endpoint.level.unwrap_or_default();
     let budget = match pipeline::profile_budget(&profile) {
         Ok(budget) => budget,

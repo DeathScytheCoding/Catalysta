@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './ProviderSettings.css';
 import {
   AppSettings,
@@ -316,6 +316,96 @@ function ProfileListView({
   );
 }
 
+/** Where the "can think" value came from, in words. */
+function canThinkOrigin(caps: CapabilityFlags): string {
+  if (caps.canThink === null) {
+    return 'Not known yet. Catalysta marks it automatically the first time a reply contains thinking.';
+  }
+  if (caps.canThinkSource === 'discovered' && caps.canThinkDetectedAt !== null) {
+    const when = new Date(caps.canThinkDetectedAt).toLocaleDateString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+    return `Detected from a reply on ${when}.`;
+  }
+  return 'Set by you.';
+}
+
+/**
+ * The model's thinking capabilities (D-036): "can think" (unknown until
+ * detected or set, shown as a half-checked box) and "has reasoning levels"
+ * (set by the user only). They decide which controls the chat page shows.
+ */
+function ThinkingCapabilities({
+  capabilities: caps,
+  onUpdateCapabilities,
+}: {
+  capabilities: CapabilityFlags;
+  onUpdateCapabilities: (patch: Partial<CapabilityFlags>) => void;
+}): JSX.Element {
+  const canThinkRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (canThinkRef.current) {
+      canThinkRef.current.indeterminate = caps.canThink === null;
+    }
+  }, [caps.canThink]);
+
+  return (
+    <div className="field field--capabilities" aria-label="thinking capabilities">
+      <span>Thinking</span>
+      <label className="checkbox">
+        <input
+          ref={canThinkRef}
+          type="checkbox"
+          aria-label="Can think"
+          checked={caps.canThink === true}
+          onChange={(e) =>
+            onUpdateCapabilities({
+              canThink: e.target.checked,
+              canThinkSource: 'user_configured',
+              canThinkDetectedAt: null,
+            })
+          }
+        />
+        <span>Can think</span>
+      </label>
+      <span className="field__hint">
+        {canThinkOrigin(caps)} When off, the chat page hides the thinking switch.{' '}
+        {caps.canThink !== null && (
+          <button
+            type="button"
+            className="button button--link"
+            onClick={() =>
+              onUpdateCapabilities({
+                canThink: null,
+                canThinkSource: 'user_configured',
+                canThinkDetectedAt: null,
+              })
+            }
+          >
+            Detect automatically
+          </button>
+        )}
+      </span>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          aria-label="Has reasoning levels"
+          checked={caps.hasReasoningLevels}
+          onChange={(e) => onUpdateCapabilities({ hasReasoningLevels: e.target.checked })}
+        />
+        <span>Has reasoning levels</span>
+      </label>
+      <span className="field__hint">
+        Tick if the model honors <code>reasoning_effort</code> (for example gpt-oss). Catalysta
+        cannot detect this, because servers accept the setting even when the model ignores it. When
+        off, the chat page hides the Low/Medium/High selector.
+      </span>
+    </div>
+  );
+}
+
 interface ProfileEditorProps {
   profile: ProviderProfile;
   saving: boolean;
@@ -380,18 +470,16 @@ function ProfileEditor({
   onRemoveKey,
   warnings,
 }: ProfileEditorProps): JSX.Element {
-  const capabilities: { key: keyof CapabilityFlags; label: string }[] = [
+  type FlagKey = 'hasModelList' | 'hasContextWindow' | 'hasUsage' | 'hasToolCall';
+  const capabilities: { key: FlagKey; label: string }[] = [
     { key: 'hasModelList', label: 'Model list' },
     { key: 'hasContextWindow', label: 'Context window metadata' },
     { key: 'hasUsage', label: 'Usage statistics' },
     { key: 'hasToolCall', label: 'Tool calls' },
   ];
 
-  const setCapability = (key: keyof CapabilityFlags, checked: boolean): CapabilityFlags => ({
-    hasModelList: key === 'hasModelList' ? checked : profile.capabilities.hasModelList,
-    hasContextWindow: key === 'hasContextWindow' ? checked : profile.capabilities.hasContextWindow,
-    hasUsage: key === 'hasUsage' ? checked : profile.capabilities.hasUsage,
-    hasToolCall: key === 'hasToolCall' ? checked : profile.capabilities.hasToolCall,
+  const setCapability = (key: FlagKey, checked: boolean): Partial<CapabilityFlags> => ({
+    [key]: checked,
   });
 
   return (
@@ -572,6 +660,11 @@ function ProfileEditor({
           ))}
         </div>
       </div>
+
+      <ThinkingCapabilities
+        capabilities={profile.capabilities}
+        onUpdateCapabilities={onUpdateCapabilities}
+      />
 
       <div className="profile-editor__actions">
         <button type="submit" disabled={saving}>
