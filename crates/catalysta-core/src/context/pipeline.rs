@@ -65,6 +65,8 @@ pub enum TurnWarning {
     UsageOptionRejected,
     /// The endpoint rejected `reasoning_effort`; it is no longer sent.
     ReasoningOptionRejected,
+    /// The endpoint rejected the thinking switch; it is no longer sent.
+    ThinkingOptionRejected,
     /// Reported prompt tokens are far below the estimate (`PR-11`).
     SuspectedTruncation { reported: u32, estimated: u32 },
 }
@@ -79,6 +81,10 @@ impl TurnWarning {
             TurnWarning::ReasoningOptionRejected => "The model server does not accept a \
                 reasoning level, so Catalysta stopped sending it. The setting still keeps room \
                 free in the context window for the model's thinking."
+                .to_string(),
+            TurnWarning::ThinkingOptionRejected => "The model server does not accept the \
+                thinking switch, so Catalysta stopped sending it and the model may still think. \
+                Its thinking is still kept out of later requests."
                 .to_string(),
             TurnWarning::UsageOptionRejected => "The model server rejected the request for \
                 streamed usage; Catalysta will stop asking for it."
@@ -195,7 +201,10 @@ pub fn profile_budget(profile: &ProviderProfile) -> Result<Budget, BudgetError> 
     budget::compute(
         profile.model.context_window,
         profile.model.max_output_tokens,
-        profile.model.reasoning_level,
+        profile
+            .model
+            .thinking_enabled
+            .then_some(profile.model.reasoning_level),
         f64::from(profile.model.safety_margin_percent.min(100)) / 100.0,
     )
 }
@@ -344,15 +353,11 @@ pub fn run_turn(
     let options = ChatOptions {
         max_tokens: Some(budget.reserve),
         include_usage: !calibration.usage_option_rejected,
-        reasoning_effort: if calibration.reasoning_option_rejected {
-            None
-        } else {
-            deps.profile
-                .model
-                .reasoning_level
-                .effort()
-                .map(str::to_string)
-        },
+        reasoning_effort: (deps.profile.model.thinking_enabled
+            && !calibration.reasoning_option_rejected)
+            .then(|| deps.profile.model.reasoning_level.effort().to_string()),
+        disable_thinking: !deps.profile.model.thinking_enabled
+            && !calibration.thinking_option_rejected,
     };
     let result =
         deps.provider
@@ -368,6 +373,10 @@ pub fn run_turn(
     if deps.provider.reasoning_option_rejected() && !calibration.reasoning_option_rejected {
         calibration.reasoning_option_rejected = true;
         on_event(TurnEvent::Warning(TurnWarning::ReasoningOptionRejected));
+    }
+    if deps.provider.thinking_option_rejected() && !calibration.thinking_option_rejected {
+        calibration.thinking_option_rejected = true;
+        on_event(TurnEvent::Warning(TurnWarning::ThinkingOptionRejected));
     }
 
     let response = match result {
@@ -493,6 +502,8 @@ mod tests {
         /// provider retries without it and reports the rejection).
         reject_reasoning: bool,
         reasoning_rejected: std::sync::atomic::AtomicBool,
+        reject_thinking: bool,
+        thinking_rejected: std::sync::atomic::AtomicBool,
     }
 
     impl Provider for ScriptedProvider {
@@ -517,6 +528,10 @@ mod tests {
             self.reasoning_rejected
                 .load(std::sync::atomic::Ordering::SeqCst)
         }
+        fn thinking_option_rejected(&self) -> bool {
+            self.thinking_rejected
+                .load(std::sync::atomic::Ordering::SeqCst)
+        }
         fn chat(
             &self,
             messages: Vec<Message>,
@@ -534,6 +549,10 @@ mod tests {
         ) -> Result<NormalizedResponse, ProviderError> {
             if self.reject_reasoning && options.reasoning_effort.is_some() {
                 self.reasoning_rejected
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            if self.reject_thinking && options.disable_thinking {
+                self.thinking_rejected
                     .store(true, std::sync::atomic::Ordering::SeqCst);
             }
             self.sent.lock().unwrap().push((messages, options.clone()));
@@ -559,7 +578,7 @@ mod tests {
         let mut profile = ProviderProfile::with_id("p");
         profile.model.context_window = window;
         profile.model.max_output_tokens = Some(256);
-        profile.model.reasoning_level = budget::ReasoningLevel::Off;
+        profile.model.thinking_enabled = false;
         profile
     }
 
@@ -778,11 +797,12 @@ mod tests {
         let mut profile = profile(Some(32_768));
         let conversation = ledger.create_conversation("c").unwrap();
         let mut warnings = Vec::new();
-        for level in [
-            budget::ReasoningLevel::Off,
-            budget::ReasoningLevel::High,
-            budget::ReasoningLevel::Low,
+        for (thinking, level) in [
+            (false, budget::ReasoningLevel::Medium),
+            (true, budget::ReasoningLevel::High),
+            (true, budget::ReasoningLevel::Low),
         ] {
+            profile.model.thinking_enabled = thinking;
             profile.model.reasoning_level = level;
             let deps = TurnDeps {
                 ledger: &ledger,
@@ -805,7 +825,8 @@ mod tests {
             .iter()
             .map(|(_, options)| options.reasoning_effort.clone())
             .collect();
-        // Off sends nothing; High is sent and rejected; afterwards nothing is sent.
+        // Thinking off sends no effort; High is sent and rejected; afterwards
+        // nothing is sent.
         assert_eq!(sent, vec![None, Some("high".into()), None]);
         assert_eq!(warnings, vec![TurnWarning::ReasoningOptionRejected]);
         assert!(
@@ -814,6 +835,62 @@ mod tests {
                 .unwrap()
                 .reasoning_option_rejected
         );
+    }
+
+    #[test]
+    fn thinking_off_asks_the_server_not_to_think_and_reserves_nothing() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(50),
+            reject_thinking: true,
+            ..Default::default()
+        };
+        let mut profile = profile(Some(32_768));
+        profile.model.reasoning_level = budget::ReasoningLevel::High;
+        let off_budget = profile_budget(&profile).unwrap();
+        assert_eq!(
+            off_budget.reasoning_reserve, 0,
+            "thinking off reserves nothing"
+        );
+        profile.model.thinking_enabled = true;
+        assert_eq!(profile_budget(&profile).unwrap().reasoning_reserve, 8_192);
+        profile.model.thinking_enabled = false;
+
+        let conversation = ledger.create_conversation("c").unwrap();
+        let mut warnings = Vec::new();
+        for _ in 0..2 {
+            let deps = TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &provider,
+                profile: &profile,
+            };
+            let (result, events) = send(&deps, &conversation.id, "hi");
+            result.unwrap();
+            warnings.extend(events.into_iter().filter_map(|e| match e {
+                TurnEvent::Warning(w) => Some(w),
+                _ => None,
+            }));
+        }
+        let sent: Vec<(bool, Option<String>, Option<u32>)> = provider
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, o)| (o.disable_thinking, o.reasoning_effort.clone(), o.max_tokens))
+            .collect();
+        // Sent once, rejected, then no longer sent; never with an effort.
+        assert_eq!(
+            sent,
+            vec![
+                (true, None, Some(off_budget.reserve)),
+                (false, None, Some(off_budget.reserve))
+            ]
+        );
+        assert_eq!(warnings, vec![TurnWarning::ThinkingOptionRejected]);
     }
 
     #[test]

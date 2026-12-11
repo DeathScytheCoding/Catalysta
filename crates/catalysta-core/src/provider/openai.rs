@@ -67,6 +67,8 @@ pub struct OpenAiCompatibleProvider {
     usage_option_rejected: std::sync::atomic::AtomicBool,
     /// Set once the endpoint rejects `reasoning_effort`; later requests omit it.
     reasoning_option_rejected: std::sync::atomic::AtomicBool,
+    /// Set once the endpoint rejects `chat_template_kwargs`; later requests omit it.
+    thinking_option_rejected: std::sync::atomic::AtomicBool,
     runtime: Runtime,
 }
 
@@ -81,6 +83,7 @@ impl OpenAiCompatibleProvider {
             api_key: None,
             usage_option_rejected: std::sync::atomic::AtomicBool::new(false),
             reasoning_option_rejected: std::sync::atomic::AtomicBool::new(false),
+            thinking_option_rejected: std::sync::atomic::AtomicBool::new(false),
             runtime,
         }
     }
@@ -189,6 +192,7 @@ impl OpenAiCompatibleProvider {
         options: &ChatOptions,
         include_usage: bool,
         reasoning_effort: Option<&str>,
+        disable_thinking: bool,
     ) -> anyhow::Result<reqwest::RequestBuilder> {
         let mut body = serde_json::json!({
             "model": self.model_id(),
@@ -204,6 +208,21 @@ impl OpenAiCompatibleProvider {
         if let Some(effort) = reasoning_effort {
             body["reasoning_effort"] = serde_json::json!(effort);
         }
+        if disable_thinking {
+            // The chat-template switch Qwen-style models use, honored by
+            // llama.cpp, vLLM, and LM Studio (D-035).
+            body["chat_template_kwargs"] = serde_json::json!({ "enable_thinking": false });
+        }
+        // The options only, never the messages, so this is safe to log at info
+        // and lets the user check what was asked of the server.
+        tracing::info!(
+            model = %self.model_id(),
+            max_tokens = ?options.max_tokens,
+            reasoning_effort = ?reasoning_effort,
+            thinking = if disable_thinking { "off (enable_thinking=false)" } else { "server default" },
+            include_usage,
+            "chat request"
+        );
         let payload = body.to_string();
         let client = self.streaming_client()?;
         Ok(client
@@ -245,11 +264,16 @@ impl OpenAiCompatibleProvider {
                     .reasoning_option_rejected
                     .load(std::sync::atomic::Ordering::SeqCst)
             });
+            let disable_thinking = options.disable_thinking
+                && !self
+                    .thinking_option_rejected
+                    .load(std::sync::atomic::Ordering::SeqCst);
             let request = match self.build_chat_request(
                 &messages,
                 options,
                 include_usage,
                 reasoning_effort,
+                disable_thinking,
             ) {
                 Ok(request) => request,
                 Err(e) => return Err(ProviderError::from(e)),
@@ -290,6 +314,14 @@ impl OpenAiCompatibleProvider {
                     {
                         tracing::info!("endpoint rejected reasoning_effort; retrying without it");
                         self.reasoning_option_rejected
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        continue;
+                    }
+                    if disable_thinking && rejects_field(status, &body, "chat_template_kwargs") {
+                        tracing::info!(
+                            "endpoint rejected chat_template_kwargs; retrying without it"
+                        );
+                        self.thinking_option_rejected
                             .store(true, std::sync::atomic::Ordering::SeqCst);
                         continue;
                     }
@@ -501,6 +533,11 @@ impl Provider for OpenAiCompatibleProvider {
 
     fn reasoning_option_rejected(&self) -> bool {
         self.reasoning_option_rejected
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn thinking_option_rejected(&self) -> bool {
+        self.thinking_option_rejected
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 }
@@ -1051,6 +1088,7 @@ mod tests {
                 context_window_source: crate::settings::CapabilitySource::UserConfigured,
                 max_output_tokens: None,
                 request_timeout_ms: 30_000,
+                thinking_enabled: true,
                 reasoning_level: Default::default(),
                 uncalibrated_margin_percent: 25,
                 safety_margin_percent: 10,

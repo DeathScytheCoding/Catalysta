@@ -396,9 +396,34 @@ describe('Chat', () => {
     render(<Chat />);
     const select = await screen.findByLabelText('reasoning level');
     await waitFor(() => expect(select).toHaveValue('medium'));
-    fireEvent.change(select, { target: { value: 'off' } });
+    fireEvent.change(select, { target: { value: 'low' } });
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('disk full'));
     expect(select).toHaveValue('medium');
+  });
+
+  it('switches thinking off and on with the lightbulb', async () => {
+    render(<Chat />);
+    const bulb = await screen.findByRole('button', { name: 'Thinking' });
+    await waitFor(() => expect(bulb).toHaveAttribute('aria-pressed', 'true'));
+    expect(bulb).toHaveClass('chat__thinking--on');
+    const select = screen.getByLabelText('reasoning level');
+    expect(select).not.toBeDisabled();
+    expect(screen.queryByRole('option', { name: /^Off/ })).toBeNull();
+
+    fireEvent.click(bulb);
+    await waitFor(() => expect(saveProfileMock).toHaveBeenCalledTimes(1));
+    const [off] = saveProfileMock.mock.calls[0] as [Profile];
+    expect(off.model.thinkingEnabled).toBe(false);
+    expect(off.model.reasoningLevel).toBe('medium');
+    await waitFor(() => expect(bulb).toHaveAttribute('aria-pressed', 'false'));
+    expect(bulb).not.toHaveClass('chat__thinking--on');
+    expect(select).toBeDisabled();
+
+    fireEvent.click(bulb);
+    await waitFor(() => expect(saveProfileMock).toHaveBeenCalledTimes(2));
+    const [on] = saveProfileMock.mock.calls[1] as [Profile];
+    expect(on.model.thinkingEnabled).toBe(true);
+    await waitFor(() => expect(bulb).toHaveAttribute('aria-pressed', 'true'));
   });
 
   it('shows endpoint warnings', async () => {

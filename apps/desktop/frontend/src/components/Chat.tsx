@@ -150,6 +150,28 @@ function Typewriter({
   );
 }
 
+/** A lightbulb outline, for the thinking switch. */
+function LightbulbIcon(): JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M9 18h6" />
+      <path d="M10 22h4" />
+      <path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z" />
+    </svg>
+  );
+}
+
 function Chat(): JSX.Element {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -469,17 +491,18 @@ function Chat(): JSX.Element {
     };
   }, [selectedProfileId, conversationId]);
 
-  // The reasoning level lives on the provider profile (it sets the reply reserve
-  // in the budget, PR-12); the chat page edits it in place.
-  const onReasoningChange = useCallback(
-    async (level: ReasoningLevel) => {
+  // Thinking and the reasoning level live on the provider profile (they set
+  // the reply reserve and what is sent, PR-12, D-035); the chat page edits them
+  // in place and refreshes the meter, since the budget changes with them.
+  const onModelChange = useCallback(
+    async (patch: Partial<ProviderProfile['model']>) => {
       const current = profiles.find((p) => p.id === selectedProfileId);
       if (!current) {
         return;
       }
       const updated: ProviderProfile = {
         ...current,
-        model: { ...current.model, reasoningLevel: level },
+        model: { ...current.model, ...patch },
       };
       setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
       try {
@@ -530,6 +553,7 @@ function Chat(): JSX.Element {
   }, []);
 
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? null;
+  const thinkingOn = selectedProfile?.model.thinkingEnabled ?? true;
   const usagePercent =
     context && context.inputBudget && context.inputBudget > 0
       ? Math.min(100, (context.estimate / context.inputBudget) * 100)
@@ -555,19 +579,35 @@ function Chat(): JSX.Element {
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            className={`chat__thinking${thinkingOn ? ' chat__thinking--on' : ''}`}
+            aria-label="Thinking"
+            aria-pressed={thinkingOn}
+            title={
+              thinkingOn
+                ? 'Thinking is on. Click to ask the model not to think.'
+                : 'Thinking is off. Click to let the model think.'
+            }
+            onClick={() => void onModelChange({ thinkingEnabled: !thinkingOn })}
+            disabled={status === 'streaming' || !selectedProfile}
+          >
+            <LightbulbIcon />
+          </button>
           <label htmlFor="chat-reasoning">Reasoning</label>
           <select
             id="chat-reasoning"
             aria-label="reasoning level"
             value={selectedProfile?.model.reasoningLevel ?? 'medium'}
-            onChange={(e) => void onReasoningChange(e.target.value as ReasoningLevel)}
-            disabled={status === 'streaming' || !selectedProfile}
-            title="Sent to the model as reasoning_effort (Off sends nothing) and keeps this many tokens free in the context window for its thinking"
+            onChange={(e) =>
+              void onModelChange({ reasoningLevel: e.target.value as ReasoningLevel })
+            }
+            disabled={status === 'streaming' || !selectedProfile || !thinkingOn}
+            title="Sent to the model as reasoning_effort, and keeps this many tokens free in the context window for its thinking"
           >
             {REASONING_LEVELS.map((level) => (
               <option key={level.value} value={level.value}>
-                {level.label}
-                {level.tokens > 0 ? ` (${level.tokens.toLocaleString('en-US')} tokens)` : ''}
+                {level.label} ({level.tokens.toLocaleString('en-US')} tokens)
               </option>
             ))}
           </select>

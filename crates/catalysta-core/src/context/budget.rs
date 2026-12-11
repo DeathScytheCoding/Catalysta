@@ -25,11 +25,12 @@ pub const RECOMMENDED_WINDOW: u32 = 16_384;
 /// window, at most this many tokens.
 pub const DEFAULT_OUTPUT_RESERVE_CAP: u32 = 4_096;
 
-/// How much the model may reason, which sets the reasoning allowance in `R`.
+/// How much the model may reason when thinking is on, which sets the
+/// reasoning allowance in `R`. Whether the model thinks at all is a separate
+/// switch (`ModelConfig::thinking_enabled`, D-035).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasoningLevel {
-    Off,
     Low,
     #[default]
     Medium,
@@ -37,21 +38,18 @@ pub enum ReasoningLevel {
 }
 
 impl ReasoningLevel {
-    /// The `reasoning_effort` value sent to the server (D-034). Off sends
-    /// nothing: there is no standard "off" value, and many servers reject one.
-    pub fn effort(self) -> Option<&'static str> {
+    /// The `reasoning_effort` value sent to the server (D-034).
+    pub fn effort(self) -> &'static str {
         match self {
-            ReasoningLevel::Off => None,
-            ReasoningLevel::Low => Some("low"),
-            ReasoningLevel::Medium => Some("medium"),
-            ReasoningLevel::High => Some("high"),
+            ReasoningLevel::Low => "low",
+            ReasoningLevel::Medium => "medium",
+            ReasoningLevel::High => "high",
         }
     }
 
     /// Tokens reserved for reasoning at this level (decision D-030).
     pub fn allowance(self) -> u32 {
         match self {
-            ReasoningLevel::Off => 0,
             ReasoningLevel::Low => 512,
             ReasoningLevel::Medium => 2_048,
             ReasoningLevel::High => 8_192,
@@ -112,11 +110,12 @@ impl std::fmt::Display for BudgetError {
 
 impl std::error::Error for BudgetError {}
 
-/// Compute the budget for a model.
+/// Compute the budget for a model. `reasoning` is `None` when thinking is off,
+/// which reserves nothing for reasoning.
 pub fn compute(
     window: Option<u32>,
     max_output_tokens: Option<u32>,
-    reasoning: ReasoningLevel,
+    reasoning: Option<ReasoningLevel>,
     margin: f64,
 ) -> Result<Budget, BudgetError> {
     let window = window
@@ -124,7 +123,7 @@ pub fn compute(
         .ok_or(BudgetError::NoContextWindow)?;
     let output_reserve =
         max_output_tokens.unwrap_or_else(|| (window / 4).min(DEFAULT_OUTPUT_RESERVE_CAP));
-    let reasoning_reserve = reasoning.allowance();
+    let reasoning_reserve = reasoning.map_or(0, ReasoningLevel::allowance);
     let reserve = output_reserve.saturating_add(reasoning_reserve);
     if reserve >= window {
         return Err(BudgetError::ReserveExceedsWindow { window, reserve });
@@ -179,27 +178,27 @@ mod tests {
 
     #[test]
     fn input_budget_follows_the_formula() {
-        let budget = compute(Some(32_768), Some(2_000), ReasoningLevel::Low, 0.10).unwrap();
+        let budget = compute(Some(32_768), Some(2_000), Some(ReasoningLevel::Low), 0.10).unwrap();
         assert_eq!(budget.reserve, 2_512);
         assert_eq!(budget.input_budget, ((32_768 - 2_512) as f64 * 0.9) as u32);
     }
 
     #[test]
     fn default_output_reserve_is_a_quarter_capped() {
-        let small = compute(Some(8_192), None, ReasoningLevel::Off, 0.10).unwrap();
+        let small = compute(Some(8_192), None, None, 0.10).unwrap();
         assert_eq!(small.output_reserve, 2_048);
-        let large = compute(Some(131_072), None, ReasoningLevel::Off, 0.10).unwrap();
+        let large = compute(Some(131_072), None, None, 0.10).unwrap();
         assert_eq!(large.output_reserve, DEFAULT_OUTPUT_RESERVE_CAP);
     }
 
     #[test]
     fn missing_or_zero_window_is_refused() {
         assert_eq!(
-            compute(None, None, ReasoningLevel::Medium, 0.10),
+            compute(None, None, Some(ReasoningLevel::Medium), 0.10),
             Err(BudgetError::NoContextWindow)
         );
         assert_eq!(
-            compute(Some(0), None, ReasoningLevel::Medium, 0.10),
+            compute(Some(0), None, Some(ReasoningLevel::Medium), 0.10),
             Err(BudgetError::NoContextWindow)
         );
     }
@@ -207,7 +206,7 @@ mod tests {
     #[test]
     fn reserve_at_or_over_the_window_is_refused() {
         assert!(matches!(
-            compute(Some(4_096), Some(4_000), ReasoningLevel::Low, 0.10),
+            compute(Some(4_096), Some(4_000), Some(ReasoningLevel::Low), 0.10),
             Err(BudgetError::ReserveExceedsWindow { .. })
         ));
     }
@@ -215,20 +214,20 @@ mod tests {
     #[test]
     fn a_full_margin_is_refused_with_its_own_reason() {
         assert_eq!(
-            compute(Some(32_768), None, ReasoningLevel::Off, 1.0),
+            compute(Some(32_768), None, None, 1.0),
             Err(BudgetError::MarginLeavesNoRoom {
                 margin_percent: 100
             })
         );
-        let none = compute(Some(32_768), Some(1_000), ReasoningLevel::Off, 0.0).unwrap();
+        let none = compute(Some(32_768), Some(1_000), None, 0.0).unwrap();
         assert_eq!(none.input_budget, 31_768);
     }
 
     #[test]
     fn warnings_cover_small_windows_and_overhead() {
-        let tiny = compute(Some(4_096), Some(512), ReasoningLevel::Off, 0.10).unwrap();
+        let tiny = compute(Some(4_096), Some(512), None, 0.10).unwrap();
         assert!(profile_warnings(&tiny, 3)[0].contains("below the supported minimum"));
-        let ok = compute(Some(32_768), None, ReasoningLevel::Medium, 0.10).unwrap();
+        let ok = compute(Some(32_768), None, Some(ReasoningLevel::Medium), 0.10).unwrap();
         assert!(profile_warnings(&ok, 3).is_empty());
         assert_eq!(profile_warnings(&ok, ok.input_budget).len(), 1);
     }

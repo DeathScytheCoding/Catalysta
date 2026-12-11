@@ -48,6 +48,32 @@
   min-width: 160px;
 }
 
+/* The thinking switch: shaded while thinking is on. */
+.chat__thinking {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #c8c8c8;
+  border-radius: 4px;
+  background: transparent;
+  color: #888;
+  cursor: pointer;
+}
+
+.chat__thinking--on {
+  background: #fde9a6;
+  border-color: #d9a400;
+  color: #7a5600;
+}
+
+.chat__thinking:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .chat__messages {
   list-style: none;
   margin: 0;

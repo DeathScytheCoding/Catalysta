@@ -31,6 +31,9 @@ export interface ModelConfig {
   maxOutputTokens: number | null;
   requestTimeoutMs: number;
   /** Reasoning allowance reserved from the window (PR-12). */
+  /** Whether the model should think (the chat page's lightbulb). */
+  thinkingEnabled: boolean;
+  /** How much the model may reason when thinking is on. */
   reasoningLevel: ReasoningLevel;
   /**
    * Percent added to token estimates until the server first reports usage
@@ -50,12 +53,15 @@ export const DEFAULT_SAFETY_MARGIN_PERCENT = 10;
 /** The default allowance before calibration, mirroring the core. */
 export const DEFAULT_UNCALIBRATED_MARGIN_PERCENT = 25;
 
-/** How much the model may reason; sets the reasoning share of the reply reserve. */
-export type ReasoningLevel = 'off' | 'low' | 'medium' | 'high';
+/**
+ * How much the model may reason when thinking is on: sent as `reasoning_effort`
+ * and sets the reasoning share of the reply reserve. Thinking itself is a
+ * separate switch (`thinkingEnabled`).
+ */
+export type ReasoningLevel = 'low' | 'medium' | 'high';
 
 /** The reasoning levels with the tokens each reserves (mirrors `budget.rs`). */
 export const REASONING_LEVELS: { value: ReasoningLevel; label: string; tokens: number }[] = [
-  { value: 'off', label: 'Off', tokens: 0 },
   { value: 'low', label: 'Low', tokens: 512 },
   { value: 'medium', label: 'Medium', tokens: 2048 },
   { value: 'high', label: 'High', tokens: 8192 },
@@ -162,6 +168,7 @@ export function createEmptyProfile(id: string): ProviderProfile {
       contextWindowSource: 'user_configured',
       maxOutputTokens: null,
       requestTimeoutMs: 30_000,
+      thinkingEnabled: true,
       reasoningLevel: 'medium',
       uncalibratedMarginPercent: DEFAULT_UNCALIBRATED_MARGIN_PERCENT,
       safetyMarginPercent: DEFAULT_SAFETY_MARGIN_PERCENT,

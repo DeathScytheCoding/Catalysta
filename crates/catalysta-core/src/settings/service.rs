@@ -393,6 +393,7 @@ mod tests {
                 context_window_source: CapabilitySource::Discovered,
                 max_output_tokens: Some(4096),
                 request_timeout_ms: 30_000,
+                thinking_enabled: true,
                 reasoning_level: Default::default(),
                 uncalibrated_margin_percent: 25,
                 safety_margin_percent: 10,

@@ -107,6 +107,11 @@ CREATE TABLE ledger_meta (
             "ALTER TABLE token_calibration \
              ADD COLUMN reasoning_option_rejected INTEGER NOT NULL DEFAULT 0;",
         ),
+        // Migration 4 (Sprint 4, D-035): the same for the thinking switch.
+        M::up(
+            "ALTER TABLE token_calibration \
+             ADD COLUMN thinking_option_rejected INTEGER NOT NULL DEFAULT 0;",
+        ),
     ])
 }
 

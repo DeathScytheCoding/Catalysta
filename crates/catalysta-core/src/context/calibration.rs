@@ -49,6 +49,9 @@ pub struct Calibration {
     /// The endpoint rejected `reasoning_effort`, so it is no longer sent.
     #[serde(default)]
     pub reasoning_option_rejected: bool,
+    /// The endpoint rejected the thinking switch, so it is no longer sent.
+    #[serde(default)]
+    pub thinking_option_rejected: bool,
 }
 
 impl Default for Calibration {
@@ -59,6 +62,7 @@ impl Default for Calibration {
             no_usage_responses: 0,
             usage_option_rejected: false,
             reasoning_option_rejected: false,
+            thinking_option_rejected: false,
         }
     }
 }

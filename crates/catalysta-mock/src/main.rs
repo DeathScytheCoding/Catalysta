@@ -43,6 +43,8 @@
 //!   that carry `stream_options` with a 400.
 //! * `--reject-reasoning-effort` / `MOCK_REJECT_REASONING_EFFORT=1` — reject
 //!   requests that carry `reasoning_effort` with a 400.
+//! * `--reject-chat-template-kwargs` / `MOCK_REJECT_CHAT_TEMPLATE_KWARGS=1` —
+//!   reject requests that carry `chat_template_kwargs` (the thinking switch).
 //!
 //! Streams report usage only when the request asks for it with
 //! `stream_options: {"include_usage": true}`, as OpenAI-compatible servers do.
@@ -97,6 +99,8 @@ struct Args {
     reject_stream_options: bool,
     /// Reject `reasoning_effort` with a 400.
     reject_reasoning_effort: bool,
+    /// Reject `chat_template_kwargs` with a 400.
+    reject_chat_template_kwargs: bool,
 }
 
 /// Delay between streamed tokens when `--slow` is enabled.
@@ -121,6 +125,7 @@ fn parse_args() -> Args {
         no_usage: false,
         reject_stream_options: false,
         reject_reasoning_effort: false,
+        reject_chat_template_kwargs: false,
     };
 
     let mut iter = env::args().skip(1);
@@ -159,6 +164,7 @@ fn parse_args() -> Args {
             "--no-usage" => args.no_usage = true,
             "--reject-stream-options" => args.reject_stream_options = true,
             "--reject-reasoning-effort" => args.reject_reasoning_effort = true,
+            "--reject-chat-template-kwargs" => args.reject_chat_template_kwargs = true,
             "--context-window" => {
                 args.context_window = Some(parse_or_exit(iter.next(), "--context-window"))
             }
@@ -172,7 +178,7 @@ fn parse_args() -> Args {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--context-window N] [--token-skew F] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--context-window N] [--token-skew F] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs]");
                 std::process::exit(0);
             }
             other => {
@@ -231,6 +237,9 @@ fn parse_args() -> Args {
     }
     if is_truthy(env::var("MOCK_REJECT_REASONING_EFFORT").ok()) {
         args.reject_reasoning_effort = true;
+    }
+    if is_truthy(env::var("MOCK_REJECT_CHAT_TEMPLATE_KWARGS").ok()) {
+        args.reject_chat_template_kwargs = true;
     }
     if is_truthy(env::var("MOCK_TOOL_CALLS").ok()) {
         args.tool_calls = true;
@@ -392,6 +401,14 @@ fn stream_chat_completion(
 /// rejected `stream_options`, the context window, and usage reporting.
 fn serve_stream(req: Request, body: &str, args: &Args) {
     let request: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    if args.reject_chat_template_kwargs && request.get("chat_template_kwargs").is_some() {
+        tracing::warn!("rejecting chat_template_kwargs (MOCK_REJECT_CHAT_TEMPLATE_KWARGS)");
+        let _ = req.respond(json_response(
+            unrecognized_argument_body("chat_template_kwargs"),
+            StatusCode(400),
+        ));
+        return;
+    }
     if args.reject_reasoning_effort && request.get("reasoning_effort").is_some() {
         tracing::warn!("rejecting reasoning_effort (MOCK_REJECT_REASONING_EFFORT)");
         let _ = req.respond(json_response(

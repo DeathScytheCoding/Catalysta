@@ -102,6 +102,12 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
     fn reasoning_option_rejected(&self) -> bool {
         false
     }
+
+    /// Whether the endpoint rejected the thinking switch
+    /// (`chat_template_kwargs`), so the caller should stop sending it (D-035).
+    fn thinking_option_rejected(&self) -> bool {
+        false
+    }
 }
 
 /// Options for one chat request.
@@ -115,6 +121,9 @@ pub struct ChatOptions {
     /// The reasoning effort to request (`reasoning_effort`, `PR-12`), or
     /// `None` to leave it to the server.
     pub reasoning_effort: Option<String>,
+    /// Ask the model not to think
+    /// (`chat_template_kwargs: {"enable_thinking": false}`, D-035).
+    pub disable_thinking: bool,
 }
 
 /// A provider that can be constructed from a provider profile.

@@ -9,8 +9,8 @@
 //! the guard's own estimate.
 //!
 //! Matrix: 3 window tiers × 5 seeds. Each seed is an endpoint behaviour (token
-//! skew, usage correct / over-reported / missing) and a reasoning level; every
-//! level is covered. Each run sends `SOAK_TURNS` (default 300) seeded messages,
+//! skew, usage correct / over-reported / missing) and a reasoning level or
+//! thinking off; every combination of the two settings is covered. Each run sends `SOAK_TURNS` (default 300) seeded messages,
 //! including large pastes. When the guard refuses, the run starts a new
 //! conversation, as a user would; nothing grows the window back, because
 //! truncation and folding arrive in Sprints 6–7.
@@ -167,7 +167,8 @@ struct Endpoint {
     name: &'static str,
     skew: f64,
     usage: Usage,
-    level: ReasoningLevel,
+    /// `None` is thinking off.
+    level: Option<ReasoningLevel>,
 }
 
 enum Usage {
@@ -181,31 +182,31 @@ const ENDPOINTS: &[Endpoint] = &[
         name: "same tokenizer",
         skew: 1.0,
         usage: Usage::Correct,
-        level: ReasoningLevel::Off,
+        level: None,
     },
     Endpoint {
         name: "server counts 30% more",
         skew: 1.3,
         usage: Usage::Correct,
-        level: ReasoningLevel::Low,
+        level: Some(ReasoningLevel::Low),
     },
     Endpoint {
         name: "server counts 20% fewer",
         skew: 0.8,
         usage: Usage::Correct,
-        level: ReasoningLevel::Medium,
+        level: Some(ReasoningLevel::Medium),
     },
     Endpoint {
         name: "server counts 60% more and over-reports usage",
         skew: 1.6,
         usage: Usage::OverReported(1.2),
-        level: ReasoningLevel::High,
+        level: Some(ReasoningLevel::High),
     },
     Endpoint {
         name: "no usage reported",
         skew: 1.05,
         usage: Usage::Missing,
-        level: ReasoningLevel::Medium,
+        level: Some(ReasoningLevel::Medium),
     },
 ];
 
@@ -235,7 +236,8 @@ fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
     profile.model.model_id = "soak".into();
     profile.model.context_window = Some(window);
     profile.model.max_output_tokens = Some(256);
-    profile.model.reasoning_level = endpoint.level;
+    profile.model.thinking_enabled = endpoint.level.is_some();
+    profile.model.reasoning_level = endpoint.level.unwrap_or_default();
     let budget = match pipeline::profile_budget(&profile) {
         Ok(budget) => budget,
         // For example High reasoning in an 8k window: the profile is refused

@@ -108,6 +108,7 @@ fn with_usage() -> ChatOptions {
         max_tokens: None,
         include_usage: true,
         reasoning_effort: None,
+        disable_thinking: false,
     }
 }
 
@@ -696,6 +697,7 @@ fn a_request_over_the_window_surfaces_as_context_overflow() {
         max_tokens: Some(16),
         include_usage: true,
         reasoning_effort: None,
+        disable_thinking: false,
     };
     provider
         .chat_with_options(vec![Message::user("hi")], &small, None, &mut |_| Ok(()))
@@ -725,6 +727,7 @@ fn max_tokens_counts_against_the_window() {
         max_tokens: Some(60),
         include_usage: false,
         reasoning_effort: None,
+        disable_thinking: false,
     };
     let result =
         provider.chat_with_options(vec![Message::user("hi")], &options, None, &mut |_| Ok(()));
@@ -815,6 +818,7 @@ fn rejected_reasoning_effort_falls_back_once_and_is_remembered() {
         max_tokens: None,
         include_usage: true,
         reasoning_effort: Some("high".into()),
+        disable_thinking: false,
     };
     for _ in 0..2 {
         let response = provider
@@ -853,4 +857,59 @@ fn reasoning_effort_is_sent_only_when_set() {
         )
         .unwrap();
     assert!(!provider.reasoning_option_rejected());
+}
+
+#[test]
+fn rejected_thinking_switch_falls_back_once_and_is_remembered() {
+    // D-035: a server that refuses `chat_template_kwargs` still chats.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-chat-template-kwargs"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    let options = ChatOptions {
+        max_tokens: None,
+        include_usage: true,
+        reasoning_effort: None,
+        disable_thinking: true,
+    };
+    for _ in 0..2 {
+        let response = provider
+            .chat_with_options(
+                vec![Message::user("hello")],
+                &options,
+                None,
+                &mut |_| Ok(()),
+            )
+            .expect("the provider retries without chat_template_kwargs");
+        assert_eq!(
+            response.message.content,
+            catalysta_mock::STREAM_WORDS.concat()
+        );
+        assert!(response.usage_reported, "other options are kept");
+    }
+    assert!(provider.thinking_option_rejected());
+    assert!(!provider.reasoning_option_rejected());
+}
+
+#[test]
+fn the_thinking_switch_is_sent_only_when_thinking_is_off() {
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-chat-template-kwargs"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    let thinking_on = ChatOptions {
+        reasoning_effort: Some("medium".into()),
+        ..ChatOptions::default()
+    };
+    provider
+        .chat_with_options(
+            vec![Message::user("hello")],
+            &thinking_on,
+            None,
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+    assert!(!provider.thinking_option_rejected());
 }
