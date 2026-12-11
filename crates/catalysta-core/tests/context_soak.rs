@@ -166,6 +166,8 @@ fn message(rng: &mut Rng) -> String {
 struct Endpoint {
     name: &'static str,
     skew: f64,
+    /// Fixed tokens the server adds to every request (its chat template).
+    overhead: u32,
     usage: Usage,
     /// `None` is thinking off.
     level: Option<ReasoningLevel>,
@@ -180,30 +182,35 @@ enum Usage {
 const ENDPOINTS: &[Endpoint] = &[
     Endpoint {
         name: "same tokenizer",
+        overhead: 0,
         skew: 1.0,
         usage: Usage::Correct,
         level: None,
     },
     Endpoint {
-        name: "server counts 30% more",
+        name: "server counts 30% more, +16 per request",
+        overhead: 16,
         skew: 1.3,
         usage: Usage::Correct,
         level: Some(ReasoningLevel::Low),
     },
     Endpoint {
-        name: "server counts 20% fewer",
+        name: "server counts 20% fewer, +24 per request",
+        overhead: 24,
         skew: 0.8,
         usage: Usage::Correct,
         level: Some(ReasoningLevel::Medium),
     },
     Endpoint {
         name: "server counts 60% more and over-reports usage",
+        overhead: 8,
         skew: 1.6,
         usage: Usage::OverReported(1.2),
         level: Some(ReasoningLevel::High),
     },
     Endpoint {
         name: "no usage reported",
+        overhead: 16,
         skew: 1.05,
         usage: Usage::Missing,
         level: Some(ReasoningLevel::Medium),
@@ -251,6 +258,8 @@ fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
         window.to_string(),
         "--token-skew".to_string(),
         endpoint.skew.to_string(),
+        "--prompt-overhead".to_string(),
+        endpoint.overhead.to_string(),
     ];
     match endpoint.usage {
         Usage::Correct => {}

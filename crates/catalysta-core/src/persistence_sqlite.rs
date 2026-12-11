@@ -112,6 +112,20 @@ CREATE TABLE ledger_meta (
             "ALTER TABLE token_calibration \
              ADD COLUMN thinking_option_rejected INTEGER NOT NULL DEFAULT 0;",
         ),
+        // Migration 5 (Sprint 4, D-037): calibration fits a fixed overhead as
+        // well as a multiplier. Multipliers learned the old way are biased by
+        // that overhead, so they are reset; the rejection flags are kept.
+        M::up(
+            r#"
+ALTER TABLE token_calibration ADD COLUMN overhead REAL NOT NULL DEFAULT 0;
+ALTER TABLE token_calibration ADD COLUMN fit_w REAL NOT NULL DEFAULT 0;
+ALTER TABLE token_calibration ADD COLUMN fit_x REAL NOT NULL DEFAULT 0;
+ALTER TABLE token_calibration ADD COLUMN fit_y REAL NOT NULL DEFAULT 0;
+ALTER TABLE token_calibration ADD COLUMN fit_xx REAL NOT NULL DEFAULT 0;
+ALTER TABLE token_calibration ADD COLUMN fit_xy REAL NOT NULL DEFAULT 0;
+UPDATE token_calibration SET factor = 1.0, samples = 0;
+"#,
+        ),
     ])
 }
 

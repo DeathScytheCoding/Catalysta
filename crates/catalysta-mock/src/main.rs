@@ -36,6 +36,9 @@
 //!   `max_tokens` exceed the window.
 //! * `--token-skew FACTOR` / `MOCK_TOKEN_SKEW` — scale the mock's true prompt
 //!   count, imitating a server whose tokenizer differs from the app's.
+//! * `--prompt-overhead TOKENS` / `MOCK_PROMPT_OVERHEAD` — add a fixed number
+//!   of tokens to every request's true prompt count, as a server's chat
+//!   template or preamble does.
 //! * `--usage-factor FACTOR` / `MOCK_USAGE_FACTOR` — report `prompt_tokens` as
 //!   the true count times this factor (wrong usage reporting).
 //! * `--no-usage` / `MOCK_NO_USAGE=1` — never report usage, even when asked.
@@ -91,6 +94,8 @@ struct Args {
     context_window: Option<u32>,
     /// Multiplier on the true prompt count.
     token_skew: f64,
+    /// Fixed tokens added to every request's true prompt count.
+    prompt_overhead: u32,
     /// Multiplier from the true count to the reported `prompt_tokens`.
     usage_factor: f64,
     /// Never report usage.
@@ -121,6 +126,7 @@ fn parse_args() -> Args {
         tool_calls: false,
         context_window: None,
         token_skew: 1.0,
+        prompt_overhead: 0,
         usage_factor: 1.0,
         no_usage: false,
         reject_stream_options: false,
@@ -169,6 +175,9 @@ fn parse_args() -> Args {
                 args.context_window = Some(parse_or_exit(iter.next(), "--context-window"))
             }
             "--token-skew" => args.token_skew = parse_or_exit(iter.next(), "--token-skew"),
+            "--prompt-overhead" => {
+                args.prompt_overhead = parse_or_exit(iter.next(), "--prompt-overhead")
+            }
             "--usage-factor" => args.usage_factor = parse_or_exit(iter.next(), "--usage-factor"),
             "--retry-after" => {
                 let value = iter.next().unwrap_or_default();
@@ -178,7 +187,7 @@ fn parse_args() -> Args {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--context-window N] [--token-skew F] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--context-window N] [--token-skew F] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs]");
                 std::process::exit(0);
             }
             other => {
@@ -225,6 +234,9 @@ fn parse_args() -> Args {
     }
     if let Ok(value) = env::var("MOCK_TOKEN_SKEW") {
         args.token_skew = parse_or_exit(Some(value), "MOCK_TOKEN_SKEW");
+    }
+    if let Ok(value) = env::var("MOCK_PROMPT_OVERHEAD") {
+        args.prompt_overhead = parse_or_exit(Some(value), "MOCK_PROMPT_OVERHEAD");
     }
     if let Ok(value) = env::var("MOCK_USAGE_FACTOR") {
         args.usage_factor = parse_or_exit(Some(value), "MOCK_USAGE_FACTOR");
@@ -430,7 +442,8 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         .and_then(|m| m.as_array())
         .cloned()
         .unwrap_or_default();
-    let true_prompt = count_prompt_tokens(&messages, args.token_skew);
+    let true_prompt =
+        count_prompt_tokens(&messages, args.token_skew).saturating_add(args.prompt_overhead);
     let max_tokens = request
         .get("max_tokens")
         .and_then(|m| m.as_u64())

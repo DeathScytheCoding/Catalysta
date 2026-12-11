@@ -42,7 +42,7 @@ authorized by the PO with the plan's decisions S4-Q1–Q6 approved (D-029). Plan
   reasoning dropped after its turn by a recorded operation), `estimate.rs` (`cl100k_base` + 4/message +
   3/request), `budget.rs` (`InputBudget = (W − R) × (1 − M)`, `M` = the profile's "Context safety margin before
   compaction" slider, default 10%, D-032; reasoning allowances), `calibration.rs`
-  (per-profile factor; until the first usage report, estimates are raised by the profile's
+  (per-profile `factor × raw + overhead` fit, D-037; until the first usage report, estimates are raised by the profile's
   "Token estimate allowance before calibration" slider, default 25%, D-031), `pipeline.rs` (`run_turn`: queue → guard →
   provider → ledger; the only chat path).
 - `crates/catalysta-core/src/credentials.rs`: `KeyringCredentialStore` (Windows Credential Manager),

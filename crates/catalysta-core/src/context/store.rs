@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::calibration::{Calibration, CalibrationStore};
+use super::calibration::{Calibration, CalibrationStore, FitSums};
 use super::{
     content_hash, new_id, ContextOperation, Conversation, ItemKind, LedgerItem, NewItem,
     OperationKind, Provenance,
@@ -410,7 +410,8 @@ impl CalibrationStore for SqliteLedgerStore {
             .conn()
             .query_row(
                 "SELECT factor, samples, no_usage_responses, usage_option_rejected,
-                        reasoning_option_rejected, thinking_option_rejected
+                        reasoning_option_rejected, thinking_option_rejected,
+                        overhead, fit_w, fit_x, fit_y, fit_xx, fit_xy
                  FROM token_calibration WHERE profile_id = ?1",
                 params![profile_id],
                 |row| {
@@ -421,6 +422,14 @@ impl CalibrationStore for SqliteLedgerStore {
                         usage_option_rejected: row.get::<_, i64>(3)? != 0,
                         reasoning_option_rejected: row.get::<_, i64>(4)? != 0,
                         thinking_option_rejected: row.get::<_, i64>(5)? != 0,
+                        overhead: row.get(6)?,
+                        fit: FitSums {
+                            w: row.get(7)?,
+                            x: row.get(8)?,
+                            y: row.get(9)?,
+                            xx: row.get(10)?,
+                            xy: row.get(11)?,
+                        },
                     })
                 },
             )
@@ -432,15 +441,22 @@ impl CalibrationStore for SqliteLedgerStore {
         self.conn().execute(
             "INSERT INTO token_calibration
                 (profile_id, factor, samples, no_usage_responses, usage_option_rejected,
-                 reasoning_option_rejected, thinking_option_rejected)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 reasoning_option_rejected, thinking_option_rejected,
+                 overhead, fit_w, fit_x, fit_y, fit_xx, fit_xy)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(profile_id) DO UPDATE SET
                 factor = excluded.factor,
                 samples = excluded.samples,
                 no_usage_responses = excluded.no_usage_responses,
                 usage_option_rejected = excluded.usage_option_rejected,
                 reasoning_option_rejected = excluded.reasoning_option_rejected,
-                thinking_option_rejected = excluded.thinking_option_rejected",
+                thinking_option_rejected = excluded.thinking_option_rejected,
+                overhead = excluded.overhead,
+                fit_w = excluded.fit_w,
+                fit_x = excluded.fit_x,
+                fit_y = excluded.fit_y,
+                fit_xx = excluded.fit_xx,
+                fit_xy = excluded.fit_xy",
             params![
                 profile_id,
                 calibration.factor,
@@ -448,7 +464,13 @@ impl CalibrationStore for SqliteLedgerStore {
                 calibration.no_usage_responses,
                 calibration.usage_option_rejected as i64,
                 calibration.reasoning_option_rejected as i64,
-                calibration.thinking_option_rejected as i64
+                calibration.thinking_option_rejected as i64,
+                calibration.overhead,
+                calibration.fit.w,
+                calibration.fit.x,
+                calibration.fit.y,
+                calibration.fit.xx,
+                calibration.fit.xy
             ],
         )?;
         Ok(())
@@ -752,17 +774,41 @@ mod tests {
     }
 
     #[test]
+    fn migration_5_resets_old_calibration_but_keeps_rejections() {
+        let path = temp_db("migration5");
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            crate::persistence_sqlite::migrations()
+                .to_version(&mut conn, 4)
+                .unwrap();
+            conn.execute(
+                "INSERT INTO token_calibration VALUES ('p', 2.18, 6, 0, 1, 0, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let store = SqliteLedgerStore::open(&path).unwrap();
+        let calibration = store.load_calibration("p").unwrap();
+        assert!(!calibration.is_calibrated());
+        assert_eq!(calibration.factor, 1.0);
+        assert!(calibration.usage_option_rejected);
+        assert!(calibration.thinking_option_rejected);
+    }
+
+    #[test]
     fn calibration_round_trips() {
         let store = SqliteLedgerStore::open(&temp_db("calibration")).unwrap();
         assert_eq!(store.load_calibration("p").unwrap(), Calibration::default());
-        let calibration = Calibration {
-            factor: 1.25,
-            samples: 3,
-            no_usage_responses: 1,
+        let mut calibration = Calibration {
             usage_option_rejected: true,
             reasoning_option_rejected: true,
             thinking_option_rejected: true,
+            no_usage_responses: 1,
+            ..Calibration::default()
         };
+        for (raw, reported) in [(10, 30), (200, 300), (900, 1_200)] {
+            calibration.observe(raw, Some(reported));
+        }
         store.save_calibration("p", &calibration).unwrap();
         assert_eq!(store.load_calibration("p").unwrap(), calibration);
     }

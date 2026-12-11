@@ -1,9 +1,15 @@
 //! Per-profile token calibration (`CX-8`, `PR-10`, `PR-11`).
 //!
-//! The raw estimate is scaled by a factor learned from the `prompt_tokens` the
-//! endpoint reports: the first report sets it, later reports move it by an
-//! exponentially weighted average. Responses without usage are counted and
-//! leave the factor alone.
+//! The endpoint's prompt count is modelled as `factor × raw + overhead`: a
+//! multiplier for the tokenizer difference plus a fixed per-request overhead
+//! (the server's chat template, any preamble it adds). A single multiplier, as
+//! first shipped, was learned mostly from short prompts where the fixed part
+//! dominates and then overestimated longer ones by ~40% on a live server
+//! (D-037). Both numbers come from a weighted least-squares fit over recent
+//! reports, where older reports count less ([`DECAY`]). Until reports span
+//! enough prompt sizes to separate the two ([`MIN_SPREAD_TOKENS`]), the
+//! multiplier alone is used, which overestimates longer prompts (the safe
+//! direction). Responses without usage are counted and change nothing.
 //!
 //! Until the first report, estimates are raised by the profile's
 //! *uncalibrated allowance* (`ModelConfig::uncalibrated_margin_percent`,
@@ -20,19 +26,50 @@ use serde::{Deserialize, Serialize};
 /// been reported (D-030, D-031). Each profile can change it.
 pub const DEFAULT_UNCALIBRATED_MARGIN_PERCENT: u32 = 25;
 
-/// Weight of each new report in the moving average.
-pub const ALPHA: f64 = 0.3;
+/// How much each earlier report still counts when a new one arrives.
+pub const DECAY: f64 = 0.8;
+
+/// The spread of prompt sizes (weighted standard deviation, in raw tokens)
+/// needed before the overhead is fitted separately from the multiplier.
+pub const MIN_SPREAD_TOKENS: f64 = 16.0;
 
 /// A report this far below the calibrated estimate suggests the server is
 /// truncating the prompt (`PR-11`).
 pub const TRUNCATION_THRESHOLD: f64 = 0.85;
 
+/// ... and it must also be at least this many tokens below: a server only
+/// truncates long prompts, and on short ones a few tokens of estimation error
+/// are already more than 15% (D-037).
+pub const MIN_TRUNCATION_GAP_TOKENS: u32 = 256;
+
 /// Reports needed before truncation is suspected, so an uncalibrated first
 /// guess cannot raise a false alarm.
 pub const MIN_SAMPLES_FOR_TRUNCATION_CHECK: u32 = 3;
 
-/// Ratios outside this range are clamped (a corrupt report must not run away).
-const RATIO_BOUNDS: (f64, f64) = (0.25, 4.0);
+/// Multipliers outside this range are clamped (a corrupt report must not run
+/// away).
+const FACTOR_BOUNDS: (f64, f64) = (0.25, 4.0);
+
+/// Decayed sums of recent `(raw, reported)` pairs, for the least-squares fit.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FitSums {
+    pub w: f64,
+    pub x: f64,
+    pub y: f64,
+    pub xx: f64,
+    pub xy: f64,
+}
+
+impl FitSums {
+    fn add(&mut self, x: f64, y: f64) {
+        self.w = self.w * DECAY + 1.0;
+        self.x = self.x * DECAY + x;
+        self.y = self.y * DECAY + y;
+        self.xx = self.xx * DECAY + x * x;
+        self.xy = self.xy * DECAY + x * y;
+    }
+}
 
 /// What has been learned about one profile's token counts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -40,7 +77,13 @@ const RATIO_BOUNDS: (f64, f64) = (0.25, 4.0);
 pub struct Calibration {
     /// Multiplier from the raw estimate to the endpoint's count.
     pub factor: f64,
-    /// Usage reports folded into `factor`.
+    /// Fixed tokens the endpoint adds to every request.
+    #[serde(default)]
+    pub overhead: f64,
+    /// The recent reports the two numbers are fitted from.
+    #[serde(default)]
+    pub fit: FitSums,
+    /// Usage reports folded in.
     pub samples: u32,
     /// Responses that carried no usage.
     pub no_usage_responses: u32,
@@ -58,6 +101,8 @@ impl Default for Calibration {
     fn default() -> Self {
         Self {
             factor: 1.0,
+            overhead: 0.0,
+            fit: FitSums::default(),
             samples: 0,
             no_usage_responses: 0,
             usage_option_rejected: false,
@@ -70,7 +115,7 @@ impl Default for Calibration {
 /// What a response's usage told us.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UsageObservation {
-    /// The report was folded into the factor.
+    /// The report was folded into the fit.
     Recorded { reported: u32, raw_estimate: u32 },
     /// The response carried no usage.
     NoUsage,
@@ -84,16 +129,16 @@ impl Calibration {
         self.samples > 0
     }
 
-    /// The estimate the guard uses for a raw estimate, rounded up: scaled by
-    /// the learned factor once calibrated, otherwise raised by
-    /// `uncalibrated_margin_percent`.
+    /// The estimate the guard uses for a raw estimate, rounded up: the fitted
+    /// `factor × raw + overhead` once calibrated, otherwise the raw estimate
+    /// raised by `uncalibrated_margin_percent`.
     pub fn apply(&self, raw: u32, uncalibrated_margin_percent: u32) -> u32 {
-        let factor = if self.is_calibrated() {
-            self.factor
+        let estimate = if self.is_calibrated() {
+            f64::from(raw) * self.factor + self.overhead
         } else {
-            1.0 + f64::from(uncalibrated_margin_percent) / 100.0
+            f64::from(raw) * (1.0 + f64::from(uncalibrated_margin_percent) / 100.0)
         };
-        (f64::from(raw) * factor).ceil() as u32
+        estimate.ceil().max(0.0) as u32
     }
 
     /// Fold one response's usage into the calibration.
@@ -110,25 +155,54 @@ impl Calibration {
         let estimated = self.apply(raw_estimate, 0);
         if self.samples >= MIN_SAMPLES_FOR_TRUNCATION_CHECK
             && f64::from(reported) < f64::from(estimated) * TRUNCATION_THRESHOLD
+            && estimated.saturating_sub(reported) >= MIN_TRUNCATION_GAP_TOKENS
         {
-            // An outlier: do not let a truncating server drag the factor down.
+            // An outlier: do not let a truncating server drag the fit down.
             return UsageObservation::SuspectedTruncation {
                 reported,
                 estimated,
             };
         }
-        let ratio = (f64::from(reported) / f64::from(raw_estimate.max(1)))
-            .clamp(RATIO_BOUNDS.0, RATIO_BOUNDS.1);
-        self.factor = if self.samples == 0 {
-            ratio
-        } else {
-            self.factor * (1.0 - ALPHA) + ratio * ALPHA
-        };
+        let x = f64::from(raw_estimate.max(1));
+        let y = f64::from(reported);
+        self.fit.add(x, y);
         self.samples += 1;
+        self.refit(x, y);
         UsageObservation::Recorded {
             reported,
             raw_estimate,
         }
+    }
+
+    /// Recompute `factor` and `overhead` from the decayed sums.
+    fn refit(&mut self, last_x: f64, last_y: f64) {
+        let fit = &self.fit;
+        let mean_x = fit.x / fit.w;
+        let mean_y = fit.y / fit.w;
+        let variance = (fit.xx / fit.w - mean_x * mean_x).max(0.0);
+        if self.samples == 1 {
+            // One report: all of it is put down to the multiplier.
+            self.factor = (last_y / last_x).clamp(FACTOR_BOUNDS.0, FACTOR_BOUNDS.1);
+            self.overhead = 0.0;
+            return;
+        }
+        if variance.sqrt() >= MIN_SPREAD_TOKENS {
+            let covariance = fit.xy / fit.w - mean_x * mean_y;
+            let slope = covariance / variance;
+            let intercept = mean_y - slope * mean_x;
+            if intercept >= 0.0 && slope >= FACTOR_BOUNDS.0 && slope <= FACTOR_BOUNDS.1 {
+                self.factor = slope;
+                self.overhead = intercept;
+                return;
+            }
+            // A negative overhead or a runaway slope: fit through the origin.
+            self.factor = (fit.xy / fit.xx).clamp(FACTOR_BOUNDS.0, FACTOR_BOUNDS.1);
+            self.overhead = 0.0;
+            return;
+        }
+        // Prompts of similar size cannot separate the two: keep the multiplier
+        // and let the overhead absorb the difference at this size.
+        self.overhead = (mean_y - self.factor * mean_x).max(0.0);
     }
 }
 
@@ -157,13 +231,84 @@ mod tests {
     }
 
     #[test]
-    fn first_report_sets_the_factor_and_later_ones_average() {
+    fn a_fixed_overhead_is_learned_separately_from_the_multiplier() {
+        // The live-server case behind D-037: short prompts where the server's
+        // fixed template overhead dominates. A single multiplier learned 2.18
+        // here and overestimated the 100-token prompt as 218 against 157.
         let mut calibration = Calibration::default();
-        calibration.observe(100, Some(120));
-        assert!((calibration.factor - 1.2).abs() < 1e-9);
-        calibration.observe(100, Some(140));
-        assert!((calibration.factor - (1.2 * 0.7 + 1.4 * 0.3)).abs() < 1e-9);
-        assert_eq!(calibration.samples, 2);
+        let mut warnings = 0;
+        for (raw, reported) in [(9, 25), (37, 86), (65, 118), (100, 157)] {
+            if matches!(
+                calibration.observe(raw, Some(reported)),
+                UsageObservation::SuspectedTruncation { .. }
+            ) {
+                warnings += 1;
+            }
+        }
+        assert_eq!(warnings, 0, "no false truncation warning");
+        assert!(
+            calibration.overhead > 5.0,
+            "overhead {}",
+            calibration.overhead
+        );
+        let estimate = f64::from(calibration.apply(100, 25));
+        assert!(
+            (estimate - 157.0).abs() / 157.0 < 0.10,
+            "estimate {estimate} for 157"
+        );
+    }
+
+    #[test]
+    fn an_exact_linear_server_is_recovered() {
+        let mut calibration = Calibration::default();
+        for raw in [20u32, 400, 60, 2_000, 150, 900, 5_000, 300] {
+            calibration.observe(raw, Some(raw * 13 / 10 + 40));
+        }
+        assert!(
+            (calibration.factor - 1.3).abs() < 0.01,
+            "{}",
+            calibration.factor
+        );
+        assert!(
+            (calibration.overhead - 40.0).abs() < 3.0,
+            "{}",
+            calibration.overhead
+        );
+    }
+
+    #[test]
+    fn similar_prompt_sizes_keep_the_first_multiplier() {
+        let mut calibration = Calibration::default();
+        for _ in 0..5 {
+            calibration.observe(100, Some(150));
+        }
+        assert_eq!(calibration.apply(100, 25), 150);
+        assert!((calibration.factor - 1.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn calibration_round_trips_through_json() {
+        let mut calibration = Calibration::default();
+        calibration.observe(50, Some(80));
+        calibration.observe(500, Some(700));
+        let json = serde_json::to_string(&calibration).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Calibration>(&json).unwrap(),
+            calibration
+        );
+    }
+
+    #[test]
+    fn small_shortfalls_are_not_called_truncation() {
+        let mut calibration = Calibration::default();
+        for _ in 0..3 {
+            calibration.observe(100, Some(200));
+        }
+        // 30% low but only 60 tokens: estimation noise, not truncation.
+        assert!(matches!(
+            calibration.observe(100, Some(140)),
+            UsageObservation::Recorded { .. }
+        ));
     }
 
     #[test]
@@ -201,6 +346,7 @@ mod tests {
             }
         ));
         assert!((calibration.factor - 1.0).abs() < 1e-9);
+        assert_eq!(calibration.samples, 3, "the outlier was not learned");
     }
 
     #[test]
