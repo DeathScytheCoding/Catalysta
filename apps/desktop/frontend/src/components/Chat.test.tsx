@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import Chat from './Chat';
 import type { Profile } from './Chat';
+import { createEmptyProfile } from '../settings';
 
 const listProfilesMock = vi.fn();
 const loadAppSettingsMock = vi.fn();
@@ -11,6 +12,7 @@ const cancelChatMock = vi.fn();
 const listConversationsMock = vi.fn();
 const createConversationMock = vi.fn();
 const getContextUsageMock = vi.fn();
+const saveProfileMock = vi.fn();
 
 // Module mock of the settings API so the chat component can be exercised in
 // jsdom without a Tauri backend. Pure helpers (`messagesFromItems`) stay real.
@@ -26,6 +28,7 @@ vi.mock('../settings', async () => {
     listConversations: (...args: unknown[]) => listConversationsMock(...args),
     createConversation: (...args: unknown[]) => createConversationMock(...args),
     getContextUsage: (...args: unknown[]) => getContextUsageMock(...args),
+    saveProfile: (...args: unknown[]) => saveProfileMock(...args),
   };
 });
 
@@ -57,11 +60,14 @@ vi.mock('@tauri-apps/api/event', () => ({
   },
 }));
 
-const profile = (id: string): Profile => ({
-  id,
-  name: `Profile ${id}`,
-  model: { modelId: 'gpt-4o', contextWindow: 1000 },
-});
+const profile = (id: string): Profile => {
+  const base = createEmptyProfile(id);
+  return {
+    ...base,
+    name: `Profile ${id}`,
+    model: { ...base.model, modelId: 'gpt-4o', contextWindow: 1000 },
+  };
+};
 
 describe('Chat', () => {
   beforeEach(() => {
@@ -74,6 +80,8 @@ describe('Chat', () => {
     listConversationsMock.mockReset();
     createConversationMock.mockReset();
     getContextUsageMock.mockReset();
+    saveProfileMock.mockReset();
+    saveProfileMock.mockResolvedValue(undefined);
 
     listProfilesMock.mockResolvedValue([profile('p1')]);
     loadAppSettingsMock.mockResolvedValue({ selectedProviderId: 'p1' });
@@ -363,6 +371,34 @@ describe('Chat', () => {
 
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  });
+
+  it('changes the reasoning level from the chat page', async () => {
+    render(<Chat />);
+    const select = await screen.findByLabelText('reasoning level');
+    await waitFor(() => expect(select).toHaveValue('medium'));
+    getContextUsageMock.mockResolvedValue({ estimate: 120, inputBudget: 800, window: 2048 });
+
+    fireEvent.change(select, { target: { value: 'high' } });
+
+    await waitFor(() => expect(saveProfileMock).toHaveBeenCalledTimes(1));
+    const [saved] = saveProfileMock.mock.calls[0] as [Profile];
+    expect(saved.id).toBe('p1');
+    expect(saved.model.reasoningLevel).toBe('high');
+    expect(saved.model.modelId).toBe('gpt-4o');
+    // The budget changed, so the meter is refreshed.
+    await waitFor(() => expect(screen.getByText(/~120 of 800 input tokens/)).toBeInTheDocument());
+    expect(select).toHaveValue('high');
+  });
+
+  it('restores the reasoning level if saving fails', async () => {
+    saveProfileMock.mockRejectedValue(new Error('disk full'));
+    render(<Chat />);
+    const select = await screen.findByLabelText('reasoning level');
+    await waitFor(() => expect(select).toHaveValue('medium'));
+    fireEvent.change(select, { target: { value: 'off' } });
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('disk full'));
+    expect(select).toHaveValue('medium');
   });
 
   it('shows endpoint warnings', async () => {

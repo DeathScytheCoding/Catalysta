@@ -53,6 +53,14 @@ export const DEFAULT_UNCALIBRATED_MARGIN_PERCENT = 25;
 /** How much the model may reason; sets the reasoning share of the reply reserve. */
 export type ReasoningLevel = 'off' | 'low' | 'medium' | 'high';
 
+/** The reasoning levels with the tokens each reserves (mirrors `budget.rs`). */
+export const REASONING_LEVELS: { value: ReasoningLevel; label: string; tokens: number }[] = [
+  { value: 'off', label: 'Off', tokens: 0 },
+  { value: 'low', label: 'Low', tokens: 512 },
+  { value: 'medium', label: 'Medium', tokens: 2048 },
+  { value: 'high', label: 'High', tokens: 8192 },
+];
+
 /** Everything needed to connect to an OpenAI-compatible endpoint. */
 export interface ProviderProfile {
   id: string;

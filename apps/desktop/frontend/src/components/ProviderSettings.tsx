@@ -7,7 +7,6 @@ import {
   DEFAULT_SAFETY_MARGIN_PERCENT,
   DEFAULT_UNCALIBRATED_MARGIN_PERCENT,
   ProviderProfile,
-  ReasoningLevel,
   createEmptyProfile,
   deleteProfile,
   listProfiles,
@@ -367,13 +366,6 @@ function PercentSlider({
   );
 }
 
-const REASONING_LEVELS: { value: ReasoningLevel; label: string }[] = [
-  { value: 'off', label: 'Off (no reasoning allowance)' },
-  { value: 'low', label: 'Low (512 tokens reserved)' },
-  { value: 'medium', label: 'Medium (2,048 tokens reserved)' },
-  { value: 'high', label: 'High (8,192 tokens reserved)' },
-];
-
 function ProfileEditor({
   profile,
   saving,
@@ -491,6 +483,10 @@ function ProfileEditor({
             onUpdateModel({ requestTimeoutMs: Number.isNaN(raw) ? 0 : raw });
           }}
         />
+        <span className="field__hint">
+          For chat, the longest wait for the reply to start or for the next part of it to arrive. A
+          reply can take as long as it needs while it keeps streaming.
+        </span>
       </div>
 
       <div className="field">
@@ -524,26 +520,6 @@ function ProfileEditor({
             onUpdateModel({ maxOutputTokens: raw === '' ? null : Number(raw) });
           }}
         />
-      </div>
-
-      <div className="field">
-        <label htmlFor="profile-reasoning">Reasoning level</label>
-        <select
-          id="profile-reasoning"
-          aria-label="reasoning level"
-          value={profile.model.reasoningLevel ?? 'medium'}
-          onChange={(e) => onUpdateModel({ reasoningLevel: e.target.value as ReasoningLevel })}
-        >
-          {REASONING_LEVELS.map((level) => (
-            <option key={level.value} value={level.value}>
-              {level.label}
-            </option>
-          ))}
-        </select>
-        <span className="field__hint">
-          Tokens kept free for the model&apos;s thinking. Catalysta never sends a request that would
-          not fit the context window with this much room left for the reply.
-        </span>
       </div>
 
       <PercentSlider

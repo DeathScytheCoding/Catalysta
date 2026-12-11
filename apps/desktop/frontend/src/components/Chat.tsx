@@ -47,15 +47,15 @@ import {
   listProfiles,
   loadAppSettings,
   messagesFromItems,
+  type ProviderProfile,
+  REASONING_LEVELS,
+  type ReasoningLevel,
   resumeChat,
+  saveProfile,
   sendChat,
 } from '../settings';
 
-export interface Profile {
-  id: string;
-  name: string;
-  model: { modelId: string; contextWindow: number | null };
-}
+export type Profile = ProviderProfile;
 
 type ChatStatus = 'idle' | 'streaming' | 'error' | 'cancelled';
 
@@ -469,6 +469,32 @@ function Chat(): JSX.Element {
     };
   }, [selectedProfileId, conversationId]);
 
+  // The reasoning level lives on the provider profile (it sets the reply reserve
+  // in the budget, PR-12); the chat page edits it in place.
+  const onReasoningChange = useCallback(
+    async (level: ReasoningLevel) => {
+      const current = profiles.find((p) => p.id === selectedProfileId);
+      if (!current) {
+        return;
+      }
+      const updated: ProviderProfile = {
+        ...current,
+        model: { ...current.model, reasoningLevel: level },
+      };
+      setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      try {
+        await saveProfile(updated);
+        if (conversationId) {
+          setContext(await getContextUsage(updated.id, conversationId));
+        }
+      } catch (err) {
+        setProfiles((prev) => prev.map((p) => (p.id === current.id ? current : p)));
+        setError(String(err instanceof Error ? err.message : err));
+      }
+    },
+    [profiles, selectedProfileId, conversationId],
+  );
+
   const onNewConversation = useCallback(async () => {
     try {
       const created = await createConversation('Conversation');
@@ -503,6 +529,7 @@ function Chat(): JSX.Element {
     }
   }, []);
 
+  const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? null;
   const usagePercent =
     context && context.inputBudget && context.inputBudget > 0
       ? Math.min(100, (context.estimate / context.inputBudget) * 100)
@@ -525,6 +552,22 @@ function Chat(): JSX.Element {
             {profiles.map((profile) => (
               <option key={profile.id} value={profile.id}>
                 {profile.name || profile.model.modelId}
+              </option>
+            ))}
+          </select>
+          <label htmlFor="chat-reasoning">Reasoning</label>
+          <select
+            id="chat-reasoning"
+            aria-label="reasoning level"
+            value={selectedProfile?.model.reasoningLevel ?? 'medium'}
+            onChange={(e) => void onReasoningChange(e.target.value as ReasoningLevel)}
+            disabled={status === 'streaming' || !selectedProfile}
+            title="Tokens kept free in the context window for the model's thinking"
+          >
+            {REASONING_LEVELS.map((level) => (
+              <option key={level.value} value={level.value}>
+                {level.label}
+                {level.tokens > 0 ? ` (${level.tokens.toLocaleString('en-US')} tokens)` : ''}
               </option>
             ))}
           </select>
