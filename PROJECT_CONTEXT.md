@@ -1,6 +1,6 @@
 # Catalysta — Project Context
 
-> Last updated: 2026-12-09 21:55 UTC / 2026-12-09 16:55 America/Indianapolis (UTC-5).
+> Last updated: 2026-12-11 (Sprint 5 planning; America/Indianapolis, UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
 > exact build/test commands, and what hurt while working here.
 
@@ -8,7 +8,7 @@
 
 A **Windows-first, local-first AI coding environment**. Architecture separates a UI-agnostic
 **Rust core** (owns all state/business logic) from a **pure view** (React frontend). Every model
-request passes through a preflight guard (planned; Sprint 4).
+request passes through a preflight guard (`context::pipeline::run_turn`, since Sprint 4).
 
 **MVP scope (rescoped 2026-12-09, spec v3.0):** (1) chat with tool calling, built on the Sprint 3
 streaming chat and request queue; (2) an integrated IDE surface on an *embedded* editor component
@@ -31,9 +31,31 @@ scrum-style Backlog/Sprint/Task views over project memory.
 
 **Phase 1 = streaming chat** (Sprint 3) is Done and merged to `main` (PR 4, 2026-12-10).
 
-**Sprint 4 (Context core I: PB-011, PB-012, PB-042) is implemented on `feature/sprint-4`** (2026-12-10),
-authorized by the PO with the plan's decisions S4-Q1–Q6 approved (D-029). Plan and status:
-[`plans/sprint-4.md`](plans/sprint-4.md). Sprint 5 needs explicit authorization (`CLAUDE.md`).
+**Sprint 4 (Context core I: PB-011, PB-012, PB-042) is Done**: merged to `main` through PR 5 on 2026-12-11
+after the review fixes (D-038 to D-040). Plan and review: [`plans/sprint-4.md`](plans/sprint-4.md).
+
+**Sprint 5 (Tool loop and EXP-1 harness: PB-015, PB-024, PB-043, PB-055; 34 points) is planned, not authorized**
+(2026-12-11). Plan: [`plans/sprint-5.md`](plans/sprint-5.md), on branch `sprint/sprint-5`. Implementation needs
+the PO's explicit authorization (`CLAUDE.md`) and answers to decisions S5-Q1–Q10.
+
+### Sprint 5 at a glance (proposed; nothing built yet)
+
+- **Goal:** a headless agent loop with confined, capped, cancellable tools that calls `run_turn` for every model
+  request, plus an experiment runner that executes EXP-1 Arm R end to end against the mock, and the EXP-1 subjects,
+  so the Arm R pilot (PB-054) starts on the model server at the start of Sprint 6.
+- **Core (proposed):** `tools/` (`Tool` trait, `ToolRegistry`, `TL-2` file/search/edit/run tools and read-only
+  `git_status`/`git_diff`, `PI-6` path confinement, ingestion caps with a SQLite blob store in migration 6, execution
+  lifecycle) and `agent::run_loop` (`PM-7` limits, recorded stop reasons).
+- **New crate (proposed, S5-Q8):** `crates/catalysta-exp`: run plans, disposable working copies without
+  `experiments/`, experiment-only auto-approve, hidden-suite scoring, metrics M1–M13 export. Never linked into the app.
+- **Mock (proposed):** `--script <file>` for deterministic tool-calling transcripts.
+- **Subjects (proposed, S5-Q9):** `experiments/exp-1/` (W1 tasks measured on Catalysta's own repo first; ≥ 2 W2 app
+  prompts with hidden suites; needles). Frozen later by the pilot, not in Sprint 5.
+- **Key open decisions:** split PB-015 into PB-015 (8) + PB-057 (5); move `CX-5`(a) ingestion caps from PB-020 to
+  PB-015 (every arm shares them); `run_command` as a plain child process with Job Object tree kill (PTY stays in
+  PB-018); new deps `ignore`, `regex` (direct), `windows-sys` features.
+- **Carried over from Sprint 4 (S5-00):** launch the app against a real Sprint 3 database; live-server check of
+  usage reporting and the guard on Polystrata.
 
 ### Sprint 4 at a glance (where things live)
 
@@ -232,8 +254,11 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 4 is implemented on `feature/sprint-4` (2026-12-10) and its review findings are fixed
-(2026-12-11, D-038 to D-040); next is the PR.** Gates on
+**Sprint 5 is planned on `sprint/sprint-5` (2026-12-11) and waits for PO authorization.** Next: the PO
+authorizes Sprint 5 and answers S5-Q1–Q10 in [`plans/sprint-5.md`](plans/sprint-5.md); record the answers as a
+decision (D-041) and update the plan before any code. Then start with S5-00 (Sprint 4 carry-over checks) and S5-01.
+
+*Sprint 4 (merged 2026-12-11, PR 5):* gates on
 that date: fmt and clippy clean; 127 core unit + 21 provider-contract + 1 soak + 12 mock Rust tests;
 frontend typecheck/lint/format/build green with 23 tests. After the review fixes (2026-12-11): 150 core
 unit + 29 provider-contract + 1 soak + 13 mock Rust tests and 41 frontend tests, all green. Not yet done: launching the desktop app
@@ -263,7 +288,8 @@ model (Tiel Coder 35B-A3B) with Arm R at 128k as the reference; DCG = destructiv
 Git CLI with no mutating model tools; memory in SQLite only; three modes; D-020–D-024 accepted. **No PO
 decisions are open.** Backlog total 259 points (PB-055 added).
 
-**Do NOT:** start Sprint 5 work without authorization; implement orchestration, subagents, the knowledge
+**Do NOT:** start Sprint 5 implementation before the PO authorizes it (planning docs are done); expose the tool
+loop through Tauri or the chat page before PB-016; let experiment auto-approve exist outside `catalysta-exp`; implement orchestration, subagents, the knowledge
 base, or scrum views (all deferred); build a chat path that bypasses `context::pipeline::run_turn` (the
 queue and the preflight guard); store an API key anywhere but the credential store; commit to `main`.
 
@@ -272,4 +298,5 @@ queue and the preflight guard); store an API key anywhere but the credential sto
 
 ## Git Status
 
-Branch `feature/sprint-4` (from `main` after PR 4 merged). Sprint 4 work is committed there; no PR yet.
+Branch `sprint/sprint-5` (from `main` at `b5b1a22`, after PR 5 merged Sprint 4). It holds the Sprint 5 planning
+docs only; no code. Sprint branches now use the `sprint/` prefix (earlier ones were `feature/sprint-N`).

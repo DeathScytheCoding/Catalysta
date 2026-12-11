@@ -4,7 +4,7 @@
 |---|---|
 | Branch | `feature/sprint-4` |
 | Sprint | 4 |
-| State | **Implemented 2026-12-10; in review.** Authorized and plan approved by the PO on 2026-12-10 (S4-Q1–Q6 accepted as recommended, D-029) |
+| State | **Done: merged to `main` through PR 5 on 2026-12-11** after the review fixes (D-038 to D-040). Implemented 2026-12-10. Authorized and plan approved by the PO on 2026-12-10 (S4-Q1–Q6 accepted as recommended, D-029) |
 | Sprint Goal | Every chat request is built by the core from an immutable ledger and passes a preflight guard that never sends an over-limit request; the frontend stops owning conversation state; API keys live in the OS credential store |
 | Selected PBIs | PB-011 (ledger and working-context view, 13), PB-012 (token estimation, reservation, calibration, preflight guard, 13), PB-042 (keyring, 3): **29 points**, against observed velocity of 29 (S2) and 34 (S3) |
 | Traceability | `MASTER-SPEC.md` CX-1, CX-2, CX-6, CX-8, CX-9, PR-7, PR-10, PR-11, PR-12, ARCH-2, ARCH-7, CH-4, DA-1, DA-5; AC-CX-1, AC-CX-4, AC-CX-10; K-009, K-015, K-016 |
@@ -145,6 +145,6 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 
 ## Sprint Review
 
-**Review date:** TBD
+**Review date:** 2026-12-11
 
-**Outcome:** TBD
+**Outcome:** Merged to `main` through PR 5 (`b5b1a22`) after the review findings were fixed (D-038 to D-040). Gates at merge: 150 core unit + 29 provider-contract + 1 soak + 13 mock Rust tests and 41 frontend tests, all green. **Not done in Sprint 4, carried into Sprint 5 as S5-00:** launching the desktop app against a real Sprint 3 database (the import is tested on temporary databases only) and a live-server check of usage reporting and the guard. No formal retrospective was recorded.
