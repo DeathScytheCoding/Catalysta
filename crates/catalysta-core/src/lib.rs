@@ -29,6 +29,7 @@ pub mod provider;
 pub mod request_queue;
 pub mod settings;
 pub mod streaming;
+pub mod tools;
 pub mod workspace;
 
 pub use command::Command;
