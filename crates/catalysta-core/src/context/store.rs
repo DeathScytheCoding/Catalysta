@@ -480,6 +480,28 @@ impl CalibrationStore for SqliteLedgerStore {
     }
 }
 
+impl crate::tools::blob::BlobStore for SqliteLedgerStore {
+    fn put_blob(&self, content: &str) -> Result<String> {
+        let handle = crate::tools::blob::blob_handle(content);
+        self.conn().execute(
+            "INSERT OR IGNORE INTO blobs (handle, content, created_at) VALUES (?1, ?2, ?3)",
+            params![handle, content, Event::now_ms()],
+        )?;
+        Ok(handle)
+    }
+
+    fn get_blob(&self, handle: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT content FROM blobs WHERE handle = ?1",
+                params![handle],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+}
+
 /// An in-memory ledger for tests and the soak suite.
 #[derive(Debug, Default)]
 pub struct MemoryLedgerStore {
@@ -492,6 +514,30 @@ struct MemoryState {
     items: Vec<LedgerItem>,
     operations: Vec<ContextOperation>,
     calibration: std::collections::HashMap<String, Calibration>,
+    blobs: std::collections::HashMap<String, String>,
+}
+
+impl crate::tools::blob::BlobStore for MemoryLedgerStore {
+    fn put_blob(&self, content: &str) -> Result<String> {
+        let handle = crate::tools::blob::blob_handle(content);
+        self.state
+            .lock()
+            .expect("memory ledger mutex poisoned")
+            .blobs
+            .entry(handle.clone())
+            .or_insert_with(|| content.to_string());
+        Ok(handle)
+    }
+
+    fn get_blob(&self, handle: &str) -> Result<Option<String>> {
+        Ok(self
+            .state
+            .lock()
+            .expect("memory ledger mutex poisoned")
+            .blobs
+            .get(handle)
+            .cloned())
+    }
 }
 
 impl LedgerStore for MemoryLedgerStore {

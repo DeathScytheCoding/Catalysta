@@ -12,6 +12,8 @@
 //! paths go through [`Workspace::resolve`], `PI-6`), a cancellation handle,
 //! and a deadline (`TL-5`).
 
+pub mod blob;
+pub mod cap;
 pub mod schema;
 
 use std::time::{Duration, Instant};
