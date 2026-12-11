@@ -1,0 +1,456 @@
+//! Agent loop integration tests against the scripted mock (S5-11).
+//!
+//! Each test writes a script, starts `catalysta-mock --script`, and runs
+//! `agent::run_loop` with the real OpenAI-compatible provider, an in-memory
+//! ledger, the built-in tools, and a temporary workspace. Run
+//! `cargo build --workspace` first so the mock binary is current (K-019).
+
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+
+use catalysta_core::agent::{
+    run_loop, AgentDeps, AgentEvent, Decision, Limit, ReadOnlyPolicy, RunConfig, RunLimits,
+    RunReport, StopReason, ToolPolicy,
+};
+use catalysta_core::context::pipeline::TurnDeps;
+use catalysta_core::context::{ItemKind, LedgerStore, MemoryLedgerStore};
+use catalysta_core::conversation::models::ToolCall;
+use catalysta_core::provider::openai::OpenAiCompatibleProvider;
+use catalysta_core::request_queue::{CancellationHandle, RequestQueue};
+use catalysta_core::settings::ProviderProfile;
+use catalysta_core::tools::command::Shell;
+use catalysta_core::tools::lifecycle::{ExecutionLog, ExecutionState};
+use catalysta_core::tools::{builtin_registry, ToolSpec};
+use catalysta_core::workspace::Workspace;
+
+struct Mock(Child);
+
+impl Drop for Mock {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn mock_binary() -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .unwrap()
+        .to_path_buf();
+    let target = std::env::var("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| root.join("target"));
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    target
+        .join(profile)
+        .join(format!("catalysta-mock{}", std::env::consts::EXE_SUFFIX))
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// A temporary directory removed on drop.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("catalysta-agent-{name}-{}", free_port()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn start_mock(dir: &Temp, script: serde_json::Value, extra: &[&str]) -> (Mock, String) {
+    use std::io::BufRead;
+    let script_path = dir.0.join("script.json");
+    std::fs::write(&script_path, script.to_string()).unwrap();
+    // Port 0: the mock binds a free port and prints it, so parallel tests never
+    // share a mock.
+    let mut child = Command::new(mock_binary())
+        .args(["--host", "127.0.0.1", "--port", "0", "--script"])
+        .arg(&script_path)
+        .args(extra)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn mock (run cargo build --workspace first)");
+    let stdout = child.stdout.take().unwrap();
+    let mock = Mock(child);
+    let mut reader = std::io::BufReader::new(stdout);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    // Keep draining: the mock prints more, and a closed pipe would kill it.
+    std::thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()));
+    let base_url = line
+        .trim()
+        .strip_prefix("catalysta-mock listening on ")
+        .unwrap_or_else(|| panic!("unexpected mock banner: {line}"))
+        .to_string();
+    (mock, base_url)
+}
+
+fn profile(base_url: &str, window: u32) -> ProviderProfile {
+    let mut profile = ProviderProfile::with_id("agent");
+    profile.base_url = base_url.to_string();
+    profile.model.model_id = "mock".to_string();
+    profile.model.context_window = Some(window);
+    profile.model.max_output_tokens = Some(256);
+    profile.model.thinking_enabled = false;
+    profile
+}
+
+/// Allows every tool: the experiment-style policy, test-only here.
+struct AllowAll;
+
+impl ToolPolicy for AllowAll {
+    fn decide(&self, _spec: &ToolSpec, _call: &ToolCall) -> Decision {
+        Decision::Allow
+    }
+}
+
+struct Run {
+    report: RunReport,
+    ledger: MemoryLedgerStore,
+    events: Vec<AgentEvent>,
+}
+
+fn run(
+    script: serde_json::Value,
+    limits: RunLimits,
+    window: u32,
+    policy: &dyn ToolPolicy,
+    setup: impl FnOnce(&std::path::Path),
+    cancel: CancellationHandle,
+) -> Run {
+    let dir = Temp::new("run");
+    let workspace_dir = dir.0.join("ws");
+    std::fs::create_dir_all(&workspace_dir).unwrap();
+    setup(&workspace_dir);
+    let (_mock, base_url) = start_mock(&dir, script, &[]);
+    let ledger = MemoryLedgerStore::default();
+    let queue = RequestQueue::default();
+    let profile = profile(&base_url, window);
+    let provider = OpenAiCompatibleProvider::new(profile.clone());
+    let registry = builtin_registry(Shell::platform_default());
+    let workspace = Workspace::new(&workspace_dir).unwrap();
+    let conversation = ledger.create_conversation("agent").unwrap();
+    let deps = AgentDeps {
+        turn: TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        },
+        blobs: &ledger,
+        executions: &ledger,
+        registry: &registry,
+        policy,
+        workspace: &workspace,
+    };
+    let config = RunConfig {
+        conversation_id: &conversation.id,
+        system_prompt: Some("You are a coding agent. Use the tools."),
+        prompt: "Do the task.",
+        limits,
+    };
+    let mut events = Vec::new();
+    let report = run_loop(&deps, &config, &cancel, &mut |e| events.push(e));
+    Run {
+        report,
+        ledger,
+        events,
+    }
+}
+
+fn quick_limits() -> RunLimits {
+    RunLimits {
+        max_steps: 50,
+        max_total_tokens: 10_000_000,
+        max_wall_clock: Duration::from_secs(120),
+        tool_timeout: Duration::from_secs(60),
+    }
+}
+
+#[test]
+fn a_run_reads_edits_and_completes() {
+    let script = serde_json::json!({"steps": [
+        {"content": "Reading.", "tool_calls": [{"name": "read_file", "arguments": {"path": "src/lib.rs"}}]},
+        {"content": "Fixing.", "tool_calls": [{"name": "edit_file", "arguments": {
+            "path": "src/lib.rs", "old_text": "a - b", "new_text": "a + b"}}]},
+        {"content": "Fixed the sign in add."}
+    ]});
+    let r = run(
+        script,
+        quick_limits(),
+        16_384,
+        &AllowAll,
+        |ws| {
+            std::fs::create_dir_all(ws.join("src")).unwrap();
+            std::fs::write(
+                ws.join("src/lib.rs"),
+                "pub fn add(a: i32, b: i32) -> i32 { a - b }\n",
+            )
+            .unwrap();
+        },
+        CancellationHandle::new(),
+    );
+    assert_eq!(r.report.stop, StopReason::Completed, "{:?}", r.report);
+    assert_eq!(r.report.steps, 3);
+    assert_eq!(r.report.tool_calls, 2);
+    assert_eq!(r.report.malformed_tool_calls, 0);
+    assert_eq!(r.report.final_text, "Fixed the sign in add.");
+    assert!(r.report.prompt_tokens > 0 && r.report.steps_without_usage == 0);
+
+    let items = r.ledger.items(&r.report.conversation_id).unwrap();
+    let kinds: Vec<ItemKind> = items
+        .iter()
+        .map(|i| i.kind)
+        .filter(|k| *k != ItemKind::UsageReport)
+        .collect();
+    use ItemKind::*;
+    assert_eq!(
+        kinds,
+        vec![
+            System,
+            UserMessage,
+            AssistantMessage,
+            ToolCall,
+            ToolResult,
+            AssistantMessage,
+            ToolCall,
+            ToolResult,
+            AssistantMessage
+        ]
+    );
+    let read = items.iter().find(|i| i.kind == ToolResult).unwrap();
+    assert!(read.content.contains("a - b"), "{}", read.content);
+    let transitions = r.ledger.transitions(&r.report.run_id).unwrap();
+    assert_eq!(
+        transitions
+            .iter()
+            .filter(|t| t.state == ExecutionState::Completed)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn the_step_limit_ends_the_run_with_a_reason() {
+    let step = serde_json::json!({"content": "again", "tool_calls": [{"name": "list_dir", "arguments": {}}]});
+    let script = serde_json::json!({"steps": vec![step; 10]});
+    let limits = RunLimits {
+        max_steps: 3,
+        ..quick_limits()
+    };
+    let r = run(
+        script,
+        limits,
+        16_384,
+        &AllowAll,
+        |_| {},
+        CancellationHandle::new(),
+    );
+    assert_eq!(
+        r.report.stop,
+        StopReason::LimitReached {
+            limit: Limit::Steps
+        }
+    );
+    assert_eq!(r.report.steps, 3);
+}
+
+#[test]
+fn the_token_limit_ends_the_run_with_a_reason() {
+    let step = serde_json::json!({"content": "again", "tool_calls": [{"name": "list_dir", "arguments": {}}]});
+    let script = serde_json::json!({"steps": vec![step; 10]});
+    let limits = RunLimits {
+        max_total_tokens: 1,
+        ..quick_limits()
+    };
+    let r = run(
+        script,
+        limits,
+        16_384,
+        &AllowAll,
+        |_| {},
+        CancellationHandle::new(),
+    );
+    assert_eq!(
+        r.report.stop,
+        StopReason::LimitReached {
+            limit: Limit::TotalTokens
+        }
+    );
+    assert_eq!(r.report.steps, 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn the_wall_clock_limit_bounds_a_running_tool() {
+    let script = serde_json::json!({"steps": [
+        {"content": "waiting", "tool_calls": [{"name": "run_command", "arguments": {
+            "command": "Start-Sleep -Seconds 30", "timeout_seconds": 60}}]}
+    ]});
+    let limits = RunLimits {
+        max_wall_clock: Duration::from_secs(4),
+        ..quick_limits()
+    };
+    let started = std::time::Instant::now();
+    let r = run(
+        script,
+        limits,
+        16_384,
+        &AllowAll,
+        |_| {},
+        CancellationHandle::new(),
+    );
+    assert_eq!(
+        r.report.stop,
+        StopReason::LimitReached {
+            limit: Limit::WallClock
+        },
+        "{:?}",
+        r.report
+    );
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert_eq!(r.report.failed_tool_calls, 1, "the command timed out");
+}
+
+#[test]
+fn the_guard_refuses_once_tool_output_fills_a_small_window() {
+    let step = serde_json::json!({"content": "", "tool_calls": [{"name": "read_file", "arguments": {"path": "big.txt"}}]});
+    let script = serde_json::json!({"steps": vec![step; 40]});
+    let r = run(
+        script,
+        quick_limits(),
+        4_096,
+        &AllowAll,
+        |ws| {
+            let text: String = (0..3_000)
+                .map(|i| format!("line {i} with some words\n"))
+                .collect();
+            std::fs::write(ws.join("big.txt"), text).unwrap();
+        },
+        CancellationHandle::new(),
+    );
+    match &r.report.stop {
+        StopReason::BudgetRefused { refusal } => {
+            assert!(refusal.estimate > refusal.input_budget)
+        }
+        other => panic!("expected a guard refusal, got {other:?}"),
+    }
+    assert!(r.report.steps > 2, "several reads fit first");
+    assert!(r.report.peak_estimate <= r.report.input_budget.unwrap());
+    let capped = r.ledger.items(&r.report.conversation_id).unwrap();
+    assert!(capped
+        .iter()
+        .filter(|i| i.kind == ItemKind::ToolResult)
+        .all(|i| i
+            .content
+            .contains("[elided: tool output, read_file big.txt")));
+}
+
+#[test]
+fn malformed_and_unknown_calls_are_answered_and_counted() {
+    let script = serde_json::json!({"steps": [
+        {"content": "", "tool_calls": [
+            {"name": "read_file", "arguments": "{\"path\": "},
+            {"name": "teleport", "arguments": {}},
+            {"name": "read_file", "arguments": {"path": 7}}
+        ]},
+        {"content": "Recovered."}
+    ]});
+    let r = run(
+        script,
+        quick_limits(),
+        16_384,
+        &AllowAll,
+        |_| {},
+        CancellationHandle::new(),
+    );
+    assert_eq!(r.report.stop, StopReason::Completed);
+    assert_eq!(r.report.malformed_tool_calls, 3);
+    let results: Vec<String> = r
+        .ledger
+        .items(&r.report.conversation_id)
+        .unwrap()
+        .into_iter()
+        .filter(|i| i.kind == ItemKind::ToolResult)
+        .map(|i| i.content)
+        .collect();
+    assert!(results[0].starts_with("error (invalid_arguments): the arguments are not valid JSON"));
+    assert!(results[1].contains("no tool named `teleport`"));
+    assert!(results[2].contains("`path` must be a string"));
+}
+
+#[test]
+fn a_denied_call_is_reported_to_the_model() {
+    let script = serde_json::json!({"steps": [
+        {"content": "", "tool_calls": [{"name": "write_file", "arguments": {"path": "x.txt", "content": "x"}}]},
+        {"content": "Could not write."}
+    ]});
+    let dir_check = std::cell::Cell::new(None);
+    let r = run(
+        script,
+        quick_limits(),
+        16_384,
+        &ReadOnlyPolicy,
+        |ws| dir_check.set(Some(ws.join("x.txt"))),
+        CancellationHandle::new(),
+    );
+    assert_eq!(r.report.stop, StopReason::Completed);
+    assert_eq!(r.report.denied_tool_calls, 1);
+    assert!(!dir_check.take().unwrap().exists());
+    let denied = r
+        .events
+        .iter()
+        .find_map(|e| match e {
+            AgentEvent::ToolResult { result, .. } => Some(result.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(denied.content.contains("not allowed in read-only mode"));
+}
+
+#[cfg(windows)]
+#[test]
+fn cancelling_mid_tool_stops_the_run() {
+    let script = serde_json::json!({"steps": [
+        {"content": "", "tool_calls": [{"name": "run_command", "arguments": {"command": "Start-Sleep -Seconds 30"}}]},
+        {"content": "never"}
+    ]});
+    let cancel = CancellationHandle::new();
+    let canceller = cancel.clone();
+    let thread = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        canceller.cancel();
+    });
+    let started = std::time::Instant::now();
+    let r = run(script, quick_limits(), 16_384, &AllowAll, |_| {}, cancel);
+    thread.join().unwrap();
+    assert_eq!(r.report.stop, StopReason::Cancelled);
+    assert!(started.elapsed() < Duration::from_secs(15));
+    let transitions = r.ledger.transitions(&r.report.run_id).unwrap();
+    assert_eq!(
+        transitions.last().map(|t| t.state),
+        Some(ExecutionState::Interrupted)
+    );
+}
