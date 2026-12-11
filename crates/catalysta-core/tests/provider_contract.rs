@@ -107,6 +107,7 @@ fn with_usage() -> ChatOptions {
     ChatOptions {
         max_tokens: None,
         include_usage: true,
+        reasoning_effort: None,
     }
 }
 
@@ -694,6 +695,7 @@ fn a_request_over_the_window_surfaces_as_context_overflow() {
     let small = ChatOptions {
         max_tokens: Some(16),
         include_usage: true,
+        reasoning_effort: None,
     };
     provider
         .chat_with_options(vec![Message::user("hi")], &small, None, &mut |_| Ok(()))
@@ -722,6 +724,7 @@ fn max_tokens_counts_against_the_window() {
     let options = ChatOptions {
         max_tokens: Some(60),
         include_usage: false,
+        reasoning_effort: None,
     };
     let result =
         provider.chat_with_options(vec![Message::user("hi")], &options, None, &mut |_| Ok(()));
@@ -798,4 +801,56 @@ fn a_stalled_stream_still_times_out() {
     let result = provider.chat(vec![Message::user("hello")], None, &mut |_| Ok(()));
     assert!(result.is_err(), "expected a timeout, got {result:?}");
     assert!(start.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn rejected_reasoning_effort_falls_back_once_and_is_remembered() {
+    // PR-12: a server that refuses `reasoning_effort` still chats.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-reasoning-effort"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    let options = ChatOptions {
+        max_tokens: None,
+        include_usage: true,
+        reasoning_effort: Some("high".into()),
+    };
+    for _ in 0..2 {
+        let response = provider
+            .chat_with_options(
+                vec![Message::user("hello")],
+                &options,
+                None,
+                &mut |_| Ok(()),
+            )
+            .expect("the provider retries without reasoning_effort");
+        assert_eq!(
+            response.message.content,
+            catalysta_mock::STREAM_WORDS.concat()
+        );
+        assert!(response.usage_reported, "other options are kept");
+    }
+    assert!(provider.reasoning_option_rejected());
+    assert!(!provider.usage_option_rejected());
+}
+
+#[test]
+fn reasoning_effort_is_sent_only_when_set() {
+    // The mock rejects the field whenever it is present, so a request without
+    // it (reasoning Off) must not trip the fallback.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-reasoning-effort"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    provider
+        .chat_with_options(
+            vec![Message::user("hello")],
+            &ChatOptions::default(),
+            None,
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+    assert!(!provider.reasoning_option_rejected());
 }

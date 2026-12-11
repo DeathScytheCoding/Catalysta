@@ -37,6 +37,17 @@ pub enum ReasoningLevel {
 }
 
 impl ReasoningLevel {
+    /// The `reasoning_effort` value sent to the server (D-034). Off sends
+    /// nothing: there is no standard "off" value, and many servers reject one.
+    pub fn effort(self) -> Option<&'static str> {
+        match self {
+            ReasoningLevel::Off => None,
+            ReasoningLevel::Low => Some("low"),
+            ReasoningLevel::Medium => Some("medium"),
+            ReasoningLevel::High => Some("high"),
+        }
+    }
+
     /// Tokens reserved for reasoning at this level (decision D-030).
     pub fn allowance(self) -> u32 {
         match self {

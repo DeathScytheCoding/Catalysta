@@ -409,7 +409,8 @@ impl CalibrationStore for SqliteLedgerStore {
         let row = self
             .conn()
             .query_row(
-                "SELECT factor, samples, no_usage_responses, usage_option_rejected
+                "SELECT factor, samples, no_usage_responses, usage_option_rejected,
+                        reasoning_option_rejected
                  FROM token_calibration WHERE profile_id = ?1",
                 params![profile_id],
                 |row| {
@@ -418,6 +419,7 @@ impl CalibrationStore for SqliteLedgerStore {
                         samples: row.get(1)?,
                         no_usage_responses: row.get(2)?,
                         usage_option_rejected: row.get::<_, i64>(3)? != 0,
+                        reasoning_option_rejected: row.get::<_, i64>(4)? != 0,
                     })
                 },
             )
@@ -428,19 +430,22 @@ impl CalibrationStore for SqliteLedgerStore {
     fn save_calibration(&self, profile_id: &str, calibration: &Calibration) -> Result<()> {
         self.conn().execute(
             "INSERT INTO token_calibration
-                (profile_id, factor, samples, no_usage_responses, usage_option_rejected)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+                (profile_id, factor, samples, no_usage_responses, usage_option_rejected,
+                 reasoning_option_rejected)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(profile_id) DO UPDATE SET
                 factor = excluded.factor,
                 samples = excluded.samples,
                 no_usage_responses = excluded.no_usage_responses,
-                usage_option_rejected = excluded.usage_option_rejected",
+                usage_option_rejected = excluded.usage_option_rejected,
+                reasoning_option_rejected = excluded.reasoning_option_rejected",
             params![
                 profile_id,
                 calibration.factor,
                 calibration.samples,
                 calibration.no_usage_responses,
-                calibration.usage_option_rejected as i64
+                calibration.usage_option_rejected as i64,
+                calibration.reasoning_option_rejected as i64
             ],
         )?;
         Ok(())
@@ -752,6 +757,7 @@ mod tests {
             samples: 3,
             no_usage_responses: 1,
             usage_option_rejected: true,
+            reasoning_option_rejected: true,
         };
         store.save_calibration("p", &calibration).unwrap();
         assert_eq!(store.load_calibration("p").unwrap(), calibration);

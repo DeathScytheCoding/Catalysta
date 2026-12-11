@@ -199,7 +199,8 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 - **The profile's request timeout is per-read for chat, total for the model list** (D-033). A total
   timeout on a streamed reply silently lost every reply that took longer to generate (K-022).
 - **The reasoning level is edited on the chat page**, not in provider settings, but is still stored on
-  the provider profile (D-033).
+  the provider profile (D-033). It is sent as `reasoning_effort` (Off sends nothing); a server that
+  rejects it is retried without it and remembered (D-034, migration 3).
 - **Run `cargo build --workspace` before `cargo test`.** The provider-contract tests launch
   `target/debug/catalysta-mock.exe`, and `cargo test` alone does not rebuild that binary (it is
   another package's bin). Without the build, tests run against a stale mock (K-019). CI builds first.

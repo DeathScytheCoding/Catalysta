@@ -65,6 +65,8 @@ pub struct OpenAiCompatibleProvider {
     api_key: Option<Secret>,
     /// Set once the endpoint rejects `stream_options`; later requests omit it.
     usage_option_rejected: std::sync::atomic::AtomicBool,
+    /// Set once the endpoint rejects `reasoning_effort`; later requests omit it.
+    reasoning_option_rejected: std::sync::atomic::AtomicBool,
     runtime: Runtime,
 }
 
@@ -78,6 +80,7 @@ impl OpenAiCompatibleProvider {
             profile,
             api_key: None,
             usage_option_rejected: std::sync::atomic::AtomicBool::new(false),
+            reasoning_option_rejected: std::sync::atomic::AtomicBool::new(false),
             runtime,
         }
     }
@@ -185,6 +188,7 @@ impl OpenAiCompatibleProvider {
         messages: &[Message],
         options: &ChatOptions,
         include_usage: bool,
+        reasoning_effort: Option<&str>,
     ) -> anyhow::Result<reqwest::RequestBuilder> {
         let mut body = serde_json::json!({
             "model": self.model_id(),
@@ -196,6 +200,9 @@ impl OpenAiCompatibleProvider {
         }
         if include_usage {
             body["stream_options"] = serde_json::json!({ "include_usage": true });
+        }
+        if let Some(effort) = reasoning_effort {
+            body["reasoning_effort"] = serde_json::json!(effort);
         }
         let payload = body.to_string();
         let client = self.streaming_client()?;
@@ -233,7 +240,17 @@ impl OpenAiCompatibleProvider {
                 && !self
                     .usage_option_rejected
                     .load(std::sync::atomic::Ordering::SeqCst);
-            let request = match self.build_chat_request(&messages, options, include_usage) {
+            let reasoning_effort = options.reasoning_effort.as_deref().filter(|_| {
+                !self
+                    .reasoning_option_rejected
+                    .load(std::sync::atomic::Ordering::SeqCst)
+            });
+            let request = match self.build_chat_request(
+                &messages,
+                options,
+                include_usage,
+                reasoning_effort,
+            ) {
                 Ok(request) => request,
                 Err(e) => return Err(ProviderError::from(e)),
             };
@@ -266,7 +283,17 @@ impl OpenAiCompatibleProvider {
                     // Some servers reject the streamed-usage option outright.
                     // Remember that and retry once without it (`PR-10`); this
                     // does not count against the transient-retry budget.
-                    if include_usage && rejects_stream_options(status, &body) {
+                    // The same for `reasoning_effort` (`PR-12`): servers and
+                    // models that do not support it may reject the field.
+                    if reasoning_effort.is_some()
+                        && rejects_field(status, &body, "reasoning_effort")
+                    {
+                        tracing::info!("endpoint rejected reasoning_effort; retrying without it");
+                        self.reasoning_option_rejected
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        continue;
+                    }
+                    if include_usage && rejects_field(status, &body, "stream_options") {
                         tracing::info!("endpoint rejected stream_options; retrying without it");
                         self.usage_option_rejected
                             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -469,6 +496,11 @@ impl Provider for OpenAiCompatibleProvider {
 
     fn usage_option_rejected(&self) -> bool {
         self.usage_option_rejected
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn reasoning_option_rejected(&self) -> bool {
+        self.reasoning_option_rejected
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 }
@@ -852,10 +884,10 @@ fn is_context_overflow(status: StatusCode, body: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-/// Whether an error response rejects the `stream_options` field.
-fn rejects_stream_options(status: StatusCode, body: &str) -> bool {
+/// Whether an error response rejects an optional request field by name.
+fn rejects_field(status: StatusCode, body: &str, field: &str) -> bool {
     (status == StatusCode::BAD_REQUEST || status == StatusCode::UNPROCESSABLE_ENTITY)
-        && body.contains("stream_options")
+        && body.contains(field)
 }
 
 /// Whether a non-2xx status should be retried.

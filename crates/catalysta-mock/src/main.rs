@@ -41,6 +41,8 @@
 //! * `--no-usage` / `MOCK_NO_USAGE=1` — never report usage, even when asked.
 //! * `--reject-stream-options` / `MOCK_REJECT_STREAM_OPTIONS=1` — reject requests
 //!   that carry `stream_options` with a 400.
+//! * `--reject-reasoning-effort` / `MOCK_REJECT_REASONING_EFFORT=1` — reject
+//!   requests that carry `reasoning_effort` with a 400.
 //!
 //! Streams report usage only when the request asks for it with
 //! `stream_options: {"include_usage": true}`, as OpenAI-compatible servers do.
@@ -57,7 +59,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 use catalysta_mock::{
     chat_completion_body, chat_completion_stream_body, chat_completion_tool_call_stream_body,
     context_overflow_body, count_prompt_tokens, model_detail_body, model_list_body,
-    stream_options_rejected_body,
+    stream_options_rejected_body, unrecognized_argument_body,
 };
 
 /// The URL prefix the mock endpoint answers under.
@@ -93,6 +95,8 @@ struct Args {
     no_usage: bool,
     /// Reject `stream_options` with a 400.
     reject_stream_options: bool,
+    /// Reject `reasoning_effort` with a 400.
+    reject_reasoning_effort: bool,
 }
 
 /// Delay between streamed tokens when `--slow` is enabled.
@@ -116,6 +120,7 @@ fn parse_args() -> Args {
         usage_factor: 1.0,
         no_usage: false,
         reject_stream_options: false,
+        reject_reasoning_effort: false,
     };
 
     let mut iter = env::args().skip(1);
@@ -153,6 +158,7 @@ fn parse_args() -> Args {
             "--tool-calls" => args.tool_calls = true,
             "--no-usage" => args.no_usage = true,
             "--reject-stream-options" => args.reject_stream_options = true,
+            "--reject-reasoning-effort" => args.reject_reasoning_effort = true,
             "--context-window" => {
                 args.context_window = Some(parse_or_exit(iter.next(), "--context-window"))
             }
@@ -166,7 +172,7 @@ fn parse_args() -> Args {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--context-window N] [--token-skew F] [--usage-factor F] [--no-usage] [--reject-stream-options]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--context-window N] [--token-skew F] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort]");
                 std::process::exit(0);
             }
             other => {
@@ -222,6 +228,9 @@ fn parse_args() -> Args {
     }
     if is_truthy(env::var("MOCK_REJECT_STREAM_OPTIONS").ok()) {
         args.reject_stream_options = true;
+    }
+    if is_truthy(env::var("MOCK_REJECT_REASONING_EFFORT").ok()) {
+        args.reject_reasoning_effort = true;
     }
     if is_truthy(env::var("MOCK_TOOL_CALLS").ok()) {
         args.tool_calls = true;
@@ -383,6 +392,14 @@ fn stream_chat_completion(
 /// rejected `stream_options`, the context window, and usage reporting.
 fn serve_stream(req: Request, body: &str, args: &Args) {
     let request: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    if args.reject_reasoning_effort && request.get("reasoning_effort").is_some() {
+        tracing::warn!("rejecting reasoning_effort (MOCK_REJECT_REASONING_EFFORT)");
+        let _ = req.respond(json_response(
+            unrecognized_argument_body("reasoning_effort"),
+            StatusCode(400),
+        ));
+        return;
+    }
     if args.reject_stream_options && request.get("stream_options").is_some() {
         tracing::warn!("rejecting stream_options (MOCK_REJECT_STREAM_OPTIONS)");
         let _ = req.respond(json_response(

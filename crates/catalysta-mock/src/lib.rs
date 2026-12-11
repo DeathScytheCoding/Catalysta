@@ -136,9 +136,14 @@ pub fn context_overflow_body(window: u32, requested: u32) -> String {
 
 /// The error body for a server that does not accept `stream_options`.
 pub fn stream_options_rejected_body() -> String {
+    unrecognized_argument_body("stream_options")
+}
+
+/// The OpenAI-style error body for an unsupported request field.
+pub fn unrecognized_argument_body(field: &str) -> String {
     serde_json::json!({
         "error": {
-            "message": "Unrecognized request argument supplied: stream_options",
+            "message": format!("Unrecognized request argument supplied: {field}"),
             "type": "invalid_request_error",
         }
     })

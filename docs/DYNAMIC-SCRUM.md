@@ -546,6 +546,7 @@ The agent maintaining this document MUST:
 | 2026-12-10 | **Pre-calibration allowance made a setting (D-031).** At the PO's request, each profile's "Safety allowance before calibration" defaults to 25% and can be changed in provider settings; values below 25% show a warning. | PO request during Sprint 4 |
 | 2026-12-10 | **Two margin sliders (D-032).** Provider settings now has 0–100% sliders for "Context safety margin before compaction" (`M`, default 10%) and "Token estimate allowance before calibration" (default 25%), replacing the 0–200 number field. | PO request during Sprint 4 |
 | 2026-12-11 | **PO testing fixes.** Long replies were lost because the chat request timeout capped the whole stream (K-022, fixed with per-read timeouts, D-033); the margin sliders jumped near 10% because the value label's width shifted the slider (fixed layout); the reasoning level moved to the chat page header (D-033). | PO testing of Sprint 4 |
+| 2026-12-11 | **Reasoning level sent to the server (D-034).** Low/Medium/High go out as `reasoning_effort`; Off sends nothing; a rejecting server is retried without it, remembered, and warned about. | PO decision |
 
 ---
 

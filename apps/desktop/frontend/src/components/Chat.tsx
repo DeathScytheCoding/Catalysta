@@ -562,7 +562,7 @@ function Chat(): JSX.Element {
             value={selectedProfile?.model.reasoningLevel ?? 'medium'}
             onChange={(e) => void onReasoningChange(e.target.value as ReasoningLevel)}
             disabled={status === 'streaming' || !selectedProfile}
-            title="Tokens kept free in the context window for the model's thinking"
+            title="Sent to the model as reasoning_effort (Off sends nothing) and keeps this many tokens free in the context window for its thinking"
           >
             {REASONING_LEVELS.map((level) => (
               <option key={level.value} value={level.value}>

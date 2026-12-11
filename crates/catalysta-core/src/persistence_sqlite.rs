@@ -101,6 +101,12 @@ CREATE TABLE ledger_meta (
 );
 "#,
         ),
+        // Migration 3 (Sprint 4, D-034): remember per profile that a server
+        // rejected the `reasoning_effort` parameter.
+        M::up(
+            "ALTER TABLE token_calibration \
+             ADD COLUMN reasoning_option_rejected INTEGER NOT NULL DEFAULT 0;",
+        ),
     ])
 }
 

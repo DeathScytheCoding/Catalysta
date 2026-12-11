@@ -46,6 +46,9 @@ pub struct Calibration {
     pub no_usage_responses: u32,
     /// The endpoint rejected `stream_options`, so usage is no longer requested.
     pub usage_option_rejected: bool,
+    /// The endpoint rejected `reasoning_effort`, so it is no longer sent.
+    #[serde(default)]
+    pub reasoning_option_rejected: bool,
 }
 
 impl Default for Calibration {
@@ -55,6 +58,7 @@ impl Default for Calibration {
             samples: 0,
             no_usage_responses: 0,
             usage_option_rejected: false,
+            reasoning_option_rejected: false,
         }
     }
 }

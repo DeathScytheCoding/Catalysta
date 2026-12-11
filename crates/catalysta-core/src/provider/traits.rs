@@ -96,6 +96,12 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
     fn usage_option_rejected(&self) -> bool {
         false
     }
+
+    /// Whether the endpoint rejected the `reasoning_effort` parameter, so the
+    /// caller should stop sending it (`PR-12`).
+    fn reasoning_option_rejected(&self) -> bool {
+        false
+    }
 }
 
 /// Options for one chat request.
@@ -106,6 +112,9 @@ pub struct ChatOptions {
     /// Ask the server to report usage on the stream
     /// (`stream_options.include_usage`, `PR-10`).
     pub include_usage: bool,
+    /// The reasoning effort to request (`reasoning_effort`, `PR-12`), or
+    /// `None` to leave it to the server.
+    pub reasoning_effort: Option<String>,
 }
 
 /// A provider that can be constructed from a provider profile.
