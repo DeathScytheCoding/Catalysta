@@ -137,6 +137,7 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 | Lightbulb thinking switch replaces the "Off" level; off sends `chat_template_kwargs.enable_thinking = false` | "Off" did not stop thinking | D-035 |
 | "Can think" and "has reasoning levels" capabilities; detection from replies; chat controls hidden when they do not apply | Controls showed for models they do nothing for | D-036 (server-specific detection: PB-056, backlog) |
 | Calibration fits a fixed per-request overhead as well as a multiplier; truncation warning needs a 256-token gap | False truncation warning on a live server (K-023) | D-037 |
+| Copy button under each finished reply, copying its raw markdown (reasoning excluded) | PO request | — |
 
 ## Sprint Review
 

@@ -466,6 +466,54 @@ describe('Chat', () => {
     expect(screen.getByRole('button', { name: 'Thinking' })).toBeInTheDocument();
   });
 
+  it('copies a reply as raw markdown', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const markdown = '# Title\n\n**bold** and `code`\n\n- one';
+    resumeChatMock.mockResolvedValue([
+      item(1, 1, 'user_message', 'question'),
+      item(2, 1, 'reasoning', 'private thoughts'),
+      item(3, 1, 'assistant_message', markdown),
+    ]);
+    render(<Chat />);
+
+    const copy = await screen.findByRole('button', { name: 'Copy' });
+    expect(screen.getAllByRole('button', { name: 'Copy' })).toHaveLength(1);
+    fireEvent.click(copy);
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(markdown));
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  it('shows no copy button on a reply that is still streaming', async () => {
+    sendChatMock.mockResolvedValue(5);
+    render(<Chat />);
+    await waitFor(() => expect(screen.getByLabelText('provider profile')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'hi' } });
+    fireEvent.submit(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sendChatMock).toHaveBeenCalled());
+    await act(async () => {
+      chatCallbacks[0]({
+        payload: {
+          message: { role: 'assistant', content: 'partial' },
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        },
+      });
+    });
+    expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
+
+    await act(async () => {
+      terminalCallbacks['chat-complete']({
+        payload: {
+          entryId: 5,
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+          context: { estimate: 10, inputBudget: 1000, window: 2048 },
+        },
+      });
+    });
+    expect(await screen.findByRole('button', { name: 'Copy' })).toBeInTheDocument();
+  });
+
   it('shows endpoint warnings', async () => {
     render(<Chat />);
     await waitFor(() => expect(terminalCallbacks['chat-warning']).toBeDefined());

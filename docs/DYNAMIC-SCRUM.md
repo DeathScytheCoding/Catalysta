@@ -551,6 +551,7 @@ The agent maintaining this document MUST:
 | 2026-12-11 | **Thinking switch (D-035).** "Off" removed from reasoning levels; a lightbulb button on the chat page turns thinking off by sending `chat_template_kwargs: {"enable_thinking": false}`, with the same reject-and-remember fallback. Request options are logged at info. | PO request after live testing |
 | 2026-12-11 | **Thinking capabilities (D-036).** Profiles gain "can think" (unknown until detected from a reply with reasoning text, or set by the user) and "has reasoning levels" (user-set, default off); the chat page hides controls that do not apply. Added PB-056 (server-specific detection, 3 points, unscheduled; not in the 259-point roadmap total). | PO decision |
 | 2026-12-11 | **Calibration fix (D-037, K-023).** A false truncation warning on PolyStrata traced to the server's fixed per-request overhead inflating a single-multiplier calibration; calibration now fits overhead plus multiplier, the warning needs a 256-token gap, and the mock and soak model a per-request overhead. | PO live testing |
+| 2026-12-11 | **Copy button.** Each finished assistant reply has a Copy button that copies its raw markdown (symbols such as `**` and `#` kept; reasoning excluded). | PO request |
 
 ---
 
