@@ -19,7 +19,7 @@
 use catalysta_core::context::calibration::CalibrationStore;
 use catalysta_core::context::pipeline::{self, ContextUsage, TurnDeps, TurnError, TurnEvent};
 use catalysta_core::context::{Conversation, LedgerItem, LedgerStore, SqliteLedgerStore};
-use catalysta_core::credentials::{self, KeyringCredentialStore};
+use catalysta_core::credentials::{self, KeyringCredentialStore, Secret};
 use catalysta_core::event::Event;
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
 use catalysta_core::request_queue::{Priority, RequestQueue};
@@ -49,12 +49,15 @@ fn emit(handle: &AppHandle, name: &str, payload: serde_json::Value) {
     }
 }
 
-/// Load a profile and build its provider, with the key from the credential
-/// store.
-fn provider_for(
+/// Load a connectable profile and its key from the credential store.
+///
+/// Builds no provider: an [`OpenAiCompatibleProvider`] owns a Tokio runtime,
+/// and dropping one on an async task panics, so providers are built and
+/// dropped only on blocking threads ([`provider_for`]).
+fn load_profile(
     app: &AppHandle,
     profile_id: &str,
-) -> Result<(ProviderProfile, OpenAiCompatibleProvider), String> {
+) -> Result<(ProviderProfile, Option<Secret>), String> {
     let service = app.state::<SettingsService<SqliteSettingsStore>>();
     let profile = service
         .get_profile(profile_id)
@@ -64,6 +67,16 @@ fn provider_for(
     let store = app.state::<KeyringCredentialStore>();
     let key = credentials::resolve_key(&*store, &profile.credential_reference)
         .map_err(|e| e.to_string())?;
+    Ok((profile, key))
+}
+
+/// Load a profile and build its provider. Call only on a blocking thread (see
+/// [`load_profile`]).
+fn provider_for(
+    app: &AppHandle,
+    profile_id: &str,
+) -> Result<(ProviderProfile, OpenAiCompatibleProvider), String> {
+    let (profile, key) = load_profile(app, profile_id)?;
     let provider = OpenAiCompatibleProvider::with_api_key(profile.clone(), key);
     Ok((profile, provider))
 }
@@ -81,8 +94,9 @@ pub async fn chat_send(
 ) -> Result<u64, String> {
     // Checked now so a broken profile fails at once; loaded again once the
     // turn reaches the front of the queue, so a queued turn uses the settings
-    // current when it is sent.
-    provider_for(&app, &profile_id)?;
+    // current when it is sent. Only validated here: no provider is built on
+    // this async task.
+    load_profile(&app, &profile_id)?;
     let (entry_id, cancel) = {
         let queue = app.state::<RequestQueue>();
         let (entry, _depth) = queue
