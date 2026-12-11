@@ -962,3 +962,73 @@ fn the_thinking_switch_is_sent_only_when_thinking_is_off() {
         .unwrap();
     assert!(!provider.thinking_option_rejected());
 }
+
+/// S5-10: the scripted mock drives a two-step tool round trip through the real
+/// provider: a tool call assembled from fragments, then the reply to its result.
+#[test]
+fn scripted_mock_drives_a_tool_round_trip() {
+    use catalysta_core::conversation::models::ToolCall;
+    let script = std::env::temp_dir().join(format!("catalysta-script-{}.json", free_port()));
+    std::fs::write(
+        &script,
+        r#"{"steps": [
+            {"content": "Let me look.", "tool_calls": [
+                {"name": "read_file", "arguments": {"path": "src/lib.rs"}}]},
+            {"content": "The file is fine."}
+        ]}"#,
+    )
+    .unwrap();
+    let port = free_port();
+    let script_arg = script.to_string_lossy().into_owned();
+    let _mock = spawn_mock_with_args(port, &["--script", &script_arg]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    let tools = vec![serde_json::json!({
+        "type": "function",
+        "function": {"name": "read_file", "parameters": {"type": "object"}}
+    })];
+    let options = ChatOptions {
+        tools: tools.clone(),
+        ..with_usage()
+    };
+
+    let first = provider
+        .chat_with_options(
+            vec![Message::user("check lib.rs")],
+            &options,
+            None,
+            &mut |_| Ok(()),
+        )
+        .expect("first step");
+    assert_eq!(first.message.content, "Let me look.");
+    assert_eq!(first.tool_calls.len(), 1);
+    assert_eq!(first.tool_calls[0].function_name, "read_file");
+    assert_eq!(
+        first.tool_calls[0].arguments,
+        serde_json::json!({"path": "src/lib.rs"})
+    );
+    assert!(first.usage_reported);
+
+    let mut assistant = Message::assistant(first.message.content.clone());
+    assistant.tool_calls = vec![ToolCall {
+        id: first.tool_calls[0].id.clone(),
+        function_name: "read_file".into(),
+        arguments: first.tool_calls[0].arguments.clone(),
+    }];
+    let history = vec![
+        Message::user("check lib.rs"),
+        assistant,
+        Message::tool(first.tool_calls[0].id.clone(), "fn a() {}"),
+    ];
+    let second = provider
+        .chat_with_options(history, &options, None, &mut |_| Ok(()))
+        .expect("second step");
+    assert_eq!(second.message.content, "The file is fine.");
+    assert!(second.tool_calls.is_empty());
+    assert!(
+        second.usage.prompt_tokens > first.usage.prompt_tokens,
+        "the tool call and result are counted"
+    );
+    let _ = std::fs::remove_file(&script);
+}

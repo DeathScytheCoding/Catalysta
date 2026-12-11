@@ -9,6 +9,8 @@
 //! `/v1/models` contract that the [`catalysta_core::provider`] implementation
 //! consumes in this sprint. It is not a production dependency of the core.
 
+pub mod script;
+
 use serde::{Deserialize, Serialize};
 
 /// The model identifiers served by the mock endpoint.
@@ -124,7 +126,20 @@ pub fn count_prompt_tokens_with_code_skew(
                 .get("content")
                 .and_then(|c| c.as_str())
                 .unwrap_or_default();
-            let tokens = f64::from((content.chars().count() as u32).div_ceil(4) + 4);
+            // Tool calls are part of the prompt too: their names and arguments.
+            let calls: usize = message
+                .get("tool_calls")
+                .and_then(|c| c.as_array())
+                .into_iter()
+                .flatten()
+                .map(|call| {
+                    call.get("function")
+                        .map(|f| f.to_string().chars().count())
+                        .unwrap_or(0)
+                })
+                .sum();
+            let chars = (content.chars().count() + calls) as u32;
+            let tokens = f64::from(chars.div_ceil(4) + 4);
             if content.contains("```") {
                 tokens * code_skew
             } else {
@@ -134,6 +149,23 @@ pub fn count_prompt_tokens_with_code_skew(
         .sum::<f64>()
         + 3.0;
     (base * skew).ceil() as u32
+}
+
+/// The mock's true prompt-token count for a whole chat request: the messages
+/// (with their tool calls) plus the offered tool definitions, which servers
+/// render into the prompt.
+pub fn count_request_tokens(request: &serde_json::Value, skew: f64, code_skew: f64) -> u32 {
+    let messages = request
+        .get("messages")
+        .and_then(|m| m.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let tools = request
+        .get("tools")
+        .filter(|t| t.as_array().is_some_and(|a| !a.is_empty()))
+        .map(|t| ((t.to_string().chars().count() as u32).div_ceil(4) as f64 * skew).ceil() as u32)
+        .unwrap_or(0);
+    count_prompt_tokens_with_code_skew(&messages, skew, code_skew) + tools
 }
 
 /// The OpenAI-style error body for a request over the context window.
@@ -167,7 +199,7 @@ pub fn unrecognized_argument_body(field: &str) -> String {
 }
 
 /// The `usage` block for a reply, given the reported prompt tokens.
-fn usage_block(prompt_tokens: u32) -> serde_json::Value {
+pub fn usage_block(prompt_tokens: u32) -> serde_json::Value {
     serde_json::json!({
         "prompt_tokens": prompt_tokens,
         "completion_tokens": STREAM_COMPLETION_TOKENS,
@@ -496,6 +528,28 @@ mod tests {
         // (2 + 4) + (1 + 4) + 3 = 14
         assert_eq!(count_prompt_tokens(&messages, 1.0), 14);
         assert_eq!(count_prompt_tokens(&messages, 1.5), 21);
+    }
+
+    #[test]
+    fn tool_calls_and_tool_definitions_are_counted() {
+        let plain = serde_json::json!({"messages": [{"role": "user", "content": "abcd"}]});
+        let base = count_request_tokens(&plain, 1.0, 1.0);
+        assert_eq!(base, 1 + 4 + 3);
+        let with_call = serde_json::json!({"messages": [
+            {"role": "user", "content": "abcd"},
+            {"role": "assistant", "content": null, "tool_calls": [
+                {"id": "c", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}
+            ]}
+        ]});
+        assert!(count_request_tokens(&with_call, 1.0, 1.0) > base + 4);
+        let with_tools = serde_json::json!({
+            "messages": [{"role": "user", "content": "abcd"}],
+            "tools": [{"type": "function", "function": {"name": "read_file"}}]
+        });
+        assert!(count_request_tokens(&with_tools, 1.0, 1.0) > base);
+        let empty_tools =
+            serde_json::json!({"messages": [{"role": "user", "content": "abcd"}], "tools": []});
+        assert_eq!(count_request_tokens(&empty_tools, 1.0, 1.0), base);
     }
 
     #[test]

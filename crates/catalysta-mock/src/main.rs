@@ -67,10 +67,11 @@ use std::time::Duration;
 use tiny_http::{Method, Request, Response, Server, StatusCode};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
+use catalysta_mock::script::{script_stream_body, Script};
 use catalysta_mock::{
     chat_completion_body, chat_completion_stream_body, chat_completion_tool_call_stream_body,
-    context_overflow_body, count_prompt_tokens_with_code_skew, model_detail_body, model_list_body,
-    stream_options_rejected_body, unrecognized_argument_body,
+    context_overflow_body, count_request_tokens, model_detail_body, model_list_body,
+    stream_options_rejected_body, unrecognized_argument_body, usage_block,
 };
 
 /// The URL prefix the mock endpoint answers under.
@@ -116,6 +117,9 @@ struct Args {
     reject_reasoning_effort: bool,
     /// Reject `chat_template_kwargs` with a 400.
     reject_chat_template_kwargs: bool,
+    /// Scripted replies (`--script FILE`): the reply follows the request's
+    /// assistant-message count. Implies streaming.
+    script: Option<Script>,
 }
 
 /// Delay between streamed tokens when `--slow` is enabled.
@@ -144,6 +148,7 @@ fn parse_args() -> Args {
         reject_stream_options: false,
         reject_reasoning_effort: false,
         reject_chat_template_kwargs: false,
+        script: None,
     };
 
     let mut iter = env::args().skip(1);
@@ -179,6 +184,21 @@ fn parse_args() -> Args {
                 )))
             }
             "--tool-calls" => args.tool_calls = true,
+            "--script" => {
+                let path = iter.next().unwrap_or_else(|| {
+                    eprintln!("--script requires a file path");
+                    std::process::exit(2);
+                });
+                let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                    eprintln!("cannot read --script {path}: {e}");
+                    std::process::exit(2);
+                });
+                args.script = Some(Script::parse(&text).unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    std::process::exit(2);
+                }));
+                args.stream = true;
+            }
             "--no-usage" => args.no_usage = true,
             "--reject-stream-options" => args.reject_stream_options = true,
             "--reject-reasoning-effort" => args.reject_reasoning_effort = true,
@@ -206,7 +226,7 @@ fn parse_args() -> Args {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--context-window N] [--token-skew F] [--code-skew F] [--start-delay-ms MS] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--script FILE] [--context-window N] [--token-skew F] [--code-skew F] [--start-delay-ms MS] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs]");
                 std::process::exit(0);
             }
             other => {
@@ -401,11 +421,7 @@ fn request_wants_stream(body: &str) -> bool {
 /// followed by one `data:` line per token, then the `[DONE]` sentinel. Each token
 /// is flushed; when `slow` is set a short delay is inserted between tokens so that
 /// contract tests can observe incremental arrival.
-fn stream_chat_completion(
-    mut writer: Box<dyn Write + Send>,
-    args: &Args,
-    usage_prompt_tokens: Option<u32>,
-) {
+fn stream_chat_completion(mut writer: Box<dyn Write + Send>, args: &Args, body: String) {
     let slow = args.slow;
     let preamble = "HTTP/1.1 200 OK\r\n\
         Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n\
@@ -420,11 +436,6 @@ fn stream_chat_completion(
         std::thread::sleep(delay);
     }
 
-    let body = if args.tool_calls {
-        chat_completion_tool_call_stream_body(usage_prompt_tokens)
-    } else {
-        chat_completion_stream_body(usage_prompt_tokens)
-    };
     for line in body.lines() {
         if writer.write_all(line.as_bytes()).is_err() {
             return;
@@ -469,14 +480,8 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         ));
         return;
     }
-    let messages = request
-        .get("messages")
-        .and_then(|m| m.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let true_prompt =
-        count_prompt_tokens_with_code_skew(&messages, args.token_skew, args.code_skew)
-            .saturating_add(args.prompt_overhead);
+    let true_prompt = count_request_tokens(&request, args.token_skew, args.code_skew)
+        .saturating_add(args.prompt_overhead);
     let max_tokens = request
         .get("max_tokens")
         .and_then(|m| m.as_u64())
@@ -498,8 +503,16 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         .unwrap_or(false);
     let usage = (usage_requested && !args.no_usage)
         .then(|| (f64::from(true_prompt) * args.usage_factor).round() as u32);
+    let body = if let Some(script) = &args.script {
+        let (index, step) = script.step_for(&request);
+        script_stream_body(index, step, usage.map(usage_block))
+    } else if args.tool_calls {
+        chat_completion_tool_call_stream_body(usage)
+    } else {
+        chat_completion_stream_body(usage)
+    };
     let writer = req.into_writer();
-    stream_chat_completion(writer, args, usage);
+    stream_chat_completion(writer, args, body);
 }
 
 /// Route a POST request to the correct handler based on its path.
