@@ -23,9 +23,16 @@ const EVENTS_TABLE: &str = "events";
 ///
 /// `rusqlite_migration` uses `user_version` to apply forward migrations
 /// idempotently (see D-004).
-fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(
-        r#"
+///
+/// Migration 2 (Sprint 4, PB-011) adds the context ledger: conversations,
+/// append-only ledger items and context operations (triggers reject UPDATE and
+/// DELETE), per-profile token calibration, and a small key/value table for
+/// one-time jobs such as the Sprint 3 event import. Both the event store and the
+/// ledger store run these on open; `rusqlite_migration` applies each once.
+pub(crate) fn migrations() -> Migrations<'static> {
+    Migrations::new(vec![
+        M::up(
+            r#"
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -33,7 +40,97 @@ CREATE TABLE IF NOT EXISTS events (
     created_at INTEGER NOT NULL
 );
 "#,
-    )])
+        ),
+        M::up(
+            r#"
+CREATE TABLE conversations (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE ledger_items (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id),
+    run_id TEXT NOT NULL,
+    turn INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    content TEXT NOT NULL,
+    token_estimate INTEGER NOT NULL,
+    provenance TEXT NOT NULL,
+    refs TEXT NOT NULL,
+    branch_id TEXT,
+    content_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX ledger_items_conversation ON ledger_items(conversation_id, seq);
+
+CREATE TABLE context_operations (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id),
+    kind TEXT NOT NULL,
+    item_ids TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    decided_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX context_operations_conversation ON context_operations(conversation_id, seq);
+
+CREATE TRIGGER ledger_items_no_update BEFORE UPDATE ON ledger_items
+BEGIN SELECT RAISE(ABORT, 'ledger items are immutable'); END;
+CREATE TRIGGER ledger_items_no_delete BEFORE DELETE ON ledger_items
+BEGIN SELECT RAISE(ABORT, 'ledger items are immutable'); END;
+CREATE TRIGGER context_operations_no_update BEFORE UPDATE ON context_operations
+BEGIN SELECT RAISE(ABORT, 'context operations are immutable'); END;
+CREATE TRIGGER context_operations_no_delete BEFORE DELETE ON context_operations
+BEGIN SELECT RAISE(ABORT, 'context operations are immutable'); END;
+
+CREATE TABLE token_calibration (
+    profile_id TEXT PRIMARY KEY,
+    factor REAL NOT NULL,
+    samples INTEGER NOT NULL,
+    no_usage_responses INTEGER NOT NULL,
+    usage_option_rejected INTEGER NOT NULL
+);
+
+CREATE TABLE ledger_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"#,
+        ),
+        // Migration 3 (Sprint 4, D-034): remember per profile that a server
+        // rejected the `reasoning_effort` parameter.
+        M::up(
+            "ALTER TABLE token_calibration \
+             ADD COLUMN reasoning_option_rejected INTEGER NOT NULL DEFAULT 0;",
+        ),
+        // Migration 4 (Sprint 4, D-035): the same for the thinking switch.
+        M::up(
+            "ALTER TABLE token_calibration \
+             ADD COLUMN thinking_option_rejected INTEGER NOT NULL DEFAULT 0;",
+        ),
+        // Migration 5 (Sprint 4, D-037): calibration fits a fixed overhead as
+        // well as a multiplier. Multipliers learned the old way are biased by
+        // that overhead, so they are reset; the rejection flags are kept.
+        M::up(
+            r#"
+ALTER TABLE token_calibration ADD COLUMN overhead REAL NOT NULL DEFAULT 0;
+ALTER TABLE token_calibration ADD COLUMN fit_w REAL NOT NULL DEFAULT 0;
+ALTER TABLE token_calibration ADD COLUMN fit_x REAL NOT NULL DEFAULT 0;
+ALTER TABLE token_calibration ADD COLUMN fit_y REAL NOT NULL DEFAULT 0;
+ALTER TABLE token_calibration ADD COLUMN fit_xx REAL NOT NULL DEFAULT 0;
+ALTER TABLE token_calibration ADD COLUMN fit_xy REAL NOT NULL DEFAULT 0;
+UPDATE token_calibration SET factor = 1.0, samples = 0;
+"#,
+        ),
+        // Migration 6 (Sprint 4 review): the largest prompt a usage report was
+        // learned from, so the fit is not extrapolated far below it. 0 (unknown)
+        // makes existing calibrations use the safer estimate for every prompt.
+        M::up("ALTER TABLE token_calibration ADD COLUMN max_raw INTEGER NOT NULL DEFAULT 0;"),
+    ])
 }
 
 /// SQLite-backed event store.

@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './ProviderSettings.css';
 import {
   AppSettings,
   CapabilityFlags,
   CapabilitySource,
+  DEFAULT_SAFETY_MARGIN_PERCENT,
+  DEFAULT_UNCALIBRATED_MARGIN_PERCENT,
   ProviderProfile,
   createEmptyProfile,
   deleteProfile,
   listProfiles,
   loadAppSettings,
+  profileHasKey,
+  profileWarnings,
   saveAppSettings,
   saveProfile,
+  setProfileKey,
   validateProfile,
 } from '../settings';
 
@@ -47,6 +52,11 @@ function ProviderSettings(): JSX.Element {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // A newly typed API key; it goes to the OS credential store on save and is
+  // never read back (DA-5).
+  const [apiKey, setApiKey] = useState('');
+  const [hasKey, setHasKey] = useState(false);
+  const [warnings, setWarnings] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -66,13 +76,20 @@ function ProviderSettings(): JSX.Element {
   const beginEdit = useCallback((profile: ProviderProfile) => {
     setView('edit');
     setEditing(profile);
+    setApiKey('');
+    setHasKey(false);
     setStatus('');
     setError('');
+    profileHasKey(profile.id)
+      .then(setHasKey)
+      .catch(() => setHasKey(false));
   }, []);
 
   const beginNew = useCallback(() => {
     setView('edit');
     setEditing(createEmptyProfile(`profile-${Date.now()}`));
+    setApiKey('');
+    setHasKey(false);
     setStatus('');
     setError('');
   }, []);
@@ -101,6 +118,40 @@ function ProviderSettings(): JSX.Element {
     [],
   );
 
+  // Budget warnings (missing or small window, CX-8) for the profile being edited.
+  useEffect(() => {
+    if (view !== 'edit') {
+      setWarnings([]);
+      return;
+    }
+    let stale = false;
+    profileWarnings(editing)
+      .then((next) => {
+        if (!stale) {
+          setWarnings(next);
+        }
+      })
+      .catch(() => {
+        if (!stale) {
+          setWarnings([]);
+        }
+      });
+    return () => {
+      stale = true;
+    };
+  }, [view, editing]);
+
+  const removeKey = useCallback(async () => {
+    try {
+      await setProfileKey(editing.id, '');
+      setHasKey(false);
+      setEditing((prev) => ({ ...prev, credentialReference: '' }));
+      setStatus('API key removed');
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err));
+    }
+  }, [editing.id]);
+
   const persist = useCallback(async () => {
     const validationError = validateProfile(editing);
     if (validationError !== '') {
@@ -112,6 +163,10 @@ function ProviderSettings(): JSX.Element {
     setStatus('');
     try {
       await saveProfile(editing);
+      if (apiKey.trim() !== '') {
+        await setProfileKey(editing.id, apiKey.trim());
+        setApiKey('');
+      }
       setStatus('Profile saved');
       await load();
       setView('list');
@@ -120,7 +175,7 @@ function ProviderSettings(): JSX.Element {
     } finally {
       setSaving(false);
     }
-  }, [editing, load]);
+  }, [editing, apiKey, load]);
 
   const selectProfile = useCallback(
     async (id: string) => {
@@ -195,6 +250,11 @@ function ProviderSettings(): JSX.Element {
           onUpdateCapabilities={updateCapabilities}
           onPersist={persist}
           onCancel={cancelEdit}
+          apiKey={apiKey}
+          hasKey={hasKey}
+          onApiKeyChange={setApiKey}
+          onRemoveKey={removeKey}
+          warnings={warnings}
         />
       )}
     </section>
@@ -256,6 +316,96 @@ function ProfileListView({
   );
 }
 
+/** Where the "can think" value came from, in words. */
+function canThinkOrigin(caps: CapabilityFlags): string {
+  if (caps.canThink === null) {
+    return 'Not known yet. Catalysta marks it automatically the first time a reply contains thinking.';
+  }
+  if (caps.canThinkSource === 'discovered' && caps.canThinkDetectedAt !== null) {
+    const when = new Date(caps.canThinkDetectedAt).toLocaleDateString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+    return `Detected from a reply on ${when}.`;
+  }
+  return 'Set by you.';
+}
+
+/**
+ * The model's thinking capabilities (D-036): "can think" (unknown until
+ * detected or set, shown as a half-checked box) and "has reasoning levels"
+ * (set by the user only). They decide which controls the chat page shows.
+ */
+function ThinkingCapabilities({
+  capabilities: caps,
+  onUpdateCapabilities,
+}: {
+  capabilities: CapabilityFlags;
+  onUpdateCapabilities: (patch: Partial<CapabilityFlags>) => void;
+}): JSX.Element {
+  const canThinkRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (canThinkRef.current) {
+      canThinkRef.current.indeterminate = caps.canThink === null;
+    }
+  }, [caps.canThink]);
+
+  return (
+    <div className="field field--capabilities" aria-label="thinking capabilities">
+      <span>Thinking</span>
+      <label className="checkbox">
+        <input
+          ref={canThinkRef}
+          type="checkbox"
+          aria-label="Can think"
+          checked={caps.canThink === true}
+          onChange={(e) =>
+            onUpdateCapabilities({
+              canThink: e.target.checked,
+              canThinkSource: 'user_configured',
+              canThinkDetectedAt: null,
+            })
+          }
+        />
+        <span>Can think</span>
+      </label>
+      <span className="field__hint">
+        {canThinkOrigin(caps)} When off, the chat page hides the thinking switch.{' '}
+        {caps.canThink !== null && (
+          <button
+            type="button"
+            className="button button--link"
+            onClick={() =>
+              onUpdateCapabilities({
+                canThink: null,
+                canThinkSource: 'user_configured',
+                canThinkDetectedAt: null,
+              })
+            }
+          >
+            Detect automatically
+          </button>
+        )}
+      </span>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          aria-label="Has reasoning levels"
+          checked={caps.hasReasoningLevels}
+          onChange={(e) => onUpdateCapabilities({ hasReasoningLevels: e.target.checked })}
+        />
+        <span>Has reasoning levels</span>
+      </label>
+      <span className="field__hint">
+        Tick if the model honors <code>reasoning_effort</code> (for example gpt-oss). Catalysta
+        cannot detect this, because servers accept the setting even when the model ignores it. When
+        off, the chat page hides the Low/Medium/High selector.
+      </span>
+    </div>
+  );
+}
+
 interface ProfileEditorProps {
   profile: ProviderProfile;
   saving: boolean;
@@ -264,6 +414,46 @@ interface ProfileEditorProps {
   onUpdateCapabilities: (patch: Partial<CapabilityFlags>) => void;
   onPersist: () => Promise<void>;
   onCancel: () => void;
+  apiKey: string;
+  hasKey: boolean;
+  onApiKeyChange: (next: string) => void;
+  onRemoveKey: () => Promise<void>;
+  warnings: string[];
+}
+
+/** A 0–100% slider with its current value shown beside the label. */
+function PercentSlider({
+  id,
+  label,
+  value,
+  onChange,
+  hint,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+  hint: React.ReactNode;
+}): JSX.Element {
+  return (
+    <div className="field field--slider">
+      <label htmlFor={id}>
+        {label}: <output htmlFor={id}>{value}%</output>
+      </label>
+      <input
+        id={id}
+        type="range"
+        min={0}
+        max={100}
+        step={1}
+        value={value}
+        aria-label={label}
+        aria-valuetext={`${value}%`}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+      <span className="field__hint">{hint}</span>
+    </div>
+  );
 }
 
 function ProfileEditor({
@@ -274,19 +464,22 @@ function ProfileEditor({
   onUpdateCapabilities,
   onPersist,
   onCancel,
+  apiKey,
+  hasKey,
+  onApiKeyChange,
+  onRemoveKey,
+  warnings,
 }: ProfileEditorProps): JSX.Element {
-  const capabilities: { key: keyof CapabilityFlags; label: string }[] = [
+  type FlagKey = 'hasModelList' | 'hasContextWindow' | 'hasUsage' | 'hasToolCall';
+  const capabilities: { key: FlagKey; label: string }[] = [
     { key: 'hasModelList', label: 'Model list' },
     { key: 'hasContextWindow', label: 'Context window metadata' },
     { key: 'hasUsage', label: 'Usage statistics' },
     { key: 'hasToolCall', label: 'Tool calls' },
   ];
 
-  const setCapability = (key: keyof CapabilityFlags, checked: boolean): CapabilityFlags => ({
-    hasModelList: key === 'hasModelList' ? checked : profile.capabilities.hasModelList,
-    hasContextWindow: key === 'hasContextWindow' ? checked : profile.capabilities.hasContextWindow,
-    hasUsage: key === 'hasUsage' ? checked : profile.capabilities.hasUsage,
-    hasToolCall: key === 'hasToolCall' ? checked : profile.capabilities.hasToolCall,
+  const setCapability = (key: FlagKey, checked: boolean): Partial<CapabilityFlags> => ({
+    [key]: checked,
   });
 
   return (
@@ -339,6 +532,30 @@ function ProfileEditor({
             <code>lmstudio-ai/llama-3</code>. This is the model identifier, not an endpoint.
           </span>
         </div>
+
+        <div className="field">
+          <label htmlFor="profile-api-key">API key (optional)</label>
+          <input
+            id="profile-api-key"
+            type="password"
+            autoComplete="off"
+            value={apiKey}
+            aria-label="API key"
+            placeholder={
+              hasKey ? 'A key is stored; type to replace it' : 'Not needed for local servers'
+            }
+            onChange={(e) => onApiKeyChange(e.target.value)}
+          />
+          <span className="field__hint">
+            Stored in the Windows Credential Manager, never in Catalysta&apos;s database, and never
+            shown again.
+          </span>
+          {hasKey && (
+            <button type="button" className="button" onClick={() => void onRemoveKey()}>
+              Remove stored key
+            </button>
+          )}
+        </div>
       </section>
 
       <div className="field">
@@ -354,6 +571,31 @@ function ProfileEditor({
             onUpdateModel({ requestTimeoutMs: Number.isNaN(raw) ? 0 : raw });
           }}
         />
+        <span className="field__hint">
+          For chat, the longest wait for the next part of a reply once it has started. A reply can
+          take as long as it needs while it keeps streaming.
+        </span>
+      </div>
+
+      <div className="field">
+        <label htmlFor="profile-start-timeout">Response start timeout (seconds)</label>
+        <input
+          id="profile-start-timeout"
+          type="number"
+          min={0}
+          value={Math.round(profile.model.responseStartTimeoutMs / 1000)}
+          aria-label="response start timeout seconds"
+          onChange={(e) => {
+            const raw = Number(e.target.value);
+            onUpdateModel({
+              responseStartTimeoutMs: Number.isNaN(raw) ? 0 : Math.max(0, raw) * 1000,
+            });
+          }}
+        />
+        <span className="field__hint">
+          For chat, the longest wait for a reply to start. A local server may take minutes to read a
+          long conversation before it writes anything. 0 waits without a limit.
+        </span>
       </div>
 
       <div className="field">
@@ -389,6 +631,43 @@ function ProfileEditor({
         />
       </div>
 
+      <PercentSlider
+        id="profile-safety-margin"
+        label="Context safety margin before compaction"
+        value={profile.model.safetyMarginPercent ?? DEFAULT_SAFETY_MARGIN_PERCENT}
+        onChange={(value) => onUpdateModel({ safetyMarginPercent: value })}
+        hint={
+          <>
+            Share of the context window, after the reply reserve, kept free as a buffer. A request
+            that would cut into it is not sent; once compaction arrives, the conversation is shrunk
+            instead. Default {DEFAULT_SAFETY_MARGIN_PERCENT}%.
+          </>
+        }
+      />
+
+      <PercentSlider
+        id="profile-uncalibrated-margin"
+        label="Token estimate allowance before calibration"
+        value={profile.model.uncalibratedMarginPercent ?? DEFAULT_UNCALIBRATED_MARGIN_PERCENT}
+        onChange={(value) => onUpdateModel({ uncalibratedMarginPercent: value })}
+        hint={
+          <>
+            Catalysta counts tokens with its own tokenizer, which can differ from the model
+            server&apos;s. Until the server reports how many tokens a request used, estimates are
+            raised by this much. Once usage is reported, Catalysta calibrates to the server and this
+            no longer applies. Default {DEFAULT_UNCALIBRATED_MARGIN_PERCENT}%.
+          </>
+        }
+      />
+
+      {warnings.length > 0 && (
+        <ul className="status status--warning" aria-label="budget warnings">
+          {warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      )}
+
       <div className="field field--capabilities">
         <span>Discovered capabilities</span>
         <div className="capabilities">
@@ -402,6 +681,11 @@ function ProfileEditor({
           ))}
         </div>
       </div>
+
+      <ThinkingCapabilities
+        capabilities={profile.capabilities}
+        onUpdateCapabilities={onUpdateCapabilities}
+      />
 
       <div className="profile-editor__actions">
         <button type="submit" disabled={saving}>

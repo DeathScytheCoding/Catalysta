@@ -48,6 +48,32 @@
   min-width: 160px;
 }
 
+/* The thinking switch: shaded while thinking is on. */
+.chat__thinking {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #c8c8c8;
+  border-radius: 4px;
+  background: transparent;
+  color: #888;
+  cursor: pointer;
+}
+
+.chat__thinking--on {
+  background: #fde9a6;
+  border-color: #d9a400;
+  color: #7a5600;
+}
+
+.chat__thinking:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .chat__messages {
   list-style: none;
   margin: 0;
@@ -197,6 +223,27 @@
   word-wrap: break-word;
 }
 
+/* Actions under a finished reply (copy). Quiet until hovered. */
+.chat__reply-actions {
+  margin-top: 4px;
+}
+
+.chat__copy {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #777;
+  font-size: 0.75rem;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.chat__copy:hover,
+.chat__copy:focus-visible {
+  border-color: #c8c8c8;
+  color: #333;
+}
+
 /* Thinking: collapsed by default and visibly fainter than the answer. */
 .chat__thought {
   margin-bottom: 6px;
@@ -311,4 +358,8 @@
 .chat__blocked {
   color: #8a8a8a;
   font-size: 0.85em;
+}
+
+.status--warning {
+  color: #8a5a00;
 }

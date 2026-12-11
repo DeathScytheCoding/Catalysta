@@ -75,6 +75,55 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
         cancel: Option<CancellationHandle>,
         on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
     ) -> Result<NormalizedResponse, ProviderError>;
+
+    /// Stream a chat completion with request options (Sprint 4).
+    ///
+    /// Providers that cannot honor an option ignore it. The default ignores all
+    /// of them and calls [`Provider::chat`].
+    fn chat_with_options(
+        &self,
+        messages: Vec<Message>,
+        options: &ChatOptions,
+        cancel: Option<CancellationHandle>,
+        on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
+    ) -> Result<NormalizedResponse, ProviderError> {
+        let _ = options;
+        self.chat(messages, cancel, on_event)
+    }
+
+    /// Whether the endpoint rejected the request for streamed usage, so the
+    /// caller should stop asking (`PR-10`).
+    fn usage_option_rejected(&self) -> bool {
+        false
+    }
+
+    /// Whether the endpoint rejected the `reasoning_effort` parameter, so the
+    /// caller should stop sending it (`PR-12`).
+    fn reasoning_option_rejected(&self) -> bool {
+        false
+    }
+
+    /// Whether the endpoint rejected the thinking switch
+    /// (`chat_template_kwargs`), so the caller should stop sending it (D-035).
+    fn thinking_option_rejected(&self) -> bool {
+        false
+    }
+}
+
+/// Options for one chat request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatOptions {
+    /// The most tokens the reply may use (the reserve `R`, `CX-6`).
+    pub max_tokens: Option<u32>,
+    /// Ask the server to report usage on the stream
+    /// (`stream_options.include_usage`, `PR-10`).
+    pub include_usage: bool,
+    /// The reasoning effort to request (`reasoning_effort`, `PR-12`), or
+    /// `None` to leave it to the server.
+    pub reasoning_effort: Option<String>,
+    /// Ask the model not to think
+    /// (`chat_template_kwargs: {"enable_thinking": false}`, D-035).
+    pub disable_thinking: bool,
 }
 
 /// A provider that can be constructed from a provider profile.

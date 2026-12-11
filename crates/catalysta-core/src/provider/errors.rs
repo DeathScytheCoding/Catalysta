@@ -48,6 +48,11 @@ pub enum ProviderError {
     /// The response was received but could not be parsed into the expected
     /// normalized shape.
     Parse(String),
+
+    /// The endpoint refused the request because it exceeds the model's context
+    /// window. The preflight guard should make this impossible; when it
+    /// happens it is logged as a defect (`CX-8`).
+    ContextOverflow(String),
 }
 
 impl std::fmt::Display for ProviderError {
@@ -66,6 +71,7 @@ impl std::fmt::Display for ProviderError {
                 None => write!(f, "provider error: {message}"),
             },
             ProviderError::Parse(m) => write!(f, "parse error: {m}"),
+            ProviderError::ContextOverflow(m) => write!(f, "context overflow: {m}"),
         }
     }
 }

@@ -51,11 +51,41 @@ pub struct CapabilityFlags {
     pub has_usage: bool,
     /// The endpoint exposes tool/function calling.
     pub has_tool_call: bool,
+    /// Whether the model can think: `None` until known (D-036). Set by the user,
+    /// or detected from a reply that carried reasoning text.
+    #[serde(default)]
+    pub can_think: Option<bool>,
+    /// Where `can_think` came from.
+    #[serde(default)]
+    pub can_think_source: CapabilitySource,
+    /// When `can_think` was detected (ms since the Unix epoch), if it was.
+    #[serde(default)]
+    pub can_think_detected_at: Option<i64>,
+    /// Whether the model honors reasoning levels (`reasoning_effort`). Cannot be
+    /// detected, since servers accept the field even when the model ignores it,
+    /// so only the user sets it (D-036). Default off.
+    #[serde(default)]
+    pub has_reasoning_levels: bool,
+}
+
+impl CapabilityFlags {
+    /// Record that a reply carried reasoning text. Fills `can_think` only while
+    /// it is unknown, so the user's own setting always wins. Returns whether
+    /// anything changed (the profile then needs saving).
+    pub fn observe_reasoning(&mut self, now_ms: i64) -> bool {
+        if self.can_think.is_some() {
+            return false;
+        }
+        self.can_think = Some(true);
+        self.can_think_source = CapabilitySource::Discovered;
+        self.can_think_detected_at = Some(now_ms);
+        true
+    }
 }
 
 /// A single model configuration within a [`ProviderProfile`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", from = "ModelConfigWire")]
 pub struct ModelConfig {
     /// The model identifier (for example `gpt-4o` or `lmstudio-ai/llama-3`).
     pub model_id: String,
@@ -66,8 +96,104 @@ pub struct ModelConfig {
     /// The maximum number of output tokens, if constrained. `None` means
     /// unconstrained / unknown.
     pub max_output_tokens: Option<u32>,
-    /// The request timeout in milliseconds.
+    /// The request timeout in milliseconds. For a streamed chat, the longest
+    /// gap between parts of the reply once it has started.
     pub request_timeout_ms: u32,
+    /// For a streamed chat, the longest wait in milliseconds for the reply to
+    /// start, which covers the server reading the prompt. Default 5 minutes;
+    /// 0 means no limit (D-038).
+    #[serde(default = "default_response_start_timeout_ms")]
+    pub response_start_timeout_ms: u32,
+    /// Whether the model should think (the chat page's lightbulb, D-035). Off
+    /// asks the server to skip thinking and reserves nothing for reasoning.
+    pub thinking_enabled: bool,
+    /// How much the model may reason when thinking is on; sets the reasoning
+    /// allowance in the reply reserve and the `reasoning_effort` sent
+    /// (`PR-12`, D-034).
+    pub reasoning_level: crate::context::budget::ReasoningLevel,
+    /// Percent added to token estimates until the server first reports usage,
+    /// covering the difference between the app's tokenizer and the server's
+    /// (D-030, D-031). Default 25.
+    #[serde(default = "default_uncalibrated_margin_percent")]
+    pub uncalibrated_margin_percent: u32,
+    /// The context safety margin `M` in percent (`CX-6`): the input budget is
+    /// `(W − R) × (1 − M)`, and a request over it is refused (and, once
+    /// compaction exists, triggers it). Default 10 (D-032).
+    #[serde(default = "default_safety_margin_percent")]
+    pub safety_margin_percent: u32,
+}
+
+/// The stored form of [`ModelConfig`], which also reads older profiles.
+///
+/// Before D-035, "off" was a reasoning level. A profile saved that way loads
+/// with thinking off and the level at medium.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelConfigWire {
+    model_id: String,
+    context_window: Option<u32>,
+    context_window_source: CapabilitySource,
+    max_output_tokens: Option<u32>,
+    request_timeout_ms: u32,
+    #[serde(default = "default_response_start_timeout_ms")]
+    response_start_timeout_ms: u32,
+    #[serde(default)]
+    thinking_enabled: Option<bool>,
+    #[serde(default)]
+    reasoning_level: StoredReasoningLevel,
+    #[serde(default = "default_uncalibrated_margin_percent")]
+    uncalibrated_margin_percent: u32,
+    #[serde(default = "default_safety_margin_percent")]
+    safety_margin_percent: u32,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StoredReasoningLevel {
+    Off,
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+impl From<ModelConfigWire> for ModelConfig {
+    fn from(wire: ModelConfigWire) -> Self {
+        use crate::context::budget::ReasoningLevel;
+        let (level, legacy_off) = match wire.reasoning_level {
+            StoredReasoningLevel::Off => (ReasoningLevel::Medium, true),
+            StoredReasoningLevel::Low => (ReasoningLevel::Low, false),
+            StoredReasoningLevel::Medium => (ReasoningLevel::Medium, false),
+            StoredReasoningLevel::High => (ReasoningLevel::High, false),
+        };
+        Self {
+            model_id: wire.model_id,
+            context_window: wire.context_window,
+            context_window_source: wire.context_window_source,
+            max_output_tokens: wire.max_output_tokens,
+            request_timeout_ms: wire.request_timeout_ms,
+            response_start_timeout_ms: wire.response_start_timeout_ms,
+            thinking_enabled: wire.thinking_enabled.unwrap_or(!legacy_off),
+            reasoning_level: level,
+            uncalibrated_margin_percent: wire.uncalibrated_margin_percent,
+            safety_margin_percent: wire.safety_margin_percent,
+        }
+    }
+}
+
+/// The default wait for a streamed reply to start (D-038).
+pub const DEFAULT_RESPONSE_START_TIMEOUT_MS: u32 = 300_000;
+
+fn default_response_start_timeout_ms() -> u32 {
+    DEFAULT_RESPONSE_START_TIMEOUT_MS
+}
+
+fn default_safety_margin_percent() -> u32 {
+    crate::context::budget::DEFAULT_SAFETY_MARGIN_PERCENT
+}
+
+fn default_uncalibrated_margin_percent() -> u32 {
+    crate::context::calibration::DEFAULT_UNCALIBRATED_MARGIN_PERCENT
 }
 
 impl Default for ModelConfig {
@@ -78,6 +204,11 @@ impl Default for ModelConfig {
             context_window_source: CapabilitySource::UserConfigured,
             max_output_tokens: None,
             request_timeout_ms: 30_000,
+            response_start_timeout_ms: DEFAULT_RESPONSE_START_TIMEOUT_MS,
+            thinking_enabled: true,
+            reasoning_level: Default::default(),
+            uncalibrated_margin_percent: default_uncalibrated_margin_percent(),
+            safety_margin_percent: default_safety_margin_percent(),
         }
     }
 }
@@ -164,6 +295,68 @@ impl AppSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reasoning_is_detected_only_while_unknown() {
+        let mut caps = CapabilityFlags::default();
+        assert_eq!(caps.can_think, None);
+        assert!(!caps.has_reasoning_levels);
+        assert!(caps.observe_reasoning(42));
+        assert_eq!(caps.can_think, Some(true));
+        assert_eq!(caps.can_think_source, CapabilitySource::Discovered);
+        assert_eq!(caps.can_think_detected_at, Some(42));
+        assert!(!caps.observe_reasoning(43), "already known");
+
+        let mut user_said_no = CapabilityFlags {
+            can_think: Some(false),
+            ..Default::default()
+        };
+        assert!(
+            !user_said_no.observe_reasoning(44),
+            "the user's choice wins"
+        );
+        assert_eq!(user_said_no.can_think, Some(false));
+    }
+
+    #[test]
+    fn capabilities_saved_before_the_fields_read_as_unknown() {
+        let json =
+            r#"{"hasModelList":true,"hasContextWindow":false,"hasUsage":true,"hasToolCall":false}"#;
+        let caps: CapabilityFlags = serde_json::from_str(json).unwrap();
+        assert_eq!(caps.can_think, None);
+        assert!(!caps.has_reasoning_levels);
+    }
+
+    #[test]
+    fn a_legacy_off_reasoning_level_loads_as_thinking_off() {
+        let json = r#"{"modelId":"m","contextWindow":8192,"contextWindowSource":"user_configured","maxOutputTokens":null,"requestTimeoutMs":30000,"reasoningLevel":"off"}"#;
+        let model: ModelConfig = serde_json::from_str(json).unwrap();
+        assert!(!model.thinking_enabled);
+        assert_eq!(
+            model.reasoning_level,
+            crate::context::budget::ReasoningLevel::Medium
+        );
+        let high = json.replace("\"off\"", "\"high\"");
+        let model: ModelConfig = serde_json::from_str(&high).unwrap();
+        assert!(model.thinking_enabled);
+        // A round trip keeps both settings.
+        let mut off = model.clone();
+        off.thinking_enabled = false;
+        let again: ModelConfig =
+            serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert_eq!(again, off);
+    }
+
+    #[test]
+    fn profiles_saved_before_the_setting_default_to_25_percent() {
+        let json = r#"{"modelId":"m","contextWindow":8192,"contextWindowSource":"user_configured","maxOutputTokens":null,"requestTimeoutMs":30000}"#;
+        let model: ModelConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(model.uncalibrated_margin_percent, 25);
+        assert_eq!(model.safety_margin_percent, 10);
+        assert!(model.thinking_enabled);
+        assert_eq!(ModelConfig::default().uncalibrated_margin_percent, 25);
+        assert_eq!(ModelConfig::default().safety_margin_percent, 10);
+    }
 
     #[test]
     fn api_style_serializes_to_snake_case() {

@@ -22,7 +22,7 @@ use catalysta_core::conversation::Message;
 use catalysta_core::provider::capabilities::CapabilitySource;
 use catalysta_core::provider::errors::ProviderError;
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
-use catalysta_core::provider::traits::ProviderFromProfile;
+use catalysta_core::provider::traits::{ChatOptions, Provider, ProviderFromProfile};
 use catalysta_core::request_queue::CancellationHandle;
 use catalysta_core::settings::ProviderProfile;
 
@@ -100,6 +100,24 @@ fn spawn_mock_with_flag(port: u16, flag: &str) -> MockEndpoint {
         .spawn()
         .expect("spawn the mock endpoint binary");
     MockEndpoint { child }
+}
+
+/// Options that ask for streamed usage, as the chat pipeline does.
+fn with_usage() -> ChatOptions {
+    ChatOptions {
+        max_tokens: None,
+        include_usage: true,
+        reasoning_effort: None,
+        disable_thinking: false,
+    }
+}
+
+/// The mock's true prompt count for a single user message.
+fn true_prompt_tokens(text: &str) -> u32 {
+    catalysta_mock::count_prompt_tokens(
+        &[serde_json::json!({"role": "user", "content": text})],
+        1.0,
+    )
 }
 
 /// Launch the mock endpoint with any combination of flags.
@@ -340,10 +358,15 @@ fn streamed_chat_reassembles_tokens_in_order_and_parses_usage() {
     let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
 
     let mut received: Vec<String> = Vec::new();
-    let result = provider.chat(vec![Message::user("hello")], None, &mut |_event| {
-        received.push("event".to_string());
-        Ok(())
-    });
+    let result = provider.chat_with_options(
+        vec![Message::user("hello")],
+        &with_usage(),
+        None,
+        &mut |_event| {
+            received.push("event".to_string());
+            Ok(())
+        },
+    );
 
     let final_response = result.expect("streaming chat should succeed");
     // At least one delta event is delivered before the final response.
@@ -357,8 +380,16 @@ fn streamed_chat_reassembles_tokens_in_order_and_parses_usage() {
         final_response.message.role,
         catalysta_core::conversation::models::Role::Assistant
     );
-    assert_eq!(final_response.usage.total_tokens, 20);
+    assert!(final_response.usage_reported);
+    assert_eq!(
+        final_response.usage.prompt_tokens,
+        true_prompt_tokens("hello")
+    );
     assert_eq!(final_response.usage.completion_tokens, 13);
+    assert_eq!(
+        final_response.usage.total_tokens,
+        true_prompt_tokens("hello") + 13
+    );
 }
 
 #[test]
@@ -374,14 +405,22 @@ fn streamed_chat_ignores_sse_comments_and_non_data_fields() {
     let provider = OpenAiCompatibleProvider::from_profile(&profile).unwrap();
 
     let response = provider
-        .chat(vec![Message::user("hello")], None, &mut |_event| Ok(()))
+        .chat_with_options(
+            vec![Message::user("hello")],
+            &with_usage(),
+            None,
+            &mut |_event| Ok(()),
+        )
         .expect("comment and field lines must be ignored, not parsed as data");
 
     assert_eq!(
         response.message.content,
         catalysta_mock::STREAM_WORDS.concat()
     );
-    assert_eq!(response.usage.total_tokens, 20);
+    assert_eq!(
+        response.usage.total_tokens,
+        true_prompt_tokens("hello") + 13
+    );
 }
 
 #[test]
@@ -520,7 +559,10 @@ fn streamed_parallel_tool_calls_are_assembled_from_partial_json() {
         assert_eq!(call.arguments, expected);
     }
     assert!(response.message.content.is_empty());
-    assert_eq!(response.usage.total_tokens, 30);
+    assert!(
+        !response.usage_reported,
+        "usage was not requested, so the mock sends none"
+    );
 }
 
 #[test]
@@ -591,4 +633,327 @@ fn fail_then_succeed_retries_and_completes() {
         "expected multiple streamed events, got {}",
         received.len()
     );
+}
+
+#[test]
+fn usage_is_reported_only_when_requested() {
+    let port = free_port();
+    let _mock = spawn_mock_stream(port);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+
+    let plain = provider
+        .chat(vec![Message::user("hello")], None, &mut |_| Ok(()))
+        .unwrap();
+    assert!(!plain.usage_reported);
+    let asked = provider
+        .chat_with_options(
+            vec![Message::user("hello")],
+            &with_usage(),
+            None,
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+    assert!(asked.usage_reported);
+}
+
+#[test]
+fn rejected_stream_options_fall_back_once_and_are_remembered() {
+    // PR-10 / K-016: a server that refuses `stream_options` still chats.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-stream-options"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+
+    for _ in 0..2 {
+        let response = provider
+            .chat_with_options(
+                vec![Message::user("hello")],
+                &with_usage(),
+                None,
+                &mut |_| Ok(()),
+            )
+            .expect("the provider retries without stream_options");
+        assert!(!response.usage_reported);
+        assert_eq!(
+            response.message.content,
+            catalysta_mock::STREAM_WORDS.concat()
+        );
+    }
+    assert!(provider.usage_option_rejected());
+}
+
+#[test]
+fn a_request_over_the_window_surfaces_as_context_overflow() {
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--context-window", "64"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+
+    let small = ChatOptions {
+        max_tokens: Some(16),
+        include_usage: true,
+        reasoning_effort: None,
+        disable_thinking: false,
+    };
+    provider
+        .chat_with_options(vec![Message::user("hi")], &small, None, &mut |_| Ok(()))
+        .expect("a short request fits");
+
+    let result = provider.chat_with_options(
+        vec![Message::user("x".repeat(400))],
+        &small,
+        None,
+        &mut |_| Ok(()),
+    );
+    assert!(
+        matches!(result, Err(ProviderError::ContextOverflow(_))),
+        "expected ContextOverflow, got {result:?}"
+    );
+}
+
+#[test]
+fn max_tokens_counts_against_the_window() {
+    // The mock checks prompt + max_tokens, as servers that reserve output do.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--context-window", "64"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    let options = ChatOptions {
+        max_tokens: Some(60),
+        include_usage: false,
+        reasoning_effort: None,
+        disable_thinking: false,
+    };
+    let result =
+        provider.chat_with_options(vec![Message::user("hi")], &options, None, &mut |_| Ok(()));
+    assert!(matches!(result, Err(ProviderError::ContextOverflow(_))));
+}
+
+#[test]
+fn skewed_and_wrong_usage_are_reported_as_configured() {
+    let port = free_port();
+    let _mock = spawn_mock_with_args(
+        port,
+        &["--stream", "--token-skew", "1.5", "--usage-factor", "0.5"],
+    );
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    let response = provider
+        .chat_with_options(
+            vec![Message::user("hello")],
+            &with_usage(),
+            None,
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+    let true_count = catalysta_mock::count_prompt_tokens(
+        &[serde_json::json!({"role": "user", "content": "hello"})],
+        1.5,
+    );
+    assert_eq!(
+        response.usage.prompt_tokens,
+        (f64::from(true_count) * 0.5).round() as u32
+    );
+}
+
+#[test]
+fn a_reply_longer_than_the_request_timeout_still_completes() {
+    // Regression: the request timeout was a total timeout, so any reply that
+    // took longer to stream than the timeout was cut off and lost. ~27 lines at
+    // 50 ms take well over the 400 ms timeout; each gap is far under it.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--token-delay-ms", "50"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let mut profile = connectable_profile("p1", &base_url);
+    profile.model.request_timeout_ms = 400;
+    let provider = OpenAiCompatibleProvider::new(profile);
+
+    let start = std::time::Instant::now();
+    let response = provider
+        .chat(vec![Message::user("hello")], None, &mut |_| Ok(()))
+        .expect("a slow but steady stream must not time out");
+    assert!(
+        start.elapsed() > Duration::from_millis(400),
+        "the stream outlasted the timeout"
+    );
+    assert_eq!(
+        response.message.content,
+        catalysta_mock::STREAM_WORDS.concat()
+    );
+}
+
+#[test]
+fn a_stalled_stream_still_times_out() {
+    // A gap between chunks longer than the request timeout fails the request.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--token-delay-ms", "1500"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let mut profile = connectable_profile("p1", &base_url);
+    profile.model.request_timeout_ms = 300;
+    let provider = OpenAiCompatibleProvider::new(profile);
+
+    let start = std::time::Instant::now();
+    let result = provider.chat(vec![Message::user("hello")], None, &mut |_| Ok(()));
+    assert!(result.is_err(), "expected a timeout, got {result:?}");
+    assert!(start.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn a_slow_start_within_the_response_start_timeout_completes() {
+    // A local server reading a long prompt sends nothing for longer than the
+    // request timeout; the response start timeout covers that wait (D-038).
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--start-delay-ms", "1200"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let mut profile = connectable_profile("p1", &base_url);
+    profile.model.request_timeout_ms = 300;
+    profile.model.response_start_timeout_ms = 5_000;
+    let provider = OpenAiCompatibleProvider::new(profile);
+
+    let response = provider
+        .chat(vec![Message::user("hello")], None, &mut |_| Ok(()))
+        .expect("a slow start within the start timeout must complete");
+    assert_eq!(
+        response.message.content,
+        catalysta_mock::STREAM_WORDS.concat()
+    );
+}
+
+#[test]
+fn a_reply_that_never_starts_hits_the_response_start_timeout() {
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--start-delay-ms", "5000"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let mut profile = connectable_profile("p1", &base_url);
+    profile.model.request_timeout_ms = 30_000;
+    profile.model.response_start_timeout_ms = 600;
+    let provider = OpenAiCompatibleProvider::new(profile);
+
+    let start = std::time::Instant::now();
+    let error = provider
+        .chat(vec![Message::user("hello")], None, &mut |_| Ok(()))
+        .expect_err("the reply never started in time");
+    assert!(
+        error.to_string().contains("Response start timeout"),
+        "the error names the setting: {error}"
+    );
+    assert!(start.elapsed() < Duration::from_secs(4), "not retried");
+}
+
+#[test]
+fn rejected_reasoning_effort_falls_back_once_and_is_remembered() {
+    // PR-12: a server that refuses `reasoning_effort` still chats.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-reasoning-effort"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    let options = ChatOptions {
+        max_tokens: None,
+        include_usage: true,
+        reasoning_effort: Some("high".into()),
+        disable_thinking: false,
+    };
+    for _ in 0..2 {
+        let response = provider
+            .chat_with_options(
+                vec![Message::user("hello")],
+                &options,
+                None,
+                &mut |_| Ok(()),
+            )
+            .expect("the provider retries without reasoning_effort");
+        assert_eq!(
+            response.message.content,
+            catalysta_mock::STREAM_WORDS.concat()
+        );
+        assert!(response.usage_reported, "other options are kept");
+    }
+    assert!(provider.reasoning_option_rejected());
+    assert!(!provider.usage_option_rejected());
+}
+
+#[test]
+fn reasoning_effort_is_sent_only_when_set() {
+    // The mock rejects the field whenever it is present, so a request without
+    // it (reasoning Off) must not trip the fallback.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-reasoning-effort"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    provider
+        .chat_with_options(
+            vec![Message::user("hello")],
+            &ChatOptions::default(),
+            None,
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+    assert!(!provider.reasoning_option_rejected());
+}
+
+#[test]
+fn rejected_thinking_switch_falls_back_once_and_is_remembered() {
+    // D-035: a server that refuses `chat_template_kwargs` still chats.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-chat-template-kwargs"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    let options = ChatOptions {
+        max_tokens: None,
+        include_usage: true,
+        reasoning_effort: None,
+        disable_thinking: true,
+    };
+    for _ in 0..2 {
+        let response = provider
+            .chat_with_options(
+                vec![Message::user("hello")],
+                &options,
+                None,
+                &mut |_| Ok(()),
+            )
+            .expect("the provider retries without chat_template_kwargs");
+        assert_eq!(
+            response.message.content,
+            catalysta_mock::STREAM_WORDS.concat()
+        );
+        assert!(response.usage_reported, "other options are kept");
+    }
+    assert!(provider.thinking_option_rejected());
+    assert!(!provider.reasoning_option_rejected());
+}
+
+#[test]
+fn the_thinking_switch_is_sent_only_when_thinking_is_off() {
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-chat-template-kwargs"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    let thinking_on = ChatOptions {
+        reasoning_effort: Some("medium".into()),
+        ..ChatOptions::default()
+    };
+    provider
+        .chat_with_options(
+            vec![Message::user("hello")],
+            &thinking_on,
+            None,
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+    assert!(!provider.thinking_option_rejected());
 }

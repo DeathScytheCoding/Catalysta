@@ -1,0 +1,818 @@
+//! Ledger persistence: the [`LedgerStore`] trait, a SQLite store, and an
+//! in-memory store for tests.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use anyhow::{anyhow, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+
+use super::calibration::{Calibration, CalibrationStore, FitSums};
+use super::{
+    content_hash, new_id, ContextOperation, Conversation, ItemKind, LedgerItem, NewItem,
+    OperationKind, Provenance,
+};
+use crate::conversation::history::{ASSISTANT_EVENT_KIND, USER_EVENT_KIND};
+use crate::event::Event;
+
+/// The `ledger_meta` key that marks the Sprint 3 event import as done.
+const LEGACY_IMPORT_KEY: &str = "legacy_event_import";
+
+/// Append-only storage for conversations, ledger items, and context operations.
+///
+/// There is deliberately no method that updates or deletes an item or an
+/// operation (`CX-1`).
+pub trait LedgerStore: Send + Sync {
+    /// Create a conversation.
+    fn create_conversation(&self, title: &str) -> Result<Conversation>;
+    /// All conversations, oldest first.
+    fn conversations(&self) -> Result<Vec<Conversation>>;
+    /// Append an item; the store assigns `id`, `seq`, hash, and time.
+    fn append_item(&self, item: NewItem) -> Result<LedgerItem>;
+    /// A conversation's items in ledger order.
+    fn items(&self, conversation_id: &str) -> Result<Vec<LedgerItem>>;
+    /// Record a context operation.
+    fn append_operation(
+        &self,
+        conversation_id: &str,
+        kind: OperationKind,
+        item_ids: &[String],
+        reason: &str,
+        decided_by: &str,
+    ) -> Result<ContextOperation>;
+    /// A conversation's operations in order.
+    fn operations(&self, conversation_id: &str) -> Result<Vec<ContextOperation>>;
+}
+
+/// The next turn number for a conversation: one past the highest turn so far.
+pub fn next_turn(items: &[LedgerItem]) -> u32 {
+    items.iter().map(|item| item.turn).max().unwrap_or(0) + 1
+}
+
+/// Build the ledger items for Sprint 3 `user`/`assistant` events, in order.
+///
+/// Each user event starts a turn; an assistant event's `reasoning` field, when
+/// present, becomes a separate reasoning item before the reply.
+fn legacy_items(conversation_id: &str, events: &[Event]) -> Vec<NewItem> {
+    let mut items = Vec::new();
+    let mut turn = 0;
+    for event in events {
+        let content = match event.payload.get("content").and_then(|c| c.as_str()) {
+            Some(content) => content.to_string(),
+            None => continue,
+        };
+        let run_id = format!("import_{}", event.id);
+        match event.kind.as_str() {
+            USER_EVENT_KIND => {
+                turn += 1;
+                items.push(NewItem::new(
+                    conversation_id,
+                    &run_id,
+                    turn,
+                    ItemKind::UserMessage,
+                    content,
+                ));
+            }
+            ASSISTANT_EVENT_KIND => {
+                let turn = turn.max(1);
+                if let Some(reasoning) = event
+                    .payload
+                    .get("reasoning")
+                    .and_then(|r| r.as_str())
+                    .filter(|r| !r.is_empty())
+                {
+                    items.push(NewItem::new(
+                        conversation_id,
+                        &run_id,
+                        turn,
+                        ItemKind::Reasoning,
+                        reasoning,
+                    ));
+                }
+                items.push(NewItem::new(
+                    conversation_id,
+                    &run_id,
+                    turn,
+                    ItemKind::AssistantMessage,
+                    content,
+                ));
+            }
+            _ => {}
+        }
+    }
+    items
+}
+
+/// SQLite-backed ledger, sharing the application database.
+pub struct SqliteLedgerStore {
+    conn: Mutex<Connection>,
+}
+
+impl SqliteLedgerStore {
+    /// Open the database at `path`, applying forward migrations.
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        crate::persistence_sqlite::migrations().to_latest(&mut conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().expect("ledger store mutex poisoned")
+    }
+
+    /// Import Sprint 3 `user`/`assistant` events into one conversation, once.
+    ///
+    /// Returns the created conversation, or `None` if the import already ran or
+    /// there was nothing to import. The import and its marker are written in one
+    /// transaction, so an interrupted import is retried whole.
+    pub fn import_legacy_events(&self, events: &[Event]) -> Result<Option<Conversation>> {
+        let mut conn = self.conn();
+        let done: Option<String> = conn
+            .query_row(
+                "SELECT value FROM ledger_meta WHERE key = ?1",
+                params![LEGACY_IMPORT_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if done.is_some() {
+            return Ok(None);
+        }
+        let tx = conn.transaction()?;
+        let conversation = Conversation {
+            id: new_id("conv"),
+            title: "Earlier conversation".to_string(),
+            created_at: events.first().map_or_else(Event::now_ms, |e| e.created_at),
+        };
+        let items = legacy_items(&conversation.id, events);
+        if !items.is_empty() {
+            insert_conversation(&tx, &conversation)?;
+            for item in items {
+                insert_item(&tx, item)?;
+            }
+        }
+        tx.execute(
+            "INSERT INTO ledger_meta (key, value) VALUES (?1, ?2)",
+            params![LEGACY_IMPORT_KEY, Event::now_ms().to_string()],
+        )?;
+        let imported = tx
+            .query_row(
+                "SELECT COUNT(*) FROM conversations WHERE id = ?1",
+                params![conversation.id],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count > 0)?;
+        tx.commit()?;
+        Ok(imported.then_some(conversation))
+    }
+}
+
+fn insert_conversation(conn: &Connection, conversation: &Conversation) -> Result<()> {
+    conn.execute(
+        "INSERT INTO conversations (id, title, created_at) VALUES (?1, ?2, ?3)",
+        params![conversation.id, conversation.title, conversation.created_at],
+    )?;
+    Ok(())
+}
+
+fn provenance_str(provenance: Provenance) -> &'static str {
+    match provenance {
+        Provenance::Trusted => "trusted",
+        Provenance::Untrusted => "untrusted",
+    }
+}
+
+fn insert_item(conn: &Connection, item: NewItem) -> Result<LedgerItem> {
+    let id = new_id("itm");
+    let hash = content_hash(item.kind, &item.content);
+    let created_at = Event::now_ms();
+    conn.execute(
+        "INSERT INTO ledger_items
+            (id, conversation_id, run_id, turn, kind, content, token_estimate,
+             provenance, refs, branch_id, content_hash, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, ?10, ?11)",
+        params![
+            id,
+            item.conversation_id,
+            item.run_id,
+            item.turn,
+            item.kind.as_str(),
+            item.content,
+            item.token_estimate,
+            provenance_str(item.provenance),
+            serde_json::to_string(&item.refs)?,
+            hash,
+            created_at,
+        ],
+    )?;
+    let seq = conn.last_insert_rowid() as u64;
+    Ok(LedgerItem {
+        id,
+        seq,
+        conversation_id: item.conversation_id,
+        run_id: item.run_id,
+        turn: item.turn,
+        kind: item.kind,
+        content: item.content,
+        token_estimate: item.token_estimate,
+        provenance: item.provenance,
+        refs: item.refs,
+        branch_id: None,
+        content_hash: hash,
+        created_at,
+    })
+}
+
+impl LedgerStore for SqliteLedgerStore {
+    fn create_conversation(&self, title: &str) -> Result<Conversation> {
+        let conversation = Conversation {
+            id: new_id("conv"),
+            title: title.to_string(),
+            created_at: Event::now_ms(),
+        };
+        insert_conversation(&self.conn(), &conversation)?;
+        Ok(conversation)
+    }
+
+    fn conversations(&self) -> Result<Vec<Conversation>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT id, title, created_at FROM conversations ORDER BY created_at, id")?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(Conversation {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    created_at: row.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    fn append_item(&self, item: NewItem) -> Result<LedgerItem> {
+        insert_item(&self.conn(), item)
+    }
+
+    fn items(&self, conversation_id: &str) -> Result<Vec<LedgerItem>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT seq, id, conversation_id, run_id, turn, kind, content, token_estimate,
+                    provenance, refs, branch_id, content_hash, created_at
+             FROM ledger_items WHERE conversation_id = ?1 ORDER BY seq",
+        )?;
+        let rows = stmt
+            .query_map(params![conversation_id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, u32>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, u32>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, String>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, String>(11)?,
+                    row.get::<_, i64>(12)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(
+                |(
+                    seq,
+                    id,
+                    conversation_id,
+                    run_id,
+                    turn,
+                    kind,
+                    content,
+                    token_estimate,
+                    provenance,
+                    refs,
+                    branch_id,
+                    content_hash,
+                    created_at,
+                )| {
+                    Ok(LedgerItem {
+                        id,
+                        seq: seq as u64,
+                        conversation_id,
+                        run_id,
+                        turn,
+                        kind: ItemKind::parse(&kind)
+                            .ok_or_else(|| anyhow!("unknown ledger item kind {kind:?}"))?,
+                        content,
+                        token_estimate,
+                        provenance: if provenance == "trusted" {
+                            Provenance::Trusted
+                        } else {
+                            Provenance::Untrusted
+                        },
+                        refs: serde_json::from_str(&refs)?,
+                        branch_id,
+                        content_hash,
+                        created_at,
+                    })
+                },
+            )
+            .collect()
+    }
+
+    fn append_operation(
+        &self,
+        conversation_id: &str,
+        kind: OperationKind,
+        item_ids: &[String],
+        reason: &str,
+        decided_by: &str,
+    ) -> Result<ContextOperation> {
+        let conn = self.conn();
+        let id = new_id("op");
+        let created_at = Event::now_ms();
+        conn.execute(
+            "INSERT INTO context_operations
+                (id, conversation_id, kind, item_ids, reason, decided_by, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                id,
+                conversation_id,
+                kind.as_str(),
+                serde_json::to_string(item_ids)?,
+                reason,
+                decided_by,
+                created_at
+            ],
+        )?;
+        Ok(ContextOperation {
+            id,
+            seq: conn.last_insert_rowid() as u64,
+            conversation_id: conversation_id.to_string(),
+            kind,
+            item_ids: item_ids.to_vec(),
+            reason: reason.to_string(),
+            decided_by: decided_by.to_string(),
+            created_at,
+        })
+    }
+
+    fn operations(&self, conversation_id: &str) -> Result<Vec<ContextOperation>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT seq, id, kind, item_ids, reason, decided_by, created_at
+             FROM context_operations WHERE conversation_id = ?1 ORDER BY seq",
+        )?;
+        let rows = stmt
+            .query_map(params![conversation_id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, i64>(6)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(
+                |(seq, id, kind, item_ids, reason, decided_by, created_at)| {
+                    Ok(ContextOperation {
+                        id,
+                        seq: seq as u64,
+                        conversation_id: conversation_id.to_string(),
+                        kind: OperationKind::parse(&kind)
+                            .ok_or_else(|| anyhow!("unknown context operation {kind:?}"))?,
+                        item_ids: serde_json::from_str(&item_ids)?,
+                        reason,
+                        decided_by,
+                        created_at,
+                    })
+                },
+            )
+            .collect()
+    }
+}
+
+impl CalibrationStore for SqliteLedgerStore {
+    fn load_calibration(&self, profile_id: &str) -> Result<Calibration> {
+        let row = self
+            .conn()
+            .query_row(
+                "SELECT factor, samples, no_usage_responses, usage_option_rejected,
+                        reasoning_option_rejected, thinking_option_rejected,
+                        overhead, fit_w, fit_x, fit_y, fit_xx, fit_xy, max_raw
+                 FROM token_calibration WHERE profile_id = ?1",
+                params![profile_id],
+                |row| {
+                    Ok(Calibration {
+                        factor: row.get(0)?,
+                        samples: row.get(1)?,
+                        no_usage_responses: row.get(2)?,
+                        usage_option_rejected: row.get::<_, i64>(3)? != 0,
+                        reasoning_option_rejected: row.get::<_, i64>(4)? != 0,
+                        thinking_option_rejected: row.get::<_, i64>(5)? != 0,
+                        overhead: row.get(6)?,
+                        fit: FitSums {
+                            w: row.get(7)?,
+                            x: row.get(8)?,
+                            y: row.get(9)?,
+                            xx: row.get(10)?,
+                            xy: row.get(11)?,
+                        },
+                        max_raw: row.get(12)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row.unwrap_or_default())
+    }
+
+    fn save_calibration(&self, profile_id: &str, calibration: &Calibration) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO token_calibration
+                (profile_id, factor, samples, no_usage_responses, usage_option_rejected,
+                 reasoning_option_rejected, thinking_option_rejected,
+                 overhead, fit_w, fit_x, fit_y, fit_xx, fit_xy, max_raw)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             ON CONFLICT(profile_id) DO UPDATE SET
+                factor = excluded.factor,
+                samples = excluded.samples,
+                no_usage_responses = excluded.no_usage_responses,
+                usage_option_rejected = excluded.usage_option_rejected,
+                reasoning_option_rejected = excluded.reasoning_option_rejected,
+                thinking_option_rejected = excluded.thinking_option_rejected,
+                overhead = excluded.overhead,
+                fit_w = excluded.fit_w,
+                fit_x = excluded.fit_x,
+                fit_y = excluded.fit_y,
+                fit_xx = excluded.fit_xx,
+                fit_xy = excluded.fit_xy,
+                max_raw = excluded.max_raw",
+            params![
+                profile_id,
+                calibration.factor,
+                calibration.samples,
+                calibration.no_usage_responses,
+                calibration.usage_option_rejected as i64,
+                calibration.reasoning_option_rejected as i64,
+                calibration.thinking_option_rejected as i64,
+                calibration.overhead,
+                calibration.fit.w,
+                calibration.fit.x,
+                calibration.fit.y,
+                calibration.fit.xx,
+                calibration.fit.xy,
+                calibration.max_raw,
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+/// An in-memory ledger for tests and the soak suite.
+#[derive(Debug, Default)]
+pub struct MemoryLedgerStore {
+    state: Mutex<MemoryState>,
+}
+
+#[derive(Debug, Default)]
+struct MemoryState {
+    conversations: Vec<Conversation>,
+    items: Vec<LedgerItem>,
+    operations: Vec<ContextOperation>,
+    calibration: std::collections::HashMap<String, Calibration>,
+}
+
+impl LedgerStore for MemoryLedgerStore {
+    fn create_conversation(&self, title: &str) -> Result<Conversation> {
+        let conversation = Conversation {
+            id: new_id("conv"),
+            title: title.to_string(),
+            created_at: Event::now_ms(),
+        };
+        self.state
+            .lock()
+            .unwrap()
+            .conversations
+            .push(conversation.clone());
+        Ok(conversation)
+    }
+
+    fn conversations(&self) -> Result<Vec<Conversation>> {
+        Ok(self.state.lock().unwrap().conversations.clone())
+    }
+
+    fn append_item(&self, item: NewItem) -> Result<LedgerItem> {
+        let mut state = self.state.lock().unwrap();
+        if !state
+            .conversations
+            .iter()
+            .any(|c| c.id == item.conversation_id)
+        {
+            anyhow::bail!("no conversation {}", item.conversation_id);
+        }
+        let stored = LedgerItem {
+            id: new_id("itm"),
+            seq: state.items.len() as u64 + 1,
+            content_hash: content_hash(item.kind, &item.content),
+            conversation_id: item.conversation_id,
+            run_id: item.run_id,
+            turn: item.turn,
+            kind: item.kind,
+            content: item.content,
+            token_estimate: item.token_estimate,
+            provenance: item.provenance,
+            refs: item.refs,
+            branch_id: None,
+            created_at: Event::now_ms(),
+        };
+        state.items.push(stored.clone());
+        Ok(stored)
+    }
+
+    fn items(&self, conversation_id: &str) -> Result<Vec<LedgerItem>> {
+        Ok(self
+            .state
+            .lock()
+            .unwrap()
+            .items
+            .iter()
+            .filter(|item| item.conversation_id == conversation_id)
+            .cloned()
+            .collect())
+    }
+
+    fn append_operation(
+        &self,
+        conversation_id: &str,
+        kind: OperationKind,
+        item_ids: &[String],
+        reason: &str,
+        decided_by: &str,
+    ) -> Result<ContextOperation> {
+        let mut state = self.state.lock().unwrap();
+        let operation = ContextOperation {
+            id: new_id("op"),
+            seq: state.operations.len() as u64 + 1,
+            conversation_id: conversation_id.to_string(),
+            kind,
+            item_ids: item_ids.to_vec(),
+            reason: reason.to_string(),
+            decided_by: decided_by.to_string(),
+            created_at: Event::now_ms(),
+        };
+        state.operations.push(operation.clone());
+        Ok(operation)
+    }
+
+    fn operations(&self, conversation_id: &str) -> Result<Vec<ContextOperation>> {
+        Ok(self
+            .state
+            .lock()
+            .unwrap()
+            .operations
+            .iter()
+            .filter(|op| op.conversation_id == conversation_id)
+            .cloned()
+            .collect())
+    }
+}
+
+impl CalibrationStore for MemoryLedgerStore {
+    fn load_calibration(&self, profile_id: &str) -> Result<Calibration> {
+        Ok(self
+            .state
+            .lock()
+            .unwrap()
+            .calibration
+            .get(profile_id)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn save_calibration(&self, profile_id: &str, calibration: &Calibration) -> Result<()> {
+        self.state
+            .lock()
+            .unwrap()
+            .calibration
+            .insert(profile_id.to_string(), calibration.clone());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::persistence::EventStore;
+    use crate::persistence_sqlite::SqliteEventStore;
+    use std::path::PathBuf;
+
+    fn temp_db(name: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("catalysta-ledger-{name}-{nanos}.sqlite"))
+    }
+
+    #[test]
+    fn sqlite_store_appends_and_reads_in_order() {
+        let store = SqliteLedgerStore::open(&temp_db("order")).unwrap();
+        let conversation = store.create_conversation("t").unwrap();
+        let first = store
+            .append_item(NewItem::new(
+                &conversation.id,
+                "r1",
+                1,
+                ItemKind::UserMessage,
+                "hello",
+            ))
+            .unwrap();
+        let second = store
+            .append_item(NewItem::new(
+                &conversation.id,
+                "r1",
+                1,
+                ItemKind::AssistantMessage,
+                "hi there",
+            ))
+            .unwrap();
+        assert!(second.seq > first.seq);
+        let items = store.items(&conversation.id).unwrap();
+        assert_eq!(items, vec![first, second]);
+        assert_eq!(next_turn(&items), 2);
+    }
+
+    #[test]
+    fn sqlite_rejects_updates_and_deletes() {
+        let path = temp_db("immutable");
+        let store = SqliteLedgerStore::open(&path).unwrap();
+        let conversation = store.create_conversation("t").unwrap();
+        store
+            .append_item(NewItem::new(
+                &conversation.id,
+                "r",
+                1,
+                ItemKind::UserMessage,
+                "x",
+            ))
+            .unwrap();
+        store
+            .append_operation(&conversation.id, OperationKind::Drop, &[], "r", "test")
+            .unwrap();
+        let conn = Connection::open(&path).unwrap();
+        for statement in [
+            "UPDATE ledger_items SET content = 'changed'",
+            "DELETE FROM ledger_items",
+            "UPDATE context_operations SET reason = 'changed'",
+            "DELETE FROM context_operations",
+        ] {
+            let error = conn.execute(statement, []).unwrap_err().to_string();
+            assert!(error.contains("immutable"), "{statement}: {error}");
+        }
+    }
+
+    #[test]
+    fn hashes_are_unchanged_after_further_appends() {
+        let store = SqliteLedgerStore::open(&temp_db("hashes")).unwrap();
+        let conversation = store.create_conversation("t").unwrap();
+        for n in 0..20 {
+            store
+                .append_item(NewItem::new(
+                    &conversation.id,
+                    "r",
+                    n,
+                    ItemKind::UserMessage,
+                    format!("message {n}"),
+                ))
+                .unwrap();
+        }
+        let before = store.items(&conversation.id).unwrap();
+        for n in 20..40 {
+            store
+                .append_item(NewItem::new(
+                    &conversation.id,
+                    "r",
+                    n,
+                    ItemKind::AssistantMessage,
+                    format!("reply {n}"),
+                ))
+                .unwrap();
+        }
+        let after = store.items(&conversation.id).unwrap();
+        for (old, new) in before.iter().zip(&after) {
+            assert_eq!(old, new);
+            assert_eq!(new.content_hash, content_hash(new.kind, &new.content));
+        }
+    }
+
+    #[test]
+    fn legacy_events_are_imported_once_in_order() {
+        let path = temp_db("import");
+        let events = SqliteEventStore::open(&path).unwrap();
+        events
+            .append(&Event::new(
+                USER_EVENT_KIND,
+                serde_json::json!({"role": "user", "content": "q1"}),
+            ))
+            .unwrap();
+        events
+            .append(&Event::new(
+                ASSISTANT_EVENT_KIND,
+                serde_json::json!({"role": "assistant", "content": "a1", "reasoning": "think"}),
+            ))
+            .unwrap();
+        events
+            .append(&Event::new("record", serde_json::json!({"text": "noise"})))
+            .unwrap();
+        events
+            .append(&Event::new(
+                USER_EVENT_KIND,
+                serde_json::json!({"role": "user", "content": "q2"}),
+            ))
+            .unwrap();
+        let all = events.read_all().unwrap();
+
+        let store = SqliteLedgerStore::open(&path).unwrap();
+        let conversation = store
+            .import_legacy_events(&all)
+            .unwrap()
+            .expect("the first import creates a conversation");
+        let items = store.items(&conversation.id).unwrap();
+        let summary: Vec<(u32, ItemKind, &str)> = items
+            .iter()
+            .map(|i| (i.turn, i.kind, i.content.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (1, ItemKind::UserMessage, "q1"),
+                (1, ItemKind::Reasoning, "think"),
+                (1, ItemKind::AssistantMessage, "a1"),
+                (2, ItemKind::UserMessage, "q2"),
+            ]
+        );
+        // The events themselves are untouched, and a second run does nothing.
+        assert_eq!(events.read_all().unwrap(), all);
+        assert!(store.import_legacy_events(&all).unwrap().is_none());
+        assert_eq!(store.conversations().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn import_with_no_chat_events_creates_nothing() {
+        let store = SqliteLedgerStore::open(&temp_db("empty-import")).unwrap();
+        assert!(store.import_legacy_events(&[]).unwrap().is_none());
+        assert!(store.conversations().unwrap().is_empty());
+    }
+
+    #[test]
+    fn migration_5_resets_old_calibration_but_keeps_rejections() {
+        let path = temp_db("migration5");
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            crate::persistence_sqlite::migrations()
+                .to_version(&mut conn, 4)
+                .unwrap();
+            conn.execute(
+                "INSERT INTO token_calibration VALUES ('p', 2.18, 6, 0, 1, 0, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let store = SqliteLedgerStore::open(&path).unwrap();
+        let calibration = store.load_calibration("p").unwrap();
+        assert!(!calibration.is_calibrated());
+        assert_eq!(calibration.factor, 1.0);
+        assert!(calibration.usage_option_rejected);
+        assert!(calibration.thinking_option_rejected);
+    }
+
+    #[test]
+    fn calibration_round_trips() {
+        let store = SqliteLedgerStore::open(&temp_db("calibration")).unwrap();
+        assert_eq!(store.load_calibration("p").unwrap(), Calibration::default());
+        let mut calibration = Calibration {
+            usage_option_rejected: true,
+            reasoning_option_rejected: true,
+            thinking_option_rejected: true,
+            no_usage_responses: 1,
+            ..Calibration::default()
+        };
+        for (raw, reported) in [(10, 30), (200, 300), (900, 1_200)] {
+            calibration.observe(raw, Some(reported));
+        }
+        store.save_calibration("p", &calibration).unwrap();
+        assert_eq!(store.load_calibration("p").unwrap(), calibration);
+    }
+}

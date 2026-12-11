@@ -6,15 +6,21 @@
 // streamed payloads and forwards user actions.
 //
 // Contract (see `docs/MASTER-SPEC.md` §3):
-//   * `startChat(profileId, messages)` runs through the serialized request
-//     pipeline (ARCH-7) and returns a queue entry id.
+//   * The core owns the conversation (ARCH-2). `sendChat(profileId,
+//     conversationId, text)` sends only the new message; the core builds the
+//     request from the ledger, runs the preflight guard, and returns a queue
+//     entry id. A guard refusal (`chat-error` with kind `guard`/`budget`) means
+//     nothing was sent or recorded, so the message goes back to the input box.
 //   * `listen("chat-event", ...)` receives streamed `NormalizedResponse`
 //     payloads with full accumulated content after each token batch.
 //   * `listen("chat-complete", ...)` / `listen("chat-error", ...)` /
 //     `listen("chat-cancelled", ...)` tell the UI when the stream ends so it can
 //     finalize the last assistant message.
 //   * `cancelChat(entryId)` flags the in-flight request so the stream stops.
-//   * `resumeChat()` returns persisted events the UI reconstructs from.
+//   * `resumeChat(conversationId)` returns ledger items the UI renders from.
+//   * The context meter shows the core's calibrated estimate of the next
+//     request against the input budget (`getContextUsage`, `chat-complete`).
+//   * `chat-warning` reports missing usage or suspected server truncation.
 //
 // Steering (S3-07): the request pipeline is strictly serialized, so a message
 // submitted while a turn is streaming is enqueued and runs at the next boundary
@@ -29,45 +35,39 @@ import './Chat.css';
 import {
   type ChatCompletePayload,
   type ChatErrorPayload,
-  type ChatEvent as PersistedChatEvent,
   type ChatEventPayload,
   type ChatMessage,
   type ChatUsage,
+  type ChatWarningPayload,
+  type ContextUsage,
   cancelChat,
+  createConversation,
+  getContextUsage,
+  listConversations,
   listProfiles,
   loadAppSettings,
+  messagesFromItems,
+  type ProviderProfile,
+  REASONING_LEVELS,
+  type ReasoningLevel,
   resumeChat,
-  startChat,
+  saveProfile,
+  sendChat,
 } from '../settings';
 
-export interface Profile {
-  id: string;
-  name: string;
-  model: { modelId: string; contextWindow: number | null };
-}
+export type Profile = ProviderProfile;
 
 type ChatStatus = 'idle' | 'streaming' | 'error' | 'cancelled';
 
-/** Rebuild a conversation from persisted `user` and `assistant` events. */
-function reconstructMessages(events: PersistedChatEvent[]): ChatMessage[] {
-  const messages: ChatMessage[] = [];
-  for (const event of events) {
-    if (event.kind !== 'assistant' && event.kind !== 'user') {
-      continue;
-    }
-    const role = (event.payload.role ?? event.kind) as ChatMessage['role'];
-    const content = (event.payload.content ?? '') as string;
-    const reasoning = typeof event.payload.reasoning === 'string' ? event.payload.reasoning : '';
-    messages.push(reasoning ? { role, content, reasoning } : { role, content });
-  }
-  return messages;
-}
-
-function formatUsage(usage: ChatUsage | null | undefined): string {
-  const tokens = usage?.total_tokens ?? 0;
-  const prompt = usage?.prompt_tokens ?? 0;
-  const completion = usage?.completion_tokens ?? 0;
-  return `${tokens} tokens · in ${prompt} / out ${completion}`;
+function formatContext(context: ContextUsage, usage: ChatUsage | null): string {
+  const budget =
+    context.inputBudget !== null
+      ? `~${context.estimate} of ${context.inputBudget} input tokens`
+      : `~${context.estimate} tokens · no context window set`;
+  const last = usage
+    ? ` · last reply: in ${usage.prompt_tokens} / out ${usage.completion_tokens}`
+    : '';
+  return `${budget}${last}`;
 }
 
 /**
@@ -150,21 +150,113 @@ function Typewriter({
   );
 }
 
+/**
+ * Copy `text` to the clipboard as-is: the reply's raw markdown, so symbols such
+ * as `**` and `#` are kept. Falls back to a hidden text area and the copy
+ * command where the async clipboard API is unavailable.
+ */
+async function copyText(text: string): Promise<void> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch {
+    // Fall through to the fallback below.
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  const ok = document.execCommand('copy');
+  document.body.removeChild(area);
+  if (!ok) {
+    throw new Error('copy failed');
+  }
+}
+
+/** A small button under a reply that copies its raw markdown. */
+function CopyButton({ text }: { text: string }): JSX.Element {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  useEffect(() => {
+    if (state === 'idle') {
+      return;
+    }
+    const timer = setTimeout(() => setState('idle'), 1500);
+    return () => clearTimeout(timer);
+  }, [state]);
+  return (
+    <div className="chat__reply-actions">
+      <button
+        type="button"
+        className="chat__copy"
+        title="Copy the reply as plain text, with its markdown"
+        onClick={() => {
+          copyText(text)
+            .then(() => setState('copied'))
+            .catch(() => setState('failed'));
+        }}
+      >
+        {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy'}
+      </button>
+    </div>
+  );
+}
+
+/** A lightbulb outline, for the thinking switch. */
+function LightbulbIcon(): JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M9 18h6" />
+      <path d="M10 22h4" />
+      <path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z" />
+    </svg>
+  );
+}
+
 function Chat(): JSX.Element {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [status, setStatus] = useState<ChatStatus>('idle');
   const [error, setError] = useState('');
   const [usage, setUsage] = useState<ChatUsage | null>(null);
+  const [context, setContext] = useState<ContextUsage | null>(null);
+  const [warning, setWarning] = useState('');
+  const [conversationId, setConversationId] = useState('');
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   // The queue entry id of the in-flight chat, so terminal events can be gated to
   // it and queued/steering messages stay visible.
   const activeEntryIdRef = useRef<number | null>(null);
+  // Set while `sendChat` has been called but its entry id has not come back. A
+  // turn the guard refuses can end before then, so terminal events that arrive
+  // in that window are held here by entry id and replayed once the id is known.
+  const awaitingEntryRef = useRef(false);
+  const earlyTerminalRef = useRef(new Map<number, () => void>());
   // A queued (steered) message the user typed while streaming; sent once the
-  // in-flight turn ends.
+  // in-flight turn completes, or at once with "Send now", which stops the
+  // reply first. Kept, not sent, when the turn fails or the user stops it.
   const queuedMessageRef = useRef<string | null>(null);
+  // Set by "Send now" while streaming: send the queued message once the
+  // cancellation it asked for arrives.
+  const sendQueuedAfterCancelRef = useRef(false);
+  // The latest `onSendQueued`, for the listeners registered once on mount.
+  const sendQueuedRef = useRef<() => Promise<void>>(async () => {});
 
   // Mirror of `status` so the frozen listener callbacks below read the live
   // value instead of the one captured on the first render.
@@ -181,6 +273,8 @@ function Chat(): JSX.Element {
   const liveIndexRef = useRef<number | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
   messagesRef.current = messages;
+  // The text of the turn in flight, restored to the input if the guard refuses it.
+  const pendingTextRef = useRef('');
 
   // Keep the newest content in view unless the user scrolled up to read.
   const listRef = useRef<HTMLOListElement | null>(null);
@@ -223,10 +317,15 @@ function Chat(): JSX.Element {
           selectedId && list.some((p) => p.id === selectedId) ? selectedId : (list[0]?.id ?? ''),
         );
 
-        const resumed = await resumeChat();
+        // Resume the most recent conversation, or start the first one.
+        const conversations = await listConversations();
+        const current =
+          conversations[conversations.length - 1] ?? (await createConversation('Conversation'));
+        setConversationId(current.id);
+        const resumed = await resumeChat(current.id);
         setLiveIndex(null);
         setCancelledAfter(null);
-        setMessages(reconstructMessages(resumed));
+        setMessages(messagesFromItems(resumed));
         setStatusMsg('');
       } catch (err) {
         setError(String(err instanceof Error ? err.message : err));
@@ -239,6 +338,13 @@ function Chat(): JSX.Element {
     // Streamed assistant content (full accumulated after each token batch).
     const onChat = (event: Event<ChatEventPayload>) => {
       const payload = event.payload;
+      // Only the active turn's reply is shown. While its id is on its way back
+      // from `sendChat`, no other turn can be streaming.
+      const active = activeEntryIdRef.current;
+      const awaitingThis = awaitingEntryRef.current && active === null;
+      if (payload.entryId !== active && !awaitingThis) {
+        return;
+      }
       setUsage(payload.usage);
       const reply: ChatMessage = {
         role: 'assistant',
@@ -256,53 +362,92 @@ function Chat(): JSX.Element {
       setLiveIndex(liveIndexRef.current);
     };
 
+    // Run a terminal handler only for the active turn. While its id is still on
+    // its way back from `sendChat`, hold the handler until it arrives; events
+    // for any other turn (one steered past) are ignored.
+    const forActiveTurn = (entryId: number, run: () => void) => {
+      if (entryId === activeEntryIdRef.current) {
+        run();
+      } else if (awaitingEntryRef.current) {
+        earlyTerminalRef.current.set(entryId, run);
+      }
+    };
+
     // Terminal: stream finished successfully.
     const onComplete = (event: Event<ChatCompletePayload>) => {
       const payload = event.payload;
-      // Only finalize the turn that actually finished; ignore stale events left
-      // over from a previous turn that was steered past.
-      if (payload.entryId !== activeEntryIdRef.current) {
-        return;
-      }
+      forActiveTurn(payload.entryId, () => finishComplete(payload));
+    };
+    const finishComplete = (payload: ChatCompletePayload) => {
       setUsage(payload.usage);
+      setContext(payload.context);
       activeEntryIdRef.current = null;
       if (statusRef.current === 'streaming') {
         setStatus('idle');
       }
       setStatusMsg('');
+      if (queuedMessageRef.current !== null) {
+        // After React has rendered the finished reply.
+        setTimeout(() => void sendQueuedRef.current(), 0);
+      }
     };
 
     // Terminal: stream failed.
     const onError = (event: Event<ChatErrorPayload>) => {
       const payload = event.payload;
-      if (payload.entryId !== activeEntryIdRef.current) {
-        return;
-      }
+      forActiveTurn(payload.entryId, () => finishError(payload));
+    };
+    const finishError = (payload: ChatErrorPayload) => {
       activeEntryIdRef.current = null;
       setStatus('error');
       setStatusMsg('');
       setError(payload.error || 'Streaming failed.');
+      sendQueuedAfterCancelRef.current = false;
+      if (payload.kind === 'guard' || payload.kind === 'budget' || payload.kind === 'profile') {
+        // Nothing was sent or recorded: take the message back out of the view
+        // and return its text to the input box.
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          return last && last.role === 'user' ? prev.slice(0, -1) : prev;
+        });
+        setInput((current) => current || pendingTextRef.current);
+      }
+    };
+
+    const onWarning = (event: Event<ChatWarningPayload>) => {
+      setWarning(event.payload.message);
     };
 
     // Terminal: stream was cancelled. Distinct from failure so the UI shows a
     // neutral "Cancelled." message instead of an error state.
     const onCancelled = (event: Event<{ entryId: number }>) => {
-      const payload = event.payload;
-      if (payload.entryId !== activeEntryIdRef.current) {
-        return;
-      }
+      forActiveTurn(event.payload.entryId, finishCancelled);
+    };
+    const finishCancelled = () => {
       activeEntryIdRef.current = null;
       setStatus('cancelled');
       setStatusMsg('');
       setError('');
       // Mark where the turn was cut off, right after the partial reply.
       setCancelledAfter(messagesRef.current.length);
+      if (sendQueuedAfterCancelRef.current) {
+        sendQueuedAfterCancelRef.current = false;
+        setTimeout(() => void sendQueuedRef.current(), 0);
+      }
     };
 
     track(listen<ChatEventPayload>('chat-event', onChat));
     track(listen<ChatCompletePayload>('chat-complete', onComplete));
     track(listen<ChatErrorPayload>('chat-error', onError));
     track(listen<{ entryId: number }>('chat-cancelled', onCancelled));
+    track(listen<ChatWarningPayload>('chat-warning', onWarning));
+    // A profile changed outside settings (thinking detected from a reply).
+    track(
+      listen<ProviderProfile>('profile-updated', (event) => {
+        const updated = event.payload;
+        setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      }),
+    );
 
     return () => {
       disposed = true;
@@ -310,6 +455,16 @@ function Chat(): JSX.Element {
         fn();
       }
     };
+  }, []);
+
+  // Make `entryId` the active turn and replay any terminal event that arrived
+  // before its id did.
+  const trackTurn = useCallback((entryId: number) => {
+    awaitingEntryRef.current = false;
+    activeEntryIdRef.current = entryId;
+    const early = earlyTerminalRef.current.get(entryId);
+    earlyTerminalRef.current.clear();
+    early?.();
   }, []);
 
   const onSubmit = useCallback(async () => {
@@ -342,20 +497,24 @@ function Chat(): JSX.Element {
     const userMessage: ChatMessage = { role: 'user', content: trimmed };
     const history = [...messages, userMessage];
     liveIndexRef.current = history.length;
+    pendingTextRef.current = trimmed;
     setCancelledAfter(null);
+    setWarning('');
     stickToBottomRef.current = true;
     setMessages(history);
 
     try {
-      const entryId = await startChat(profileId, history);
-      activeEntryIdRef.current = entryId;
+      awaitingEntryRef.current = true;
+      earlyTerminalRef.current.clear();
+      trackTurn(await sendChat(profileId, conversationId, trimmed));
     } catch (err) {
+      awaitingEntryRef.current = false;
       activeEntryIdRef.current = null;
       setStatus('error');
       setStatusMsg('');
       setError(String(err instanceof Error ? err.message : err));
     }
-  }, [input, profiles, messages]);
+  }, [input, profiles, messages, selectedProfileId, conversationId, trackTurn]);
 
   const onSendQueued = useCallback(async () => {
     const queued = queuedMessageRef.current;
@@ -364,32 +523,106 @@ function Chat(): JSX.Element {
       return;
     }
     // The in-flight turn has ended; start a fresh turn with the queued text.
-    setStatus('streaming');
-    setStatusMsg('Streaming…');
     const profileId = selectedProfileId || profiles[0]?.id;
     if (!profileId) {
+      queuedMessageRef.current = queued;
       setError('Select a provider profile first.');
       return;
     }
+    setStatus('streaming');
+    setStatusMsg('Streaming…');
     setError('');
+    setWarning('');
 
     const userMessage: ChatMessage = { role: 'user', content: queued };
-    const history = [...messages, userMessage];
+    // The ref, not the render's `messages`: this may run straight after the
+    // previous turn finished, before a render.
+    const history = [...messagesRef.current, userMessage];
     liveIndexRef.current = history.length;
+    pendingTextRef.current = queued;
     setCancelledAfter(null);
     stickToBottomRef.current = true;
     setMessages(history);
 
     try {
-      const entryId = await startChat(profileId, history);
-      activeEntryIdRef.current = entryId;
+      awaitingEntryRef.current = true;
+      earlyTerminalRef.current.clear();
+      trackTurn(await sendChat(profileId, conversationId, queued));
     } catch (err) {
+      awaitingEntryRef.current = false;
       activeEntryIdRef.current = null;
       setStatus('error');
       setStatusMsg('');
       setError(String(err instanceof Error ? err.message : err));
     }
-  }, [messages, profiles, selectedProfileId]);
+  }, [profiles, selectedProfileId, conversationId, trackTurn]);
+  sendQueuedRef.current = onSendQueued;
+
+  // Refresh the meter when the profile or conversation changes.
+  useEffect(() => {
+    if (!selectedProfileId || !conversationId) {
+      setContext(null);
+      return;
+    }
+    let stale = false;
+    getContextUsage(selectedProfileId, conversationId)
+      .then((next) => {
+        if (!stale) {
+          setContext(next);
+        }
+      })
+      .catch(() => {
+        if (!stale) {
+          setContext(null);
+        }
+      });
+    return () => {
+      stale = true;
+    };
+  }, [selectedProfileId, conversationId]);
+
+  // Thinking and the reasoning level live on the provider profile (they set
+  // the reply reserve and what is sent, PR-12, D-035); the chat page edits them
+  // in place and refreshes the meter, since the budget changes with them.
+  const onModelChange = useCallback(
+    async (patch: Partial<ProviderProfile['model']>) => {
+      const current = profiles.find((p) => p.id === selectedProfileId);
+      if (!current) {
+        return;
+      }
+      const updated: ProviderProfile = {
+        ...current,
+        model: { ...current.model, ...patch },
+      };
+      setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      try {
+        await saveProfile(updated);
+        if (conversationId) {
+          setContext(await getContextUsage(updated.id, conversationId));
+        }
+      } catch (err) {
+        setProfiles((prev) => prev.map((p) => (p.id === current.id ? current : p)));
+        setError(String(err instanceof Error ? err.message : err));
+      }
+    },
+    [profiles, selectedProfileId, conversationId],
+  );
+
+  const onNewConversation = useCallback(async () => {
+    try {
+      const created = await createConversation('Conversation');
+      setConversationId(created.id);
+      setMessages([]);
+      setUsage(null);
+      setWarning('');
+      setError('');
+      setStatus('idle');
+      setLiveIndex(null);
+      setCancelledAfter(null);
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err));
+    }
+  }, []);
 
   const onCancel = useCallback(async () => {
     // Leave the active entry id in place: the core answers with a terminal
@@ -402,6 +635,7 @@ function Chat(): JSX.Element {
         await cancelChat(entryId);
       } catch (err) {
         activeEntryIdRef.current = null;
+        sendQueuedAfterCancelRef.current = false;
         setStatus('error');
         setStatusMsg('');
         setError(String(err instanceof Error ? err.message : err));
@@ -409,11 +643,26 @@ function Chat(): JSX.Element {
     }
   }, []);
 
+  // "Send now" on a queued message: while a reply streams, stop it first, so
+  // the queued message is the next turn rather than a second one in flight.
+  const onSendNow = useCallback(() => {
+    if (statusRef.current === 'streaming' && activeEntryIdRef.current !== null) {
+      sendQueuedAfterCancelRef.current = true;
+      void onCancel();
+    } else {
+      void onSendQueued();
+    }
+  }, [onCancel, onSendQueued]);
+
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? null;
-  const contextWindow = selectedProfile?.model.contextWindow ?? null;
+  const thinkingOn = selectedProfile?.model.thinkingEnabled ?? true;
+  // Controls only appear when they can do something (D-036): the switch unless
+  // the model is known not to think, the levels only for models that have them.
+  const canThink = selectedProfile?.capabilities.canThink !== false;
+  const showLevels = canThink && (selectedProfile?.capabilities.hasReasoningLevels ?? false);
   const usagePercent =
-    usage && contextWindow && contextWindow > 0
-      ? Math.min(100, (usage.total_tokens / contextWindow) * 100)
+    context && context.inputBudget && context.inputBudget > 0
+      ? Math.min(100, (context.estimate / context.inputBudget) * 100)
       : 0;
 
   return (
@@ -436,12 +685,63 @@ function Chat(): JSX.Element {
               </option>
             ))}
           </select>
+          {canThink && (
+            <button
+              type="button"
+              className={`chat__thinking${thinkingOn ? ' chat__thinking--on' : ''}`}
+              aria-label="Thinking"
+              aria-pressed={thinkingOn}
+              title={
+                thinkingOn
+                  ? 'Thinking is on. Click to ask the model not to think.'
+                  : 'Thinking is off. Click to let the model think.'
+              }
+              onClick={() => void onModelChange({ thinkingEnabled: !thinkingOn })}
+              disabled={status === 'streaming' || !selectedProfile}
+            >
+              <LightbulbIcon />
+            </button>
+          )}
+          {showLevels && (
+            <>
+              <label htmlFor="chat-reasoning">Reasoning</label>
+              <select
+                id="chat-reasoning"
+                aria-label="reasoning level"
+                value={selectedProfile?.model.reasoningLevel ?? 'medium'}
+                onChange={(e) =>
+                  void onModelChange({ reasoningLevel: e.target.value as ReasoningLevel })
+                }
+                disabled={status === 'streaming' || !selectedProfile || !thinkingOn}
+                title="Sent to the model as reasoning_effort, and keeps this many tokens free in the context window for its thinking"
+              >
+                {REASONING_LEVELS.map((level) => (
+                  <option key={level.value} value={level.value}>
+                    {level.label} ({level.tokens.toLocaleString('en-US')} tokens)
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+          <button
+            type="button"
+            className="button"
+            onClick={() => void onNewConversation()}
+            disabled={status === 'streaming'}
+          >
+            New conversation
+          </button>
         </div>
       </header>
 
       {error !== '' && (
         <p className="status status--error" role="alert">
           {error}
+        </p>
+      )}
+      {warning !== '' && (
+        <p className="status status--warning" role="status">
+          {warning}
         </p>
       )}
       {statusMsg !== '' && (
@@ -487,6 +787,10 @@ function Chat(): JSX.Element {
                     <SafeMarkdown text={message.content} />
                   )}
                 </div>
+                {message.content !== '' &&
+                  !(status === 'streaming' && index === messages.length - 1) && (
+                    <CopyButton text={message.content} />
+                  )}
               </li>
             )}
             {cancelledAfter === index + 1 && (
@@ -511,7 +815,7 @@ function Chat(): JSX.Element {
               <button
                 type="button"
                 className="button button--queued"
-                onClick={onSendQueued}
+                onClick={onSendNow}
                 aria-label="Send queued message now"
               >
                 Send now
@@ -521,7 +825,7 @@ function Chat(): JSX.Element {
         )}
       </ol>
 
-      {usage && (
+      {context && (
         <div className="chat__context" aria-label="context usage">
           <div
             className="chat__context__bar"
@@ -532,10 +836,7 @@ function Chat(): JSX.Element {
           >
             <div className="chat__context__fill" style={{ width: `${usagePercent}%` }} />
           </div>
-          <span className="chat__context__label">
-            {formatUsage(usage)}
-            {contextWindow ? ` · ${contextWindow} token window` : ''}
-          </span>
+          <span className="chat__context__label">{formatContext(context, usage)}</span>
         </div>
       )}
 

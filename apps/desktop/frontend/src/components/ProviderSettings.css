@@ -56,3 +56,43 @@
   content: '— ';
   color: #999;
 }
+
+/*
+ * Percent sliders. The slider sits on its own full-width line and the value
+ * has a fixed width, so the label never changes length under the pointer while
+ * dragging (a shorter "9%" used to shift the slider and make the value jump).
+ */
+.field--slider {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field--slider label {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.field--slider output {
+  display: inline-block;
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.field--slider input[type='range'] {
+  display: block;
+  width: 100%;
+  margin: 0;
+}
+
+.button--link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: #1a5fb4;
+  text-decoration: underline;
+  cursor: pointer;
+  font: inherit;
+}
