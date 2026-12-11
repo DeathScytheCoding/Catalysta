@@ -614,8 +614,15 @@ fn main() {
         }
     };
 
-    tracing::info!("catalysta-mock listening on http://{bind}");
-    println!("catalysta-mock listening on http://{bind}");
+    // With `--port 0` the OS picks a free port; report the one actually bound
+    // so tests can start mocks in parallel without racing for a port.
+    let bound = server
+        .server_addr()
+        .to_ip()
+        .map(|addr| addr.to_string())
+        .unwrap_or(bind);
+    tracing::info!("catalysta-mock listening on http://{bound}");
+    println!("catalysta-mock listening on http://{bound}");
     println!("  GET  /v1/models             -> model list");
     println!("  GET  /v1/models/{{id}}      -> single model");
     println!("  POST /v1/chat/completions   -> mock completion");
