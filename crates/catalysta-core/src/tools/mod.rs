@@ -14,6 +14,7 @@
 
 pub mod blob;
 pub mod cap;
+pub mod lifecycle;
 pub mod schema;
 
 use std::time::{Duration, Instant};

@@ -502,6 +502,69 @@ impl crate::tools::blob::BlobStore for SqliteLedgerStore {
     }
 }
 
+impl crate::tools::lifecycle::ExecutionLog for SqliteLedgerStore {
+    fn record_transition(&self, t: &crate::tools::lifecycle::ExecutionTransition) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO tool_executions (execution_id, run_id, call_id, tool, state, error_kind, \
+             truncated, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                t.execution_id,
+                t.run_id,
+                t.call_id,
+                t.tool,
+                t.state.as_str(),
+                t.error_kind.map(|k| k.as_str()),
+                t.truncated,
+                t.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    fn transitions(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<crate::tools::lifecycle::ExecutionTransition>> {
+        use crate::tools::lifecycle::{ExecutionState, ExecutionTransition};
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT execution_id, run_id, call_id, tool, state, error_kind, truncated, created_at \
+             FROM tool_executions WHERE run_id = ?1 ORDER BY seq",
+        )?;
+        let rows = stmt.query_map(params![run_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, bool>(6)?,
+                row.get::<_, i64>(7)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (execution_id, run_id, call_id, tool, state, error_kind, truncated, created_at) =
+                row?;
+            out.push(ExecutionTransition {
+                execution_id,
+                run_id,
+                call_id,
+                tool,
+                state: ExecutionState::parse(&state)
+                    .ok_or_else(|| anyhow!("unknown execution state {state}"))?,
+                error_kind: error_kind
+                    .map(|k| serde_json::from_value(serde_json::Value::String(k)))
+                    .transpose()?,
+                truncated,
+                created_at,
+            });
+        }
+        Ok(out)
+    }
+}
+
 /// An in-memory ledger for tests and the soak suite.
 #[derive(Debug, Default)]
 pub struct MemoryLedgerStore {
@@ -515,6 +578,33 @@ struct MemoryState {
     operations: Vec<ContextOperation>,
     calibration: std::collections::HashMap<String, Calibration>,
     blobs: std::collections::HashMap<String, String>,
+    transitions: Vec<crate::tools::lifecycle::ExecutionTransition>,
+}
+
+impl crate::tools::lifecycle::ExecutionLog for MemoryLedgerStore {
+    fn record_transition(&self, t: &crate::tools::lifecycle::ExecutionTransition) -> Result<()> {
+        self.state
+            .lock()
+            .expect("memory ledger mutex poisoned")
+            .transitions
+            .push(t.clone());
+        Ok(())
+    }
+
+    fn transitions(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<crate::tools::lifecycle::ExecutionTransition>> {
+        Ok(self
+            .state
+            .lock()
+            .expect("memory ledger mutex poisoned")
+            .transitions
+            .iter()
+            .filter(|t| t.run_id == run_id)
+            .cloned()
+            .collect())
+    }
 }
 
 impl crate::tools::blob::BlobStore for MemoryLedgerStore {

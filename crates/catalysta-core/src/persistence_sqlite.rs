@@ -145,6 +145,28 @@ CREATE TRIGGER blobs_no_delete BEFORE DELETE ON blobs
 BEGIN SELECT RAISE(ABORT, 'blobs are immutable'); END;
 "#,
         ),
+        // Migration 8 (Sprint 5, TL-5): tool execution transitions, one row per
+        // state change, append-only.
+        M::up(
+            r#"
+CREATE TABLE tool_executions (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    execution_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    state TEXT NOT NULL,
+    error_kind TEXT,
+    truncated INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX tool_executions_run ON tool_executions(run_id, seq);
+CREATE TRIGGER tool_executions_no_update BEFORE UPDATE ON tool_executions
+BEGIN SELECT RAISE(ABORT, 'tool executions are append-only'); END;
+CREATE TRIGGER tool_executions_no_delete BEFORE DELETE ON tool_executions
+BEGIN SELECT RAISE(ABORT, 'tool executions are append-only'); END;
+"#,
+        ),
     ])
 }
 
