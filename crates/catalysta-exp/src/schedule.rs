@@ -80,6 +80,7 @@ mod tests {
                 api_key_env: None,
                 max_output_tokens: 1,
                 thinking: false,
+                reasoning_level: None,
                 response_start_timeout_secs: 1,
             },
             system_prompt_file: None,

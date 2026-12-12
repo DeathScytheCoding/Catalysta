@@ -151,15 +151,7 @@ impl<'a> Runner<'a> {
     }
 
     fn profile(&self, arm: &Arm, base_url: &str) -> ProviderProfile {
-        let endpoint = &self.plan.endpoint;
-        let mut profile = ProviderProfile::with_id(format!("exp-{}", arm.id));
-        profile.base_url = base_url.to_string();
-        profile.model.model_id = endpoint.model.clone();
-        profile.model.context_window = Some(arm.window);
-        profile.model.max_output_tokens = Some(endpoint.max_output_tokens);
-        profile.model.thinking_enabled = endpoint.thinking;
-        profile.model.response_start_timeout_ms = endpoint.response_start_timeout_secs * 1000;
-        profile
+        profile_for(&self.plan.endpoint, arm, base_url)
     }
 
     /// The file name stem for a run's record and database.
@@ -365,8 +357,80 @@ impl<'a> Runner<'a> {
     }
 }
 
+/// The provider profile a run uses: the plan's endpoint at the arm's window.
+/// Thinking and reasoning levels are set explicitly rather than detected, so
+/// every run of every arm sends the same request options from its first step.
+pub fn profile_for(endpoint: &crate::plan::Endpoint, arm: &Arm, base_url: &str) -> ProviderProfile {
+    use catalysta_core::settings::models::CapabilitySource;
+    let mut profile = ProviderProfile::with_id(format!("exp-{}", arm.id));
+    profile.base_url = base_url.to_string();
+    profile.model.model_id = endpoint.model.clone();
+    profile.model.context_window = Some(arm.window);
+    profile.model.max_output_tokens = Some(endpoint.max_output_tokens);
+    profile.model.thinking_enabled = endpoint.thinking;
+    profile.model.response_start_timeout_ms = endpoint.response_start_timeout_secs * 1000;
+    if endpoint.thinking {
+        profile.capabilities.can_think = Some(true);
+        profile.capabilities.can_think_source = CapabilitySource::UserConfigured;
+    }
+    if let Some(level) = endpoint.reasoning_level {
+        profile.capabilities.has_reasoning_levels = true;
+        profile.model.reasoning_level = level;
+    }
+    profile
+}
+
 fn write_record(out_dir: &Path, name: &str, record: &RunRecord) -> Result<()> {
     let path = out_dir.join("runs").join(format!("{name}.json"));
     std::fs::write(&path, serde_json::to_string_pretty(record)?)
         .with_context(|| format!("writing {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use catalysta_core::context::budget::ReasoningLevel;
+    use catalysta_core::context::pipeline::thinking_plan;
+
+    fn endpoint(thinking: bool, level: Option<ReasoningLevel>) -> crate::plan::Endpoint {
+        serde_json::from_value(serde_json::json!({
+            "base_url": "http://127.0.0.1:8080",
+            "model": "m",
+            "thinking": thinking,
+            "reasoning_level": level,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn thinking_with_a_level_sends_reasoning_effort_and_reserves_its_allowance() {
+        let arm = crate::plan::arm("R").unwrap();
+        let profile = profile_for(&endpoint(true, Some(ReasoningLevel::High)), &arm, "u");
+        let plan = thinking_plan(&profile);
+        assert_eq!(plan.reasoning_effort, Some("high"));
+        assert_eq!(plan.reserve, Some(ReasoningLevel::High));
+        assert!(!plan.disable_thinking);
+        assert_eq!(profile.model.context_window, Some(131_072));
+    }
+
+    #[test]
+    fn thinking_off_asks_the_model_not_to_think() {
+        let arm = crate::plan::arm("R").unwrap();
+        let plan = thinking_plan(&profile_for(
+            &endpoint(false, Some(ReasoningLevel::Low)),
+            &arm,
+            "u",
+        ));
+        assert!(plan.disable_thinking);
+        assert_eq!(plan.reserve, None);
+        assert_eq!(plan.reasoning_effort, None);
+    }
+
+    #[test]
+    fn thinking_without_levels_reserves_medium_and_sends_no_effort() {
+        let arm = crate::plan::arm("R").unwrap();
+        let plan = thinking_plan(&profile_for(&endpoint(true, None), &arm, "u"));
+        assert_eq!(plan.reasoning_effort, None);
+        assert_eq!(plan.reserve, Some(ReasoningLevel::Medium));
+    }
 }

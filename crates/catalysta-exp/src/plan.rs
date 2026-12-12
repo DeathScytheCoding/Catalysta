@@ -40,9 +40,16 @@ pub struct Endpoint {
     pub api_key_env: Option<String>,
     #[serde(default = "default_max_output")]
     pub max_output_tokens: u32,
-    /// Whether the model may think (sampling settings are identical in every arm).
+    /// Whether the model thinks (sampling settings are identical in every arm).
+    /// On, the model is marked as able to think; off, the request asks it not to.
     #[serde(default)]
     pub thinking: bool,
+    /// The reasoning level to send as `reasoning_effort` (`low`, `medium`,
+    /// `high`) for a model that has reasoning levels. Absent: the model is
+    /// treated as having none, and the medium allowance is reserved when it
+    /// thinks (D-035, D-036).
+    #[serde(default)]
+    pub reasoning_level: Option<catalysta_core::context::budget::ReasoningLevel>,
     #[serde(default = "default_start_timeout")]
     pub response_start_timeout_secs: u32,
 }
