@@ -165,6 +165,7 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 | Tool calls get a new id when the server sent none or reused one (`905b60f`) | Results are paired with calls by id; a server numbering from `call_0` in every reply could mispair them | Sprint 5 review |
 | `delete_file` removes a symlink or junction itself, not its target (`4c01339`) | Resolving the whole path followed the link | Sprint 5 review |
 | CI builds, lints, and tests the core, the runner, and the mock on Linux (`1e1478b`) | The Unix-only code (process groups, file permissions) had never run | Sprint 5 review |
+| A tool stopped by the wall-clock limit always ends `interrupted` | The tool's own deadline raced the watchdog's cancel, so the same stop was sometimes counted as a failed call (M9) and the loop test was flaky | Sprint 5 review |
 
 ## Live Arm R smoke (S5-16, 2026-12-11)
 

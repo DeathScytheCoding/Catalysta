@@ -376,7 +376,12 @@ pub fn run_loop(
             let result = match deps.registry.get(&call.function_name) {
                 Some(spec) => match deps.policy.decide(spec, call) {
                     Decision::Allow => {
-                        let deadline = (Instant::now() + limits.tool_timeout).min(run_deadline);
+                        // The run's deadline reaches the tool only through the
+                        // watchdog's cancel, so a tool stopped by the
+                        // wall-clock limit always ends `interrupted`; a second
+                        // deadline here would race the cancel and sometimes
+                        // record a timeout (a failed call) instead.
+                        let deadline = Instant::now() + limits.tool_timeout;
                         let ctx = ToolContext {
                             workspace: deps.workspace,
                             cancel: &step_cancel,

@@ -343,7 +343,21 @@ fn the_wall_clock_limit_bounds_a_running_tool() {
         r.report
     );
     assert!(started.elapsed() < Duration::from_secs(20));
-    assert_eq!(r.report.failed_tool_calls, 1, "the command timed out");
+    // Stopped by the run's limit, not by its own timeout: interrupted, never
+    // counted as a failed call (which would inflate M9).
+    assert_eq!(r.report.failed_tool_calls, 0, "{:?}", r.report);
+    let last_state = r
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Tool(t) => Some(t.state),
+            _ => None,
+        })
+        .next_back();
+    assert_eq!(
+        last_state,
+        Some(catalysta_core::tools::lifecycle::ExecutionState::Interrupted)
+    );
 }
 
 #[test]
