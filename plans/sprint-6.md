@@ -189,7 +189,23 @@ Attempt 2, from a build of `c5a889a`, on Qwen4 35B-A3B (D-047) at 131,072 tokens
 
 The PO chose harder subjects: t4 dropped; t5-server-timings and t6-move-copy added; ledgerly extended to 36 requirements. Each oracle was validated against a kept reference solution. The re-pilot runs tonight from the same build (`run-pilot-2.ps1`, plan `pilot-2.json`, output `Catalysta-pilot\out-2`): t5 and t6 twice each, ledgerly and mdsite once.
 
-**Run budget.** The PO can give the scored runs about 10 hours of model time, not the 40–50 hours the full design (90 runs) would take at pilot speed. A reduced design needs a Decisions Log entry before the first scored run (§6.10 Cost); options are being prepared for the PO (S6-Q13).
+**Run budget.** The PO can give the scored runs about 10 hours of model time, not the 40–50 hours the full design (90 runs) would take at pilot speed. A reduced design needs a Decisions Log entry before the first scored run (§6.10 Cost). The PO clarified that the budget is **about 10 hours per night, over several nights**.
+
+**S6-Q13 (proposal, for the PO's decision at the freeze):**
+
+| Item | Full design (§6.10) | Proposed |
+|---|---|---|
+| Repeats per subject | ≥ 3 | **2** |
+| Arms run at 32k | A, D, B, C | A, D, B, C (all kept) |
+| Arm R (128k) | run with every block | **reuse the pilot's Arm R runs** (same model, settings, and build): 2 per W1 task already exist after tonight; add 1 more per W2 app on night 1 (about 2 h) |
+| Runs | W1 ≥ 4 × 3 × 5 = 60, W2 ≥ 2 × 3 × 5 = 30 | W1 4 × 2 × 4 = 32, W2 2 × 2 × 4 = 16: **48** |
+| Expected time | 40–50 h | about 25 h at pilot speed (W1 ≈ 22 min, W2 ≈ 50 min per run; the 32k arms read far shorter prompts per step) |
+| Per-run caps | 4 h (W1), 8 h (W2) wall clock | **40 min (W1), 75 min (W2)** wall clock, step and token caps unchanged; a run that hits a cap counts as it ends (§6.10 includes aborted runs) |
+| Schedule | randomized, interleaved | randomized and interleaved **by whole blocks per night**: each night runs complete blocks (every arm of a task or app), planned to about 9 h of expected time; blocks a night does not reach move to the next night, with a fourth night in reserve |
+| Analysis | paired by block | unchanged; each percentage-point threshold is applied as its run-count equivalent for 2 repeats, recorded at the freeze |
+
+Two repeats keep the paired, every-arm design and roughly halve the work; the cost is power: with 12 blocks (8 W1, 4 W2), only large differences between arms will show, which §6.10 already accepts ("a gate against building the wrong thing"). The runner needs `--night N` batching by blocks (S6-11).
+
 
 ## Sprint Review
 
