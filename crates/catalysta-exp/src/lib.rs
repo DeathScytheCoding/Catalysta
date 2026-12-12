@@ -3,6 +3,7 @@
 //! * [`plan`]: the run plan (subjects, arms, endpoint, limits).
 //! * [`schedule`]: paired blocks in a seeded, randomized, interleaved order.
 //! * [`copy`]: disposable working copies without history or hidden files.
+//! * [`hidden`]: flags tool calls that mention hidden experiment material.
 //! * [`policy`]: experiment-only auto-approve, bound to one disposable copy.
 //! * [`run`]: one run through the core's agent loop, recorded as JSON.
 //! * [`score`]: the hidden acceptance suite on the final copy.
@@ -14,6 +15,7 @@
 //! auto-approve can never reach a user (D-041).
 
 pub mod copy;
+pub mod hidden;
 pub mod measure;
 pub mod metrics;
 pub mod mock;

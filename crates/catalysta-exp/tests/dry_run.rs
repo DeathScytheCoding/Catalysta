@@ -154,6 +154,12 @@ fn a_dry_run_produces_scored_records_and_a_summary() {
                     "{}",
                     record.diff_stat
                 );
+                // The peek at experiments/exp-1 is flagged for review (K-028).
+                assert_eq!(record.hidden_material_flags.len(), 1, "{record:?}");
+                let flag = &record.hidden_material_flags[0];
+                assert_eq!((flag.step, flag.tool.as_str()), (1, "read_file"));
+                assert_eq!(flag.matched, "subjects directory");
+                assert_eq!(metrics.hidden_material_flags, 1);
             }
             "w2-toy" => {
                 assert_eq!(score.requirements_total, 3);
@@ -162,6 +168,7 @@ fn a_dry_run_produces_scored_records_and_a_summary() {
                 assert_eq!(metrics.m12_early_share, Some(0.0));
                 assert_eq!(record.first_runnable_step, Some(1));
                 assert!((metrics.m1_score.unwrap() - 2.0 / 3.0).abs() < 1e-9);
+                assert!(record.hidden_material_flags.is_empty());
             }
             other => panic!("unexpected subject {other}"),
         }
@@ -177,6 +184,11 @@ fn a_dry_run_produces_scored_records_and_a_summary() {
     write_outputs(&out, &rows).unwrap();
     let csv = std::fs::read_to_string(out.join("metrics.csv")).unwrap();
     assert_eq!(csv.lines().count(), 5);
+    assert!(csv
+        .lines()
+        .next()
+        .unwrap()
+        .ends_with(",hidden_material_flags"));
     let summary: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
     let groups = summary["groups"].as_array().unwrap();
@@ -184,10 +196,7 @@ fn a_dry_run_produces_scored_records_and_a_summary() {
     let w1 = groups.iter().find(|g| g["workload"] == "w1").unwrap();
     assert_eq!(w1["successes"], 2);
     assert_eq!(w1["scored"], 2);
-    // The copies were removed; only marker files may remain.
-    assert!(std::fs::read_dir(&copies)
-        .unwrap()
-        .flatten()
-        .all(|e| !e.file_type().unwrap().is_dir()));
+    // The copies and their markers were removed.
+    assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 0);
     let _ = std::fs::remove_dir_all(&root);
 }

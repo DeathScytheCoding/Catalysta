@@ -59,6 +59,10 @@ pub struct RunMetrics {
     pub m13_hit_cap: bool,
     pub m13_longest_quiet_steps: u32,
     pub m13_stalled: bool,
+    /// Tool calls that mentioned hidden material (K-028); not an EXP-1
+    /// metric, but a run with any needs review before its score counts.
+    #[serde(default)]
+    pub hidden_material_flags: u32,
 }
 
 fn percentile(sorted: &[f64], p: f64) -> f64 {
@@ -131,6 +135,7 @@ impl RunMetrics {
             m13_hit_cap: matches!(report.stop, StopReason::LimitReached { .. }),
             m13_longest_quiet_steps: quiet,
             m13_stalled: quiet >= STALL_STEPS,
+            hidden_material_flags: record.hidden_material_flags.len() as u32,
         }
     }
 }
@@ -210,11 +215,12 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
          m2_truncation_warnings,m3_total_tokens,m4_median_utilization,m4_p95_utilization,\
          m5_compactions,m6_folds,m7_retention,m8_recalls,m9_steps,m9_wall_clock_secs,\
          m9_malformed_rate,m9_failed_rate,m10_unrecoverable,m11_first_runnable_step,\
-         m12_early_share,m13_declared_done,m13_hit_cap,m13_longest_quiet_steps,m13_stalled\n",
+         m12_early_share,m13_declared_done,m13_hit_cap,m13_longest_quiet_steps,m13_stalled,\
+         hidden_material_flags\n",
     );
     for r in rows {
         csv.push_str(&format!(
-            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},,,,,{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},,,,,{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{}\n",
             r.run_index,
             r.subject,
             r.repeat,
@@ -238,6 +244,7 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
             r.m13_hit_cap,
             r.m13_longest_quiet_steps,
             r.m13_stalled,
+            r.hidden_material_flags,
         ));
     }
     std::fs::write(out_dir.join("metrics.csv"), csv).context("writing metrics.csv")?;

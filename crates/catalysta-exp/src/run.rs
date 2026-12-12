@@ -21,6 +21,7 @@ use catalysta_core::workspace::Workspace;
 use serde::Serialize;
 
 use crate::copy::{DisposableCopy, WorkingCopies};
+use crate::hidden::{HiddenMaterial, HiddenMaterialFlag};
 use crate::plan::{arm, Arm, Plan, Subject, Workload};
 use crate::policy::AutoApprove;
 use crate::schedule::ScheduledRun;
@@ -95,6 +96,10 @@ pub struct RunRecord {
     pub ledger_db: String,
     /// The working copy, when kept.
     pub copy_path: Option<String>,
+    /// Tool calls whose arguments mentioned hidden material (K-028). A run
+    /// with any is reviewed before its score is used.
+    #[serde(default)]
+    pub hidden_material_flags: Vec<HiddenMaterialFlag>,
     /// The hidden suite's verdict (see [`crate::score`]).
     pub score: Option<crate::score::Score>,
     /// M1–M13 for this run (see [`crate::metrics`]).
@@ -126,6 +131,26 @@ impl<'a> Runner<'a> {
             copies,
             system_prompt,
         })
+    }
+
+    /// Entries already in the copy root, which this run's `run_command`
+    /// could reach (kept copies, or copies of a runner that was killed).
+    pub fn leftover_copies(&self) -> Result<Vec<PathBuf>> {
+        self.copies.leftovers()
+    }
+
+    /// What this run's tool calls are checked against (K-028): the source
+    /// repository, the plan directory, and the output directory.
+    fn hidden_material(&self, subject: &Subject, workspace: &Path) -> HiddenMaterial {
+        let repo = subject.repo.as_deref().map(|r| self.plan.path(r));
+        let mut paths: Vec<(&str, &Path)> = vec![
+            ("plan directory", self.plan.base_dir.as_path()),
+            ("run output directory", self.options.out_dir.as_path()),
+        ];
+        if let Some(repo) = &repo {
+            paths.push(("source repository", repo.as_path()));
+        }
+        HiddenMaterial::new(&paths, workspace)
     }
 
     fn subject(&self, id: &str) -> Result<&Subject> {
@@ -198,6 +223,8 @@ impl<'a> Runner<'a> {
         let copy = self.make_copy(subject, &name)?;
         let workspace = Workspace::new(copy.path())?;
         let policy = AutoApprove::for_copy(&self.copies, &copy, &workspace)?;
+        let hidden = self.hidden_material(subject, copy.path());
+        let mut hidden_material_flags = Vec::new();
         let db_path = self
             .options
             .out_dir
@@ -279,6 +306,9 @@ impl<'a> Runner<'a> {
                 }
             }
             AgentEvent::ToolResult { call, result } => {
+                if let Some(flag) = hidden.check(current_step, &call) {
+                    hidden_material_flags.push(flag);
+                }
                 if result.error_kind.is_none()
                     && FILE_CHANGE_TOOLS.contains(&call.function_name.as_str())
                     && file_change_steps.last() != Some(&current_step)
@@ -319,6 +349,7 @@ impl<'a> Runner<'a> {
             ledger_integrity_failures,
             ledger_db: db_path.display().to_string(),
             copy_path: None,
+            hidden_material_flags,
             score: None,
             metrics: None,
         };
@@ -345,8 +376,9 @@ impl<'a> Runner<'a> {
             }
         }
         record.metrics = Some(crate::metrics::RunMetrics::from_record(&record));
+        // On any earlier error the copy is deleted when dropped.
         if self.options.keep_copies {
-            record.copy_path = Some(copy.path().display().to_string());
+            record.copy_path = Some(copy.keep().display().to_string());
         } else {
             copy.remove()?;
         }

@@ -106,6 +106,18 @@ fn main() -> Result<()> {
                     shell: shell(args.shell.as_deref())?,
                 },
             )?;
+            let leftovers = runner.leftover_copies()?;
+            if !leftovers.is_empty() {
+                eprintln!(
+                    "warning: the copy root already holds {} entries (kept or abandoned copies); \
+                     a run's commands can read them, so delete them or pass a fresh --copies \
+                     directory before scored runs (K-028):",
+                    leftovers.len()
+                );
+                for path in &leftovers {
+                    eprintln!("  {}", path.display());
+                }
+            }
             std::fs::write(
                 out.join("schedule.json"),
                 serde_json::to_string_pretty(&schedule(&plan))?,
@@ -121,12 +133,20 @@ fn main() -> Result<()> {
                     run.index, run.subject, run.repeat, run.arm
                 );
                 match runner.execute(run) {
-                    Ok(record) => eprintln!(
-                        "  -> {:?}, {} steps, score {:?}",
-                        record.report.stop,
-                        record.report.steps,
-                        record.metrics.as_ref().and_then(|m| m.m1_score)
-                    ),
+                    Ok(record) => {
+                        eprintln!(
+                            "  -> {:?}, {} steps, score {:?}",
+                            record.report.stop,
+                            record.report.steps,
+                            record.metrics.as_ref().and_then(|m| m.m1_score)
+                        );
+                        for flag in &record.hidden_material_flags {
+                            eprintln!(
+                                "  !! step {} {} mentioned the {}: review this run (K-028)",
+                                flag.step, flag.tool, flag.matched
+                            );
+                        }
+                    }
                     // A failed run is reported and the next one starts.
                     Err(e) => eprintln!("  -> runner error: {e:#}"),
                 }

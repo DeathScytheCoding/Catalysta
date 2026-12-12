@@ -50,7 +50,7 @@ Each task is a self-contained change to Catalysta at the pinned commit that need
 
 Whether each task needs more than 1.5× W of context, and whether Arm R solves it, is measured by the pilot, not assumed.
 
-**Contamination check (recorded 2026-12-11).** The repository is private and these tasks were written on 2026-12-11, after the training data of the reference model could have been collected, so the model cannot have seen their solutions. The spec, plans, and decision log in the copy describe the product but not these tasks. Whether to also leave `docs/` and `plans/` out of W1 copies is decided at the freeze; by default they stay in, as they would be in a real project.
+**Contamination check (recorded 2026-12-11).** The repository is private and these tasks were written on 2026-12-11, after the training data of the reference model could have been collected, so the model cannot have seen their solutions. The spec, plans, and decision log in the copy describe the product but not these tasks. Whether to also leave `docs/` and `plans/` out of W1 copies is decided at the freeze; by default they stay in, as they would be in a real project. `run_command` is not confined to the copy, and the copy names this repository's path, so the runner flags any tool call that mentions this repository, the plan or output directory, `experiments/exp-1`, or `.exp-suite` (`hiddenMaterialFlags` in each run record, K-028); review a flagged run before using its score.
 
 ## W2 apps
 

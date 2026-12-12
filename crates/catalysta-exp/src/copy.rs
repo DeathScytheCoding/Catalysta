@@ -10,6 +10,11 @@
 //! Every copy is created under the runner's root next to a marker file holding
 //! a random token. [`crate::policy::AutoApprove`] checks that marker, so
 //! auto-approval only ever applies inside a copy this process created.
+//!
+//! A copy is deleted when it is dropped unless it was explicitly kept, so a
+//! run that fails part way (after the hidden suite was copied in, say) never
+//! leaves a solved copy beside the next run's: `run_command` is not confined
+//! to the workspace and could reach it (K-028).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,12 +29,15 @@ pub struct WorkingCopies {
     root: PathBuf,
 }
 
-/// A copy this process created. It has no public constructor.
+/// A copy this process created. It has no public constructor. Dropping it
+/// deletes it; call [`DisposableCopy::keep`] to leave it on disk.
 #[derive(Debug)]
 pub struct DisposableCopy {
     path: PathBuf,
     marker: PathBuf,
     token: String,
+    /// Set once the copy was kept or removed explicitly.
+    settled: bool,
 }
 
 impl DisposableCopy {
@@ -46,12 +54,30 @@ impl DisposableCopy {
         &self.token
     }
 
-    /// Delete the copy and its marker.
-    pub fn remove(self) -> Result<()> {
+    /// Delete the copy and its marker, reporting a failure.
+    pub fn remove(mut self) -> Result<()> {
+        self.settled = true;
         std::fs::remove_dir_all(&self.path)
             .with_context(|| format!("removing {}", self.path.display()))?;
         let _ = std::fs::remove_file(&self.marker);
         Ok(())
+    }
+
+    /// Leave the copy on disk (for inspection) and return its path. The
+    /// marker is removed, so auto-approve can never apply to it again.
+    pub fn keep(mut self) -> PathBuf {
+        self.settled = true;
+        let _ = std::fs::remove_file(&self.marker);
+        self.path.clone()
+    }
+}
+
+impl Drop for DisposableCopy {
+    fn drop(&mut self) {
+        if !self.settled {
+            let _ = std::fs::remove_dir_all(&self.path);
+            let _ = std::fs::remove_file(&self.marker);
+        }
     }
 }
 
@@ -136,6 +162,18 @@ impl WorkingCopies {
         &self.root
     }
 
+    /// Entries already in the root: copies kept by `--keep-copies`, or left by
+    /// a runner that was killed. A run's `run_command` can reach them, so the
+    /// runner warns about them before it starts.
+    pub fn leftovers(&self) -> Result<Vec<PathBuf>> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(&self.root)? {
+            found.push(entry?.path());
+        }
+        found.sort();
+        Ok(found)
+    }
+
     fn fresh(&self, name: &str) -> Result<DisposableCopy> {
         let path = self.root.join(name);
         if path.exists() {
@@ -149,6 +187,7 @@ impl WorkingCopies {
             path: std::fs::canonicalize(&path)?,
             marker,
             token,
+            settled: false,
         })
     }
 
@@ -262,6 +301,27 @@ pub(crate) mod tests {
         copy.remove().unwrap();
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn a_dropped_copy_is_deleted_and_a_kept_one_stays_without_its_marker() {
+        let copies = WorkingCopies::new(temp("copies")).unwrap();
+        let dropped = copies.create_empty("dropped").unwrap();
+        std::fs::create_dir_all(dropped.path().join(".exp-suite")).unwrap();
+        let (path, marker) = (dropped.path().to_path_buf(), dropped.marker().to_path_buf());
+        drop(dropped);
+        assert!(!path.exists() && !marker.exists());
+
+        let kept = copies.create_empty("kept").unwrap();
+        let marker = kept.marker().to_path_buf();
+        let path = kept.keep();
+        assert!(path.join(".git").exists());
+        assert!(
+            !marker.exists(),
+            "a kept copy can no longer be auto-approved"
+        );
+        assert_eq!(copies.leftovers().unwrap(), vec![path.clone()]);
+        let _ = std::fs::remove_dir_all(copies.root());
     }
 
     #[test]
