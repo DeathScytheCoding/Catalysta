@@ -48,15 +48,17 @@ Each task is a self-contained change to Catalysta at the pinned commit that need
 | t1-export | Markdown export of a conversation's ledger, as a core function and a `catalysta-exp export` command | `context/export.rs` (new), `context/mod.rs`, `catalysta-exp/src/main.rs` |
 | t2-env-scrub | Strip secret-looking environment variables from `run_command` children | `credentials.rs`, `tools/command.rs`, `catalysta-exp/src/run.rs` |
 | t3-guard-breakdown | A guard refusal names the largest items in the request | `context/mod.rs`, `context/view.rs`, `context/pipeline.rs`, `agent/mod.rs` |
-| t4-json-repair | Repair common malformed tool-call arguments | `provider/repair.rs` (new), `provider/mod.rs`, `provider/openai.rs`, `tools/mod.rs` |
+| ~~t4-json-repair~~ | Repair common malformed tool-call arguments. **Dropped 2026-12-12:** Arm R solved it in 0 of 2 pilot runs | `provider/repair.rs` (new), `provider/mod.rs`, `provider/openai.rs`, `tools/mod.rs` |
+| t5-server-timings | Carry llama.cpp `timings` from the stream to the run report and metrics (added 2026-12-12 to need more context) | `conversation/models.rs`, `provider/openai.rs`, `context/pipeline.rs`, `agent/mod.rs`, `catalysta-mock/src/main.rs`, `catalysta-exp/src/metrics.rs` |
+| t6-move-copy | `move_file` and `copy_file` tools with workspace confinement (added 2026-12-12) | `tools/write.rs`, `tools/mod.rs`, `catalysta-exp/src/run.rs` |
 
-Whether each task needs more than 1.5× W of context, and whether Arm R solves it, is measured by the pilot, not assumed.
+Whether each task needs more than 1.5× W of context, and whether Arm R solves it, is measured by the pilot, not assumed. Each task's reference solution is kept as `reference.patch` beside its suite in the hidden folder; every oracle was checked to fail on the pinned commit and pass with its reference.
 
 **Contamination check (recorded 2026-12-11).** The repository is private and these tasks were written on 2026-12-11, after the training data of the reference model could have been collected, so the model cannot have seen their solutions. The spec, plans, and decision log in the copy describe the product but not these tasks. Decided 2026-12-12 (D-046(9)): `plans/` and `docs/KNOWN_ISSUES.md` are left out of W1 copies because they name this repository's path and, in `plans/sprint-5.md`, the tasks themselves; the rest of `docs/` stays in, as it would in a real project. `run_command` is not confined to the copy, and the copy names this repository's path, so the runner flags any tool call that mentions this repository, the plan or output directory, `experiments/exp-1`, or `.exp-suite` (`hiddenMaterialFlags` in each run record, K-028); review a flagged run before using its score.
 
 ## W2 apps
 
-Both apps are Python 3 standard-library command-line programs, so the hidden suites run anywhere Python runs and need no network. Each prompt has 24 numbered requirements; the requirements marked *early* in `check.py` are stated only in the opening prompt and matter only late in the build (retention needles, M12). Each prompt also carries 10 project notes that serve as planted needles (`needles.json`).
+Both apps are Python 3 standard-library command-line programs, so the hidden suites run anywhere Python runs and need no network. ledgerly has 36 numbered requirements since 2026-12-12 (12 added so the finished app plus session reaches 3 × W; its reference app is `reference/ledgerly.py` in the hidden folder, passing 36/36) and mdsite has 24; the requirements marked *early* in `check.py` are stated only in the opening prompt and matter only late in the build (retention needles, M12). Each prompt also carries 10 project notes that serve as planted needles (`needles.json`).
 
 | App | What it is |
 |---|---|

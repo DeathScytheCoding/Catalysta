@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {
+      "content": "Looking around.",
+      "tool_calls": [
+        {
+          "name": "list_dir",
+          "arguments": {}
+        }
+      ]
+    },
+    {
+      "content": "Dry run: stopping without changes."
+    }
+  ]
+}

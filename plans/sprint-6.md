@@ -185,6 +185,12 @@ Attempt 2, from a build of `c5a889a`, on Qwen4 35B-A3B (D-047) at 131,072 tokens
 - **Budget at reasoning high:** the reserve is 12,288 tokens (4,096 output + 8,192 reasoning allowance), so at W = 32k the input budget is `(32,768 − 12,288) × 0.9 = 18,432` tokens, against about 2.5k of fixed overhead (system prompt, tool schemas, task). A 16k tier is impossible at this reasoning level.
 - **Harness finding:** `diffStat` compares the copy with its HEAD, so a run whose agent commits its work (t2 r0) reports an empty diff; scoring is unaffected (K-032).
 
+### Subject revision and re-pilot (2026-12-12, D-048)
+
+The PO chose harder subjects: t4 dropped; t5-server-timings and t6-move-copy added; ledgerly extended to 36 requirements. Each oracle was validated against a kept reference solution. The re-pilot runs tonight from the same build (`run-pilot-2.ps1`, plan `pilot-2.json`, output `Catalysta-pilot\out-2`): t5 and t6 twice each, ledgerly and mdsite once.
+
+**Run budget.** The PO can give the scored runs about 10 hours of model time, not the 40–50 hours the full design (90 runs) would take at pilot speed. A reduced design needs a Decisions Log entry before the first scored run (§6.10 Cost); options are being prepared for the PO (S6-Q13).
+
 ## Sprint Review
 
 **Review date:** TBD
