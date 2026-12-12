@@ -97,7 +97,7 @@ Work in this order; each task builds and passes its tests before the next starts
 |---|---|---|---|---|
 | S6-01 | Carry-overs that the pilot needs: send the block seed (K-024); contract tests on `--port 0` (K-026); estimator in bounded pieces (K-029) | PB-054, PB-012 | Tests: seed in the request body and the rejection fallback; contract tests read the bound port; 64 KB single-class text estimates under 100 ms | Done 2026-12-12: seed `6324b13`, estimator `8762376`, contract-test ports (this commit) |
 | S6-02 | Freeze preparation: hidden suites and needles moved outside the repository, path-bearing files left out of W1 copies (K-028), W1 re-pinned to a commit on `main` and oracles re-validated against the reference solutions | PB-054 | Copy test: none of the listed files or suite paths exist in a W1 copy; each oracle fails before and passes after on the new pin | Done 2026-12-12. No re-pin needed: `3a9f1c4` is already reachable from `main` (Sprint 5 was merged, not squashed), so the oracles validated there stay valid and D-043(6)'s reason is met. Hidden material in `../Catalysta-exp1-hidden/` (`8cf62c5` there). The dry run of all 18 runs found a copy bug (excluding a file that changed since the pin failed), fixed and tested |
-| S6-03 | Arm R pilot on the PO's server (S6-Q8), run in the background with a frozen runner binary | PB-054 | Run records and a pilot summary in this plan: per-task success, W2 size check, cost per step and run, hidden-material flags | Started 2026-12-12 on Qwen4 35B-A3B (D-047) from a frozen release build of `35fc81c` in `E:\Software Projects\Catalysta-pilot\bin`; plan `experiments/exp-1/pilot.json` (10 runs), output in `Catalysta-pilot\out`, progress via `catalysta-exp progress --out ...`. Development runs on the same machine during the pilot, so wall-clock figures include that load (S6-Q11; server-side timings are not yet recorded). **Restarted** the same day from a build of `c5a889a`: in attempt 1, two of the first three runs ended after 3–4 steps on an empty, usage-less reply that the loop took as "done" (K-030). Attempt 1 (one oracle pass in 62 steps on t3) is kept in `Catalysta-pilot\attempt-1` for reference, not counted. `watch-progress.ps1` shows live progress bars |
+| S6-03 | Arm R pilot on the PO's server (S6-Q8), run in the background with a frozen runner binary | PB-054 | Run records and a pilot summary in this plan: per-task success, W2 size check, cost per step and run, hidden-material flags | Done 2026-12-12 (attempt 2, 10 runs, 5 h 57 min): see *Arm R pilot results* below. The freeze (S6-14) waits for the PO's decisions on the W1 task count, the context need, and the W2 size |
 | S6-04 | Operations `truncate`, `restore`, `compact`; item kind `summary`; migration 9; stub rendering with paired tool messages; view property tests | PB-020 | Property tests: random operation sequences keep ledger hashes (AC-CX-3), pinned items always sent (AC-CX-4), no unpaired tool call in any request | Done 2026-12-12: `truncate`/`restore`/`compact` operations, `summary` items placed where the first replaced item was and sent as user messages (Qwen's template refuses a later system message), stubs with handles (`ctx_…`), truncated calls keep ids and elide long arguments, atomic `append_operations`/`append_compaction`. No migration was needed (kinds are text columns); the per-conversation policy record moves to S6-11 |
 | S6-05 | Tier-1 rules (b), (c), (d), (f), (g) with last-referenced tracking and the recency window, applied in one batch per step | PB-020 | Unit test per rule, including "never pinned, never in the recency window"; a scripted loop run shows the expected operations | Done 2026-12-12: `context/truncation.rs` (`plan`, one batch per step, recorded atomically and reported as `TurnEvent::ContextOperations`); rule (g) uses a new `reduce` operation (exit code, error lines, tail); `StepOptions.truncation`/`RunConfig.truncation` turn it on (off in chat until S6-10 and in Arms R, A, D) |
 | S6-06 | `context_release` and `context_recall` tools; hold period and hysteresis; M8 counters | PB-058 | Tests: release refuses pinned items; recall returns originals, capped blobs, and compacted items; a held item is not re-truncated; an oscillation scenario settles | Not started |
@@ -158,6 +158,32 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 | R-041 | Pilot shows the scored design does not fit the available model time | Reduce repeats or W2 apps by a Decisions Log entry before any scored run (§6.10 Cost); never after |
 | R-042 | Changing the view breaks prefix caching and slows every arm but R | Batches only at step end (`CX-10`); stubs replace in place, recall appends; prefix-cache hit rate reported by the server is recorded where available |
 | R-036 | Hidden suites leak into the agent's view (K-028) | S6-Q9 moves them outside the repository and removes path-bearing files from W1 copies before the freeze; detection flags stay |
+
+## Arm R pilot results (S6-03, 2026-12-12)
+
+Attempt 2, from a build of `c5a889a`, on Qwen4 35B-A3B (D-047) at 131,072 tokens, reasoning high, plan `experiments/exp-1/pilot.json`: 10 runs in 5 h 57 min. No empty replies, no in-stream errors, no server overflows, no seed rejections, no hidden-material flags. `ledger` is the sum of the run's item estimates (what the session would occupy with nothing truncated).
+
+| Run | Stop | Score | Steps | Wall clock | Tokens | Peak estimate | Ledger | Failed calls |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| t1-export r0 | completed | pass | 42 | 23 min | 1.0 M | 34,932 | 35,778 | 8 |
+| t1-export r1 | completed | pass | 27 | 18 min | 0.8 M | 37,595 | 34,757 | 5 |
+| t2-env-scrub r0 | completed | pass | 34 | 16 min | 0.8 M | 30,781 | 30,860 | 2 |
+| t2-env-scrub r1 | **guard refused** (estimate 106,977 > budget 106,905) | fail | 77 | 34 min | 5.2 M | 106,468 | 93,723 | 7 |
+| t3-guard-breakdown r0 | completed | pass | 33 | 18 min | 1.2 M | 51,312 | 50,177 | 1 |
+| t3-guard-breakdown r1 | completed | pass | 49 | 24 min | 2.1 M | 55,544 | 48,185 | 7 |
+| t4-json-repair r0 | step cap (200) | fail | 200 | 65 min | 13.4 M | 104,362 | 113,404 | 50 |
+| t4-json-repair r1 | completed | fail | 96 | 60 min | 4.3 M | 67,306 | 87,875 | 19 |
+| a1-ledgerly | completed | **24/24** | 47 | 26 min | 1.4 M | 42,338 | 66,757 | 7 |
+| a2-mdsite | token cap (20 M) | 1/24 | 317 | 58 min | 20.1 M | 99,930 | 130,143 | 24 |
+
+**What it shows (for the PO's decision before the freeze):**
+
+- **W1 filter (≥ 50% Arm R success):** t1 (2/2), t2 (1/2), and t3 (2/2) are kept; **t4 fails it (0/2)**. That leaves 3 W1 tasks against the design's ≥ 4.
+- **W1 context need (> 1.5 × W = 49,152 tokens):** the kept tasks mostly finish inside it: t1 used about 35k, t2 31k when it succeeded, t3 about 48–50k. At W = 32k they would barely exercise truncation or folding.
+- **W2 size (≥ 3 × W = 98,304 tokens of finished code plus session):** a1-ledgerly finished all 24 requirements in 47 steps with a 67k-token session and a 1,268-line app, about 80k together: under the bar. a2-mdsite hit the 20 M-token cap (S5-Q10) after 317 steps with 1 of 24 requirements, stuck in failing calls; the token cap bound, which S5-Q10 says needs a Decisions Log entry.
+- **Cost:** 16–65 min per run (median about 25 min), far below the planning ceiling (§6.10 Cost: 1.8 h per W1 and 3.6 h per W2 run). At this rate the scored design (90 runs) is roughly 40–50 h of model time; the small-window arms should be cheaper per step.
+- **Budget at reasoning high:** the reserve is 12,288 tokens (4,096 output + 8,192 reasoning allowance), so at W = 32k the input budget is `(32,768 − 12,288) × 0.9 = 18,432` tokens, against about 2.5k of fixed overhead (system prompt, tool schemas, task). A 16k tier is impossible at this reasoning level.
+- **Harness finding:** `diffStat` compares the copy with its HEAD, so a run whose agent commits its work (t2 r0) reports an empty diff; scoring is unaffected (K-032).
 
 ## Sprint Review
 
