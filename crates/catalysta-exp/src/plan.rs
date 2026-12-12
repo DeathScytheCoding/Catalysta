@@ -93,6 +93,10 @@ pub struct Subject {
     pub dry_run_script: Option<PathBuf>,
     #[serde(default)]
     pub limits: Option<LimitsSpec>,
+    /// Repeats of this subject, overriding the plan's `repeats` (the pilot
+    /// runs W1 tasks twice and W2 apps once, D-046(8)).
+    #[serde(default)]
+    pub repeats: Option<u32>,
 }
 
 /// The hidden acceptance suite, run on the final working copy.
@@ -222,6 +226,9 @@ impl Plan {
     fn check(&self) -> Result<()> {
         if self.repeats == 0 {
             bail!("repeats must be at least 1");
+        }
+        if self.subjects.iter().any(|s| s.repeats == Some(0)) {
+            bail!("a subject's repeats must be at least 1");
         }
         if self.arms.is_empty() {
             bail!("the plan names no arms");

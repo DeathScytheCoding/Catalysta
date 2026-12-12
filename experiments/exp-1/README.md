@@ -35,6 +35,8 @@ target\debug\catalysta-exp.exe run --plan experiments\exp-1\plan.json --out exp-
 target\debug\catalysta-exp.exe run --plan experiments\exp-1\plan.json --out exp-out-live
 ```
 
+While a run works, each step prints a status line (run N of M, step, elapsed, expected and worst-case time left), and `progress.json` in the output folder holds the same; `catalysta-exp progress --out DIR` prints it from any terminal. `pilot.json` is the Arm R pilot plan (PB-054): 2 runs per W1 task, 1 per W2 app (D-046(8)).
+
 A live run needs the Polystrata profile at 128k for Arm R; set `endpoint.base_url` in `plan.json` first. The runner writes per-run JSON and SQLite files, `metrics.csv`, and `summary.json`; keep `exp-out*` folders out of git.
 
 ## W1 tasks

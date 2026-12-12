@@ -27,7 +27,7 @@ pub fn schedule(plan: &Plan) -> Vec<ScheduledRun> {
     let mut blocks: Vec<(String, u32, u64)> = plan
         .subjects
         .iter()
-        .flat_map(|s| (0..plan.repeats).map(move |r| (s.id.clone(), r)))
+        .flat_map(|s| (0..s.repeats.unwrap_or(plan.repeats)).map(move |r| (s.id.clone(), r)))
         .map(|(subject, repeat)| (subject, repeat, 0))
         .collect();
     for block in &mut blocks {
@@ -68,6 +68,7 @@ mod tests {
             suite: None,
             dry_run_script: None,
             limits: None,
+            repeats: None,
         };
         Plan {
             experiment: "x".into(),
@@ -100,6 +101,15 @@ mod tests {
             assert_ne!(pair[0].arm, pair[1].arm);
         }
         assert!(runs.iter().enumerate().all(|(i, r)| r.index == i));
+    }
+
+    #[test]
+    fn a_subject_can_override_the_repeats() {
+        let mut plan = plan(1, &["R"]);
+        plan.subjects[1].repeats = Some(1);
+        let runs = schedule(&plan);
+        assert_eq!(runs.iter().filter(|r| r.subject == "a").count(), 3);
+        assert_eq!(runs.iter().filter(|r| r.subject == "b").count(), 1);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //!                         [--max-runs N] [--keep-copies] [--copies DIR] [--mock PATH]
 //!                         [--shell powershell|cmd|sh]
 //! catalysta-exp summarize --out DIR
+//! catalysta-exp progress  --out DIR
 //! catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]
 //! ```
 
@@ -15,6 +16,7 @@ use anyhow::{bail, Context, Result};
 use catalysta_core::tools::command::Shell;
 use catalysta_exp::metrics::{read_metrics, write_outputs};
 use catalysta_exp::plan::Plan;
+use catalysta_exp::progress::Progress;
 use catalysta_exp::run::{Runner, RunnerOptions};
 use catalysta_exp::schedule::schedule;
 
@@ -23,6 +25,7 @@ const USAGE: &str = "usage:
   catalysta-exp run       --plan PLAN --out DIR [--dry-run] [--only SUBJECT] [--max-runs N]
                           [--keep-copies] [--copies DIR] [--mock PATH] [--shell powershell|cmd|sh]
   catalysta-exp summarize --out DIR
+  catalysta-exp progress  --out DIR
   catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]";
 
 #[derive(Default)]
@@ -127,12 +130,27 @@ fn main() -> Result<()> {
                 .filter(|r| args.only.as_ref().map_or(true, |only| &r.subject == only))
                 .take(args.max_runs.unwrap_or(usize::MAX))
                 .collect();
-            for run in &runs {
+            let planned = runs
+                .iter()
+                .map(|run| runner.planned(run))
+                .collect::<Result<Vec<_>>>()?;
+            let mut progress = Progress::new(planned);
+            let _ = progress.write(&out);
+            for (position, run) in runs.iter().enumerate() {
                 eprintln!(
                     "run {}: {} r{} arm {}",
                     run.index, run.subject, run.repeat, run.arm
                 );
-                match runner.execute(run) {
+                progress.start_run(position);
+                let _ = progress.write(&out);
+                let result = runner.execute_with_progress(run, &mut |step| {
+                    progress.step(step);
+                    eprintln!("  {}", progress.line());
+                    let _ = progress.write(&out);
+                });
+                progress.finish_run(result.as_ref().map_or(0, |r| r.report.steps));
+                let _ = progress.write(&out);
+                match result {
                     Ok(record) => {
                         eprintln!(
                             "  -> {:?}, {} steps, score {:?}",
@@ -150,9 +168,26 @@ fn main() -> Result<()> {
                     // A failed run is reported and the next one starts.
                     Err(e) => eprintln!("  -> runner error: {e:#}"),
                 }
+                eprintln!("  {}", progress.line());
             }
             write_outputs(&out, &read_metrics(&out)?)?;
             eprintln!("wrote {}", out.display());
+        }
+        "progress" => {
+            let out = args.out.context("--out is required")?;
+            let path = out.join("progress.json");
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {} (has the run started?)", path.display()))?;
+            let snapshot: catalysta_exp::progress::Snapshot = serde_json::from_str(&text)?;
+            let age = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs())
+                .saturating_sub(snapshot.updated_at);
+            println!(
+                "{} (updated {} ago)",
+                catalysta_exp::progress::format_line(&snapshot),
+                catalysta_exp::progress::duration_text(age)
+            );
         }
         "summarize" => {
             let out = args.out.context("--out is required")?;

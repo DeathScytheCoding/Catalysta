@@ -200,8 +200,31 @@ impl<'a> Runner<'a> {
         )
     }
 
+    /// What [`crate::progress`] needs to know about `run`.
+    pub fn planned(&self, run: &ScheduledRun) -> Result<crate::progress::PlannedRun> {
+        let subject = self.subject(&run.subject)?;
+        let limits = subject.limits();
+        Ok(crate::progress::PlannedRun {
+            index: run.index,
+            subject: run.subject.clone(),
+            arm: run.arm.clone(),
+            workload: subject.workload,
+            max_steps: limits.max_steps,
+            max_wall_clock: limits.max_wall_clock,
+        })
+    }
+
     /// Execute `run` and write its record. Returns the record.
     pub fn execute(&self, run: &ScheduledRun) -> Result<RunRecord> {
+        self.execute_with_progress(run, &mut |_| {})
+    }
+
+    /// [`Self::execute`], calling `on_step` with each new step number.
+    pub fn execute_with_progress(
+        &self,
+        run: &ScheduledRun,
+        on_step: &mut dyn FnMut(u32),
+    ) -> Result<RunRecord> {
         let subject = self.subject(&run.subject)?;
         let arm = arm(&run.arm)?;
         let name = Self::run_name(run);
@@ -292,6 +315,9 @@ impl<'a> Runner<'a> {
         let cancel = CancellationHandle::new();
         let report = run_loop(&deps, &config, &cancel, &mut |event| match event {
             AgentEvent::Step { step, event } => {
+                if step != current_step {
+                    on_step(step);
+                }
                 current_step = step;
                 match event {
                     TurnEvent::Started { estimate, .. } => step_estimates.push(estimate),
