@@ -182,6 +182,7 @@ fn run_with_mock_args(
         system_prompt: Some("You are a coding agent. Use the tools."),
         prompt: "Do the task.",
         limits,
+        seed: None,
     };
     let mut events = Vec::new();
     let report = run_loop(&deps, &config, &cancel, &mut |e| events.push(e));

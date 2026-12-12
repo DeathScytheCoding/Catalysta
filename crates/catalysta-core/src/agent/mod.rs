@@ -138,6 +138,8 @@ pub struct RunConfig<'a> {
     pub system_prompt: Option<&'a str>,
     pub prompt: &'a str,
     pub limits: RunLimits,
+    /// A sampling seed sent with every request (EXP-1 block seed, K-024).
+    pub seed: Option<u64>,
 }
 
 /// Progress reported while a run works.
@@ -320,7 +322,10 @@ pub fn run_loop(
             &deps.turn,
             config.conversation_id,
             std::mem::replace(&mut input, StepInput::ToolResults(Vec::new())),
-            &tools,
+            pipeline::StepOptions {
+                tools: &tools,
+                seed: config.seed,
+            },
             entry.id,
             step_cancel.clone(),
             &mut |event| {

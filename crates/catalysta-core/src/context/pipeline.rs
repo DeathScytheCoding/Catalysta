@@ -31,6 +31,16 @@ use crate::settings::ProviderProfile;
 /// Who decided the reasoning drop, as recorded on the operation.
 pub const REASONING_DROP_DECIDER: &str = "harness:PR-7";
 
+/// Per-step request options that are not part of the profile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepOptions<'a> {
+    /// Tool definitions offered to the model (the OpenAI `tools` array). They
+    /// count toward the guard's estimate.
+    pub tools: &'a [serde_json::Value],
+    /// A sampling seed to send (K-024); dropped once the server rejects it.
+    pub seed: Option<u64>,
+}
+
 /// What a turn needs.
 pub struct TurnDeps<'a> {
     pub ledger: &'a dyn LedgerStore,
@@ -416,19 +426,27 @@ fn unique_call_ids(calls: &mut [crate::conversation::models::ToolCall], items: &
     }
 }
 
-/// Run one step of the agent loop: record `input`, offer `tools`, and send.
-/// Like [`run_turn`], but for any [`StepInput`].
+/// Run one step of the agent loop: record `input`, offer the tools in
+/// `options`, and send. Like [`run_turn`], but for any [`StepInput`].
 pub fn run_step(
     deps: &TurnDeps<'_>,
     conversation_id: &str,
     input: StepInput<'_>,
-    tools: &[serde_json::Value],
+    options: StepOptions<'_>,
     entry_id: QueueEntryId,
     cancel: CancellationHandle,
     on_event: &mut dyn FnMut(TurnEvent),
 ) -> Result<TurnOutcome, TurnError> {
     let slot = wait_for_slot(deps.queue, entry_id, &cancel)?;
-    run_step_in_slot(deps, slot, conversation_id, input, tools, cancel, on_event)
+    run_step_in_slot(
+        deps,
+        slot,
+        conversation_id,
+        input,
+        options,
+        cancel,
+        on_event,
+    )
 }
 
 /// Run one chat turn. See the module documentation for the steps.
@@ -461,7 +479,7 @@ pub fn run_turn_in_slot(
         slot,
         conversation_id,
         StepInput::User(text),
-        &[],
+        StepOptions::default(),
         cancel,
         on_event,
     )
@@ -475,11 +493,12 @@ pub fn run_step_in_slot(
     slot: TurnSlot<'_>,
     conversation_id: &str,
     input: StepInput<'_>,
-    tools: &[serde_json::Value],
+    options: StepOptions<'_>,
     cancel: CancellationHandle,
     on_event: &mut dyn FnMut(TurnEvent),
 ) -> Result<TurnOutcome, TurnError> {
     let _slot = slot;
+    let tools = options.tools;
 
     let budget = profile_budget(deps.profile).map_err(TurnError::Budget)?;
     let mut calibration = deps
@@ -566,6 +585,7 @@ pub fn run_step_in_slot(
             .map(str::to_string),
         disable_thinking: thinking.disable_thinking && !calibration.thinking_option_rejected,
         tools: tools.to_vec(),
+        seed: options.seed,
     };
     let result =
         deps.provider
@@ -831,7 +851,7 @@ mod tests {
             deps,
             conversation,
             input,
-            tools,
+            StepOptions { tools, seed: None },
             entry.id,
             entry.cancel,
             &mut |_| {},
@@ -848,6 +868,53 @@ mod tests {
 
     fn a_tool() -> serde_json::Value {
         serde_json::json!({"type": "function", "function": {"name": "read_file", "parameters": {}}})
+    }
+
+    #[test]
+    fn a_step_sends_its_seed() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(40),
+            ..Default::default()
+        };
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        run_step(
+            &deps,
+            &conversation.id,
+            StepInput::User("hi"),
+            StepOptions {
+                tools: &[],
+                seed: Some(7),
+            },
+            entry.id,
+            entry.cancel,
+            &mut |_| {},
+        )
+        .unwrap();
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        run_turn(
+            &deps,
+            &conversation.id,
+            "again",
+            entry.id,
+            entry.cancel,
+            &mut |_| {},
+        )
+        .unwrap();
+        let sent = provider.sent.lock().unwrap();
+        assert_eq!(sent[0].1.seed, Some(7));
+        assert_eq!(sent[1].1.seed, None, "chat turns send no seed");
     }
 
     #[test]

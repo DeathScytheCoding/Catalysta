@@ -112,6 +112,7 @@ fn with_usage() -> ChatOptions {
         reasoning_effort: None,
         disable_thinking: false,
         tools: Vec::new(),
+        seed: None,
     }
 }
 
@@ -702,6 +703,7 @@ fn a_request_over_the_window_surfaces_as_context_overflow() {
         reasoning_effort: None,
         disable_thinking: false,
         tools: Vec::new(),
+        seed: None,
     };
     provider
         .chat_with_options(vec![Message::user("hi")], &small, None, &mut |_| Ok(()))
@@ -733,6 +735,7 @@ fn max_tokens_counts_against_the_window() {
         reasoning_effort: None,
         disable_thinking: false,
         tools: Vec::new(),
+        seed: None,
     };
     let result =
         provider.chat_with_options(vec![Message::user("hi")], &options, None, &mut |_| Ok(()));
@@ -869,6 +872,7 @@ fn rejected_reasoning_effort_falls_back_once_and_is_remembered() {
         reasoning_effort: Some("high".into()),
         disable_thinking: false,
         tools: Vec::new(),
+        seed: None,
     };
     for _ in 0..2 {
         let response = provider
@@ -923,6 +927,7 @@ fn rejected_thinking_switch_falls_back_once_and_is_remembered() {
         reasoning_effort: None,
         disable_thinking: true,
         tools: Vec::new(),
+        seed: None,
     };
     for _ in 0..2 {
         let response = provider
@@ -941,6 +946,56 @@ fn rejected_thinking_switch_falls_back_once_and_is_remembered() {
     }
     assert!(provider.thinking_option_rejected());
     assert!(!provider.reasoning_option_rejected());
+}
+
+#[test]
+fn rejected_seed_falls_back_once_and_is_remembered() {
+    // K-024: the seed is sent, and a server that refuses it still chats.
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-seed"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    let options = ChatOptions {
+        include_usage: true,
+        seed: Some(42),
+        ..ChatOptions::default()
+    };
+    for _ in 0..2 {
+        let response = provider
+            .chat_with_options(
+                vec![Message::user("hello")],
+                &options,
+                None,
+                &mut |_| Ok(()),
+            )
+            .expect("the provider retries without seed");
+        assert_eq!(
+            response.message.content,
+            catalysta_mock::STREAM_WORDS.concat()
+        );
+        assert!(response.usage_reported, "other options are kept");
+    }
+    assert!(provider.seed_option_rejected(), "the seed was sent");
+    assert!(!provider.reasoning_option_rejected());
+}
+
+#[test]
+fn no_seed_is_sent_when_none_is_set() {
+    let port = free_port();
+    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-seed"]);
+    let base_url = format!("http://127.0.0.1:{port}");
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    provider
+        .chat_with_options(
+            vec![Message::user("hello")],
+            &ChatOptions::default(),
+            None,
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+    assert!(!provider.seed_option_rejected());
 }
 
 #[test]

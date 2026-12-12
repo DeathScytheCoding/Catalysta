@@ -13,6 +13,7 @@ use catalysta_core::context::pipeline::{TurnDeps, TurnEvent, TurnWarning};
 use catalysta_core::context::{LedgerStore, SqliteLedgerStore};
 use catalysta_core::credentials::Secret;
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
+use catalysta_core::provider::traits::Provider;
 use catalysta_core::request_queue::{CancellationHandle, RequestQueue};
 use catalysta_core::settings::ProviderProfile;
 use catalysta_core::tools::builtin_registry;
@@ -100,6 +101,10 @@ pub struct RunRecord {
     /// with any is reviewed before its score is used.
     #[serde(default)]
     pub hidden_material_flags: Vec<HiddenMaterialFlag>,
+    /// Whether the server rejected `seed`, so the block seed was not sent
+    /// after the first rejection (K-024).
+    #[serde(default)]
+    pub seed_rejected: bool,
     /// The hidden suite's verdict (see [`crate::score`]).
     pub score: Option<crate::score::Score>,
     /// M1–M13 for this run (see [`crate::metrics`]).
@@ -261,6 +266,7 @@ impl<'a> Runner<'a> {
             system_prompt: self.system_prompt.as_deref(),
             prompt: &prompt,
             limits: subject.limits(),
+            seed: Some(run.block_seed),
         };
 
         let started_at_ms = catalysta_core::event::Event::now_ms();
@@ -339,6 +345,7 @@ impl<'a> Runner<'a> {
             dry_run: self.options.dry_run,
             started_at_ms,
             report,
+            seed_rejected: provider.seed_option_rejected(),
             step_estimates,
             truncation_warnings,
             server_overflow_errors,

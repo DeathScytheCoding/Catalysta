@@ -54,6 +54,8 @@
 //!   requests that carry `reasoning_effort` with a 400.
 //! * `--reject-chat-template-kwargs` / `MOCK_REJECT_CHAT_TEMPLATE_KWARGS=1` —
 //!   reject requests that carry `chat_template_kwargs` (the thinking switch).
+//! * `--reject-seed` / `MOCK_REJECT_SEED=1` — reject requests that carry
+//!   `seed` with a 400.
 //!
 //! Streams report usage only when the request asks for it with
 //! `stream_options: {"include_usage": true}`, as OpenAI-compatible servers do.
@@ -117,6 +119,8 @@ struct Args {
     reject_reasoning_effort: bool,
     /// Reject `chat_template_kwargs` with a 400.
     reject_chat_template_kwargs: bool,
+    /// Reject `seed` with a 400.
+    reject_seed: bool,
     /// Scripted replies (`--script FILE`): the reply follows the request's
     /// assistant-message count. Implies streaming.
     script: Option<Script>,
@@ -148,6 +152,7 @@ fn parse_args() -> Args {
         reject_stream_options: false,
         reject_reasoning_effort: false,
         reject_chat_template_kwargs: false,
+        reject_seed: false,
         script: None,
     };
 
@@ -203,6 +208,7 @@ fn parse_args() -> Args {
             "--reject-stream-options" => args.reject_stream_options = true,
             "--reject-reasoning-effort" => args.reject_reasoning_effort = true,
             "--reject-chat-template-kwargs" => args.reject_chat_template_kwargs = true,
+            "--reject-seed" => args.reject_seed = true,
             "--context-window" => {
                 args.context_window = Some(parse_or_exit(iter.next(), "--context-window"))
             }
@@ -226,7 +232,7 @@ fn parse_args() -> Args {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--script FILE] [--context-window N] [--token-skew F] [--code-skew F] [--start-delay-ms MS] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--script FILE] [--context-window N] [--token-skew F] [--code-skew F] [--start-delay-ms MS] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs] [--reject-seed]");
                 std::process::exit(0);
             }
             other => {
@@ -300,6 +306,9 @@ fn parse_args() -> Args {
     }
     if is_truthy(env::var("MOCK_REJECT_CHAT_TEMPLATE_KWARGS").ok()) {
         args.reject_chat_template_kwargs = true;
+    }
+    if is_truthy(env::var("MOCK_REJECT_SEED").ok()) {
+        args.reject_seed = true;
     }
     if is_truthy(env::var("MOCK_TOOL_CALLS").ok()) {
         args.tool_calls = true;
@@ -460,6 +469,14 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         tracing::warn!("rejecting chat_template_kwargs (MOCK_REJECT_CHAT_TEMPLATE_KWARGS)");
         let _ = req.respond(json_response(
             unrecognized_argument_body("chat_template_kwargs"),
+            StatusCode(400),
+        ));
+        return;
+    }
+    if args.reject_seed && request.get("seed").is_some() {
+        tracing::warn!("rejecting seed (MOCK_REJECT_SEED)");
+        let _ = req.respond(json_response(
+            unrecognized_argument_body("seed"),
             StatusCode(400),
         ));
         return;

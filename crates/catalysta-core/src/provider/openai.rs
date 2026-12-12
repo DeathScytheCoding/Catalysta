@@ -69,6 +69,8 @@ pub struct OpenAiCompatibleProvider {
     reasoning_option_rejected: std::sync::atomic::AtomicBool,
     /// Set once the endpoint rejects `chat_template_kwargs`; later requests omit it.
     thinking_option_rejected: std::sync::atomic::AtomicBool,
+    /// Set once the endpoint rejects `seed`; later requests omit it (K-024).
+    seed_option_rejected: std::sync::atomic::AtomicBool,
     runtime: Runtime,
 }
 
@@ -84,6 +86,7 @@ impl OpenAiCompatibleProvider {
             usage_option_rejected: std::sync::atomic::AtomicBool::new(false),
             reasoning_option_rejected: std::sync::atomic::AtomicBool::new(false),
             thinking_option_rejected: std::sync::atomic::AtomicBool::new(false),
+            seed_option_rejected: std::sync::atomic::AtomicBool::new(false),
             runtime,
         }
     }
@@ -211,6 +214,7 @@ impl OpenAiCompatibleProvider {
         include_usage: bool,
         reasoning_effort: Option<&str>,
         disable_thinking: bool,
+        seed: Option<u64>,
     ) -> anyhow::Result<reqwest::RequestBuilder> {
         let wire: Vec<serde_json::Value> = messages.iter().map(wire_message).collect();
         let mut body = serde_json::json!({
@@ -230,6 +234,9 @@ impl OpenAiCompatibleProvider {
         if let Some(effort) = reasoning_effort {
             body["reasoning_effort"] = serde_json::json!(effort);
         }
+        if let Some(seed) = seed {
+            body["seed"] = serde_json::json!(seed);
+        }
         if disable_thinking {
             // The chat-template switch Qwen-style models use, honored by
             // llama.cpp, vLLM, and LM Studio (D-035).
@@ -241,6 +248,7 @@ impl OpenAiCompatibleProvider {
             model = %self.model_id(),
             max_tokens = ?options.max_tokens,
             reasoning_effort = ?reasoning_effort,
+            seed = ?seed,
             thinking = if disable_thinking { "off (enable_thinking=false)" } else { "server default" },
             include_usage,
             "chat request"
@@ -290,12 +298,18 @@ impl OpenAiCompatibleProvider {
                 && !self
                     .thinking_option_rejected
                     .load(std::sync::atomic::Ordering::SeqCst);
+            let seed = options.seed.filter(|_| {
+                !self
+                    .seed_option_rejected
+                    .load(std::sync::atomic::Ordering::SeqCst)
+            });
             let request = match self.build_chat_request(
                 &messages,
                 options,
                 include_usage,
                 reasoning_effort,
                 disable_thinking,
+                seed,
             ) {
                 Ok(request) => request,
                 Err(e) => return Err(ProviderError::from(e)),
@@ -355,6 +369,12 @@ impl OpenAiCompatibleProvider {
                     {
                         tracing::info!("endpoint rejected reasoning_effort; retrying without it");
                         self.reasoning_option_rejected
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        continue;
+                    }
+                    if seed.is_some() && rejects_field(status, &body, "seed") {
+                        tracing::info!("endpoint rejected seed; retrying without it");
+                        self.seed_option_rejected
                             .store(true, std::sync::atomic::Ordering::SeqCst);
                         continue;
                     }
@@ -607,6 +627,11 @@ impl Provider for OpenAiCompatibleProvider {
 
     fn thinking_option_rejected(&self) -> bool {
         self.thinking_option_rejected
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn seed_option_rejected(&self) -> bool {
+        self.seed_option_rejected
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 }
