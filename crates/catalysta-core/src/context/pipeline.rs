@@ -397,6 +397,25 @@ pub fn wait_for_slot<'a>(
     Ok(slot)
 }
 
+/// Give every tool call in `calls` an id that no earlier call in the
+/// conversation (`items`) or in the same reply uses. Some servers leave the id
+/// out or number calls from `call_0` in every reply; a tool result is paired
+/// with its call by id, so a repeated id could pair a result with the wrong
+/// call. Ids the server made unique are kept.
+fn unique_call_ids(calls: &mut [crate::conversation::models::ToolCall], items: &[LedgerItem]) {
+    let mut seen: std::collections::HashSet<String> = items
+        .iter()
+        .filter(|item| item.kind == ItemKind::ToolCall)
+        .flat_map(|item| item.refs.iter().cloned())
+        .collect();
+    for call in calls {
+        if call.id.trim().is_empty() || seen.contains(&call.id) {
+            call.id = new_id("call");
+        }
+        seen.insert(call.id.clone());
+    }
+}
+
 /// Run one step of the agent loop: record `input`, offer `tools`, and send.
 /// Like [`run_turn`], but for any [`StepInput`].
 pub fn run_step(
@@ -568,7 +587,7 @@ pub fn run_step_in_slot(
         on_event(TurnEvent::Warning(TurnWarning::ThinkingOptionRejected));
     }
 
-    let response = match result {
+    let mut response = match result {
         Ok(response) => response,
         Err(e) => {
             // Usage-option state may have changed even on failure.
@@ -590,6 +609,8 @@ pub fn run_step_in_slot(
             return Err(TurnError::Provider(e));
         }
     };
+
+    unique_call_ids(&mut response.tool_calls, &items);
 
     let mut append =
         |kind: ItemKind, content: String, refs: Vec<String>| -> Result<LedgerItem, TurnError> {
@@ -883,6 +904,50 @@ mod tests {
         assert_eq!(messages[0], Message::user("fix a.rs"));
         assert_eq!(messages[1].tool_calls, vec![read_call("c1")]);
         assert_eq!(messages[2], Message::tool("c1", "fn a() {}"));
+    }
+
+    #[test]
+    fn missing_and_repeated_call_ids_are_replaced_with_unique_ones() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(40),
+            tool_calls: vec![read_call("call_0"), read_call(""), read_call("call_0")],
+            ..Default::default()
+        };
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let outcome = step(&deps, &conversation.id, StepInput::User("go"), &[a_tool()]).unwrap();
+        let ids: Vec<&str> = outcome
+            .response
+            .tool_calls
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(ids[0], "call_0", "a unique server id is kept");
+        assert!(!ids[1].is_empty() && ids[1] != "call_0");
+        assert!(ids[2] != "call_0" && ids[2] != ids[1]);
+        let recorded = outcome
+            .items
+            .iter()
+            .find(|i| i.kind == ItemKind::ToolCall)
+            .unwrap();
+        assert_eq!(recorded.refs, ids);
+
+        // A later reply that reuses `call_0` gets a fresh id too.
+        let items = ledger.items(&conversation.id).unwrap();
+        let mut later = vec![read_call("call_0"), read_call("call_new")];
+        unique_call_ids(&mut later, &items);
+        assert_ne!(later[0].id, "call_0");
+        assert_eq!(later[1].id, "call_new");
     }
 
     #[test]
