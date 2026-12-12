@@ -4,9 +4,9 @@
 |---|---|
 | Branch | `sprint/sprint-6` (cut from `main` at `5ceaa6e`) |
 | Sprint | 6 |
-| State | **Authorized by the PO 2026-12-12 (D-045); plan decisions S6-Q1–Q12 wait for the PO.** No implementation starts until the PO answers them. Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-6`; nothing is pushed until the PO approves |
+| State | **Authorized by the PO 2026-12-12 (D-045); S6-Q1–Q12 approved as recommended (D-046); in progress.** Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-6`; nothing is pushed until the PO approves |
 | Sprint Goal | The working context stays inside a small window without the model losing what it needs: Tier-1 truncation (`CX-5` b–g) with explicit release and recall, a pressure ladder that applies them before falling back to last-resort compaction with rollback, and the server-overflow retry, all on the one pipeline; EXP-1 Arms A, B, and D run end to end on the mock; and the Arm R pilot on the model server filters W1 tasks, checks W2 sizes, prices a run, and freezes the subjects |
-| Selected PBIs (proposed, S6-Q1–Q3) | PB-020 (Tier-1 truncation rules, 8), PB-058 (`context_release`, `context_recall`, anti-thrash, 3), PB-022 (pressure ladder, assembly, compaction, overflow retry, 8), PB-059 (EXP-1 Arms A, B, D in the harness, 3), PB-054 (Arm R pilot and subject freeze, 3): **25 points**, against observed velocity of 29 (S2), 34 (S3), 29 (S4), and 34 (S5) |
+| Selected PBIs (D-046) | PB-020 (Tier-1 truncation rules, 8), PB-058 (`context_release`, `context_recall`, anti-thrash, 3), PB-022 (pressure ladder, assembly, compaction, overflow retry, 8), PB-059 (EXP-1 Arms A, B, D in the harness, 3), PB-054 (Arm R pilot and subject freeze, 3): **25 points**, against observed velocity of 29 (S2), 34 (S3), 29 (S4), and 34 (S5) |
 | Traceability | `MASTER-SPEC.md` CX-1, CX-2, CX-5, CX-5a, CX-5b, CX-5c, CX-6, CX-7, CX-8 (server-overflow defense), CX-9, CX-10, CX-11, CX-13, AC-CX-1, AC-CX-3, AC-CX-4, AC-CX-9, §6.10 (Arms A, B, D; pilot; freeze; Cost); D-025, D-026, D-027, D-029(5), D-032, D-041(2), D-043(6) |
 | Carry-overs | K-020 (server-overflow retry, deferred from PB-012 by D-029), K-024 (send the block seed), K-026 (contract-test port race), K-025 (symlink and 8.3 confinement tests on a machine that allows them), K-028 (hidden-suite isolation decision before the freeze), K-029 (estimator cost on long single-class runs), the W1 re-pin to a commit on `main` (D-043(6)) |
 | Not in this sprint | Folding, branches, summaries of closed branches, and the `context_branch_*` tools (PB-021, S7); Arm C (S7); the context inspector UI (PB-052, S9); the policy engine and permission modes (PB-016, S8, D-044); tool calls in the chat UI (PB-053, S8); the 16k secondary tier; scored EXP-1 runs (PB-044, S7) |
@@ -144,7 +144,7 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 
 ## Dependencies on the PO
 
-- Answers to S6-Q1–Q12.
+- ~~Answers to S6-Q1–Q12.~~ Approved as recommended 2026-12-12 (D-046).
 - The Polystrata server (`tiel-coder-35b-a3b-ud-q3_k_xl`, 131,072 tokens) available for about 15 hours of pilot runs, preferably overnight, and for the 32k smoke of Arms A, B, D.
 - Review of the pilot results and the freeze before the first scored run (Sprint 7).
 

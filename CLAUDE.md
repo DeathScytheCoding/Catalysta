@@ -2,7 +2,7 @@
 - Write commit messages as type(scope): title, with past-tense bullet points in the body.
 - Run `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` from the root.
 - Add a Decisions Log entry in `docs/DECISIONS.md` for any change that weakens an acceptance threshold.
-- Sprint 6 (PB-020, PB-022, PB-054; plan in `plans/sprint-6.md`) was authorized by the Product Owner on 2026-12-12 (D-045); implement only after the PO answers its plan decisions S6-Q1–Q12, and do not start Sprint 7 work without explicit authorization.
+- Sprint 6 (PB-020, PB-058, PB-022, PB-059, PB-054; plan in `plans/sprint-6.md`) was authorized by the Product Owner on 2026-12-12 (D-045), with plan decisions S6-Q1–Q12 approved as recommended (D-046); do not start Sprint 7 work without explicit authorization.
 - Sprint branching:
   - Do sprint work on a `sprint/sprint-N` branch cut from `main`.
   - Build every feature, fix, or other single task of that sprint on its own branch cut from the sprint branch (for example `feat/<name>`, `fix/<name>`, `docs/<name>`).
