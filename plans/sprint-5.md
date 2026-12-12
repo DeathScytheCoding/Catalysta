@@ -4,7 +4,7 @@
 |---|---|
 | Branch | `sprint/sprint-5` |
 | Sprint | 5 |
-| State | **Implemented 2026-12-11 on `sprint/sprint-5`; S5-00 and S5-16 wait for the PO; not pushed (awaiting PO review).** The PO authorized Sprint 5 and approved S5-Q1–Q10 as recommended (D-041). Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-5`; nothing is pushed until the PO approves |
+| State | **Implemented 2026-12-11 on `sprint/sprint-5`; all tasks done.** The PO reviewed and pushed the branch; commits after `513a14c` (the live-smoke fixes and these notes) are local and wait for the PO's review. The PO authorized Sprint 5 and approved S5-Q1–Q10 as recommended (D-041). Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-5`; nothing is pushed until the PO approves |
 | Sprint Goal | A headless agent can work on a repository through confined, capped, cancellable tools in a loop that runs every model request through the Sprint 4 pipeline (ledger, queue, preflight guard); an experiment runner can execute EXP-1 Arm R end to end against the mock; and the EXP-1 subjects are authored, so the Arm R pilot (PB-054) can start on the model server at the beginning of Sprint 6 |
 | Selected PBIs | PB-015 (tool registry, built-in tools, confinement, caps, 13), PB-024 (headless tool loop with autonomy limits, 8), PB-043 (EXP-1 headless harness, 8), PB-055 (EXP-1 subjects, 5): **34 points**, against observed velocity of 29 (S2), 34 (S3), and 29 planned for S4 (plus about a sprint's worth of PO-requested additions, D-031–D-040) |
 | Traceability | `MASTER-SPEC.md` TL-1, TL-2, TL-4, TL-5, TL-6, CX-5(a), CX-5b, PI-6, PM-7, ARCH-3, ARCH-7, GIT-5, GIT-6, TI-1, TI-10, §6.10 (EXP-1 W1/W2, Arm R, metrics M1–M13); D-022, D-026, D-027 |
@@ -76,7 +76,7 @@ Work in this order; each task builds and passes its tests before the next starts
 
 | ID | Task | PBI | Evidence of done | Status |
 |---|---|---|---|---|
-| S5-00 | Sprint 4 carry-over checks: launch the desktop app against a real Sprint 3 database (import untested outside temp DBs) and run a live-server check of usage reporting and the guard on Polystrata | PB-011, PB-012 | Results recorded in this plan; any defect logged in `KNOWN_ISSUES.md` | **Open: needs the PO** (desktop launch on a real Sprint 3 database; Polystrata live check). The chat path changed slightly this sprint (tool items in the view, `run_step`), which raises the value of this check |
+| S5-00 | Sprint 4 carry-over checks: launch the desktop app against a real Sprint 3 database (import untested outside temp DBs) and run a live-server check of usage reporting and the guard on Polystrata | PB-011, PB-012 | Results recorded in this plan; any defect logged in `KNOWN_ISSUES.md` | Done 2026-12-11: the PO reported the desktop app test looked great and all checks passed (real Sprint 3 database; Polystrata live) |
 | S5-01 | Confirm `ignore`, `regex`, and the `windows-sys` Job Object features build on 1.100.1 (msvc and CI) | PB-015, PB-057 | Builds in CI; findings in `DECISIONS.md` | Done: `ignore` 0.4.35, `regex` 1.13.2, `windows-sys` 0.61 (Windows only) build on 1.100.1 msvc (`93b6e03`, `2f5b670`) |
 | S5-02 | `Tool` trait, `ToolRegistry`, `ToolResult`, OpenAI `tools` schema generation, argument validation against the JSON schema | PB-015 | Unit tests: schema output, unknown tool, bad arguments → structured error | Done: `tools/mod.rs`, `tools/schema.rs` (`b2d14e9`); `builtin_registry` (`2f5b670`) |
 | S5-03 | Path confinement: canonicalize and confine to the workspace root (symlinks, junctions, `..`, UNC, `\\?\`, 8.3 names, case, not-yet-existing files) | PB-015 | Unit tests per escape vector, including a junction and a symlink created in a temp dir (skipped with a reason where the OS forbids creating them) | Done: `workspace.rs` (`db0807b`). The junction test runs; the symlink and 8.3 tests skip here (no symlink privilege; 8.3 names disabled), K-025 |
@@ -92,7 +92,7 @@ Work in this order; each task builds and passes its tests before the next starts
 | S5-13 | Harness scoring and metrics: hidden-suite runner, per-run JSON, aggregate CSV, Wilson intervals; M1–M4, M9–M13 computed, the rest "n/a" | PB-043 | A mock dry run of a toy W1 task and a toy W2 prompt produces complete records end to end | Done: `score.rs`, `metrics.rs`, `tests/dry_run.rs` (`3a9f1c4`). The block seed is recorded but not yet sent to the server (K-024) |
 | S5-14 | Measure Catalysta's repository against the W1 rule with the app's estimator; choose W1 candidates (≥ 4) and record the contamination check | PB-055 | `experiments/exp-1/w1/` task statements and oracles; measurement recorded | Done: 580,262 tokens = 17.7× W; 4 W1 tasks with oracles validated against reference solutions (`190b9b5`; `experiments/exp-1/w1/measurement.md`) |
 | S5-15 | Write ≥ 2 W2 app prompts (≥ 20 numbered requirements, early-only requirements marked) with hidden acceptance suites and needles | PB-055 | `experiments/exp-1/w2/`; each suite runs against an empty repository and fails every requirement | Done: ledgerly and mdsite, 24 requirements each; suites fail 24/24 empty and pass 24/24 on reference apps (`190b9b5`) |
-| S5-16 | Arm R smoke: one W1 candidate and one W2 prompt run once on the live server at 128k, if the PO's Polystrata profile is available | PB-043 | Run records stored; issues logged. Not a pilot result: PB-054 owns the pilot | **Open: needs the PO's Polystrata profile at 128k** and `endpoint.base_url`/`model` in `experiments/exp-1/plan.json`. A dry run of a W2 subject from the real plan completed |
+| S5-16 | Arm R smoke: one W1 candidate and one W2 prompt run once on the live server at 128k, if the PO's Polystrata profile is available | PB-043 | Run records stored; issues logged. Not a pilot result: PB-054 owns the pilot | Done 2026-12-11: see *Live Arm R smoke* below. Led to two fixes (`f067353`, `ef75a26`) |
 | S5-17 | Docs: `PROJECT_CONTEXT.md`, `DECISIONS.md` (S5-Q1–Q10 and any new decisions), `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md` statuses, this plan | All | Docs match the code | Done: this plan, `DECISIONS.md` D-041–D-043, `KNOWN_ISSUES.md` K-024–K-026, `DYNAMIC-SCRUM.md`, `PROJECT_CONTEXT.md` |
 
 ## Acceptance summary
@@ -152,7 +152,28 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 | Calls the provider could not parse, unknown tools, and schema failures go back to the model as errors and count as malformed (M9) | Keep the run going; measure the rate | D-042 |
 | The mock binds `--port 0` and prints the bound port | Parallel tests raced for "free" ports and talked to each other's mocks | D-042 |
 | Experiment runs use PowerShell with a process-scoped `-ExecutionPolicy Bypass`; the app's default shell is unchanged | `.ps1` suites (and agent-written scripts) failed under the machine's execution policy | D-043 |
+| `run_command` reports the last native program's exit code under PowerShell; the EXP-1 system prompt names the shell | Found in the live smoke: wrong exit codes and bash idioms | K-027 |
+| The plan's endpoint takes a `reasoning_level`; run profiles set thinking and reasoning levels explicitly (`eb78c4d`) | The PO's model has reasoning levels; detection would have left the first steps without `reasoning_effort` | D-043 |
 | The harness records each block's seed but does not send it to the server | `ChatOptions` has no seed yet; sampling is otherwise identical across arms | D-043, K-024 |
+
+## Live Arm R smoke (S5-16, 2026-12-11)
+
+One run each of `w2-a1-ledgerly` and `w1-t2-env-scrub` under Arm R on the PO's server (`tiel-coder-35b-a3b-ud-q3_k_xl` at `http://127.0.0.1:8080`, 131,072-token context, thinking on at the medium level), with smoke caps of 80 and 60 steps instead of the real 400 and 200. Not a pilot result; PB-054 owns the pilot.
+
+| Run | Stop | Score | Steps | Wall clock | Total tokens | Peak utilization (p95) | Malformed calls | Notes |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| W2 ledgerly | Step cap (80) | 1 of 24 | 80 | 22 min | 2.21 M | 40% | 0 | Cut off mid-refactor: `save_ledger` referenced an undefined variable, so even `init` crashed and 23 checks failed on that. M11 (first runnable output) at step 10 |
+| W1 env-scrub | Step cap (60) | **Oracle passed** | 60 | 25 min | 2.39 M | 52% | 1 (1.5%) | The change was complete and verified; the agent was committing it when the cap hit |
+
+Both runs: 0 server overflows, 0 silent-truncation warnings, 0 ledger integrity failures, reasoning on every step.
+
+**What it showed:**
+
+- **The harness works live end to end:** copies, auto-approve, the loop, thinking with `reasoning_effort`, hidden suites, and metrics.
+- **Cost is far below the planning ceiling.** About 16.5 seconds and 28,000 tokens per step for W2, and 25 seconds and 40,000 tokens per step for W1 (which includes cargo builds), so a full 400-step W2 run would take roughly 1.8 hours and a 200-step W1 run about 1.4 hours, if the per-step figures hold as the context grows (spec ceiling: 3.6 h and 1.8 h at 32k). Arm R at 128k is the expensive arm, so the small-window arms should be cheaper. The pilot measures this properly.
+- **A `run_command` bug (fixed, `f067353`).** Windows PowerShell 5.1 reports failure for a program that succeeded but wrote to stderr through `2>&1`. Cargo prints its progress to stderr, so passing builds and tests were reported to the agent as "exit code 1", and M9's failed-call rate (16% and 33% here) was inflated. PowerShell commands now exit with the last native program's exit code (K-027).
+- **Shell friction (fixed in the prompt, `ef75a26`).** The agent's first commands used `&&` and `tail`, which Windows PowerShell 5.1 rejects. The shared system prompt now names the shell and its equivalents. It is the same in every arm, and the subjects are not frozen.
+- **Step caps matter for W2.** At 80 steps the app was mid-build; whether 400 steps is enough is a pilot question.
 
 ## Sprint Review
 

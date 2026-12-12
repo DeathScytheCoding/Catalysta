@@ -256,13 +256,18 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 5 is implemented on `sprint/sprint-5` (2026-12-11) and waits for the PO's review; nothing is pushed.**
-One squashed commit per feature or fix (`git log --oneline main..sprint/sprint-5`). Gates: fmt and clippy clean;
-210 core unit + 8 agent-loop + 30 provider-contract + 1 soak + 17 mock + 13 harness unit + 1 harness dry-run tests
-pass. Frontend gates were not re-run (no frontend changes). Still open: S5-00 (desktop launch on a real Sprint 3
-database; Polystrata live check) and S5-16 (one live Arm R run; fill `endpoint.base_url`/`model` in
-`experiments/exp-1/plan.json`). Next after review: push and open the PR; Sprint 6 (truncation, compaction, the
-Arm R pilot) needs authorization. Fix K-024 (send the seed) before scored runs.
+**Sprint 5 is done on `sprint/sprint-5` (2026-12-11); every task is complete.** The PO reviewed and pushed it through
+`513a14c`. Later local commits wait for the PO's review: the endpoint's reasoning level in runs (`eb78c4d`), the plan
+pointed at Polystrata (`10204f1`), the PowerShell exit-code fix (`f067353`, K-027), the shell hint in the EXP-1
+system prompt (`ef75a26`), and the notes recording S5-00 and the smoke. S5-00 passed (PO). The live Arm R smoke
+(S5-16) worked end to end: W1 env-scrub passed its oracle; W2 ledgerly was cut off by the smoke's 80-step cap; 0
+overflows; 16 to 25 s and 28k to 40k tokens per step (details in `plans/sprint-5.md`). Gates: fmt and clippy clean; 211
+core unit + 8 agent-loop + 30 contract + 1 soak + 17 mock + 16 harness unit + 1 dry-run tests pass. Next: the PO
+pushes, the PR is merged with a merge commit (the W1 pin `3a9f1c4` must stay reachable), then the PO decides on
+Sprint 6. Fix K-024 (send the seed) before scored runs.
+
+**EXP-1 endpoint (from the PO):** `http://127.0.0.1:8080`, model `tiel-coder-35b-a3b-ud-q3_k_xl`, 131,072-token
+context, one slot, no API key, thinking and reasoning levels supported (set in `experiments/exp-1/plan.json`).
 
 *Sprint 4 (merged 2026-12-11, PR 5):* gates on
 that date: fmt and clippy clean; 127 core unit + 21 provider-contract + 1 soak + 12 mock Rust tests;
