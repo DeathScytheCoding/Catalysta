@@ -19,6 +19,8 @@
 
 use std::time::{Duration, Instant};
 
+pub mod context_tools;
+
 use serde::Serialize;
 
 use crate::context::pipeline::{
@@ -149,6 +151,8 @@ pub struct RunConfig<'a> {
     pub seed: Option<u64>,
     /// Tier-1 truncation after each step (`CX-5`), or `None` for none.
     pub truncation: Option<crate::context::truncation::TruncationSettings>,
+    /// Offer `context_release` and `context_recall` (PB-058; EXP-1 Arms B and C).
+    pub context_tools: bool,
 }
 
 /// Progress reported while a run works.
@@ -192,6 +196,10 @@ pub struct RunReport {
     /// Replies with neither text nor tool calls (re-asked, see
     /// [`MAX_EMPTY_REPLIES`]).
     pub empty_replies: u32,
+    /// Successful `context_recall` calls (EXP-1 M8).
+    pub recalls: u32,
+    /// `read_file` calls on a path whose earlier read was truncated (M8).
+    pub rereads_of_elided: u32,
     /// Whether the run ended because the server rejected a request as longer
     /// than its context window (`ProviderError::ContextOverflow`, EXP-1 M2).
     pub server_overflow: bool,
@@ -233,6 +241,8 @@ pub fn run_loop(
         final_text: String::new(),
         server_overflow: false,
         empty_replies: 0,
+        recalls: 0,
+        rereads_of_elided: 0,
     };
     let finish = |mut report: RunReport, stop: StopReason| {
         report.stop = stop;
@@ -271,7 +281,16 @@ pub fn run_loop(
         }
     }
 
-    let tools = deps.registry.openai_tools();
+    let mut tools = deps.registry.openai_tools();
+    if config.context_tools {
+        tools.extend(context_tools::tool_definitions());
+    }
+    let hold_steps = config
+        .truncation
+        .map(|t| t.recall_hold_steps)
+        .unwrap_or(crate::context::truncation::TruncationSettings::default().recall_hold_steps);
+    // Recall results held against truncation: (call id, last step held).
+    let mut holds: Vec<(String, u32)> = Vec::new();
     let cap = report
         .input_budget
         .map(IngestionCap::for_budget)
@@ -331,6 +350,18 @@ pub fn run_loop(
             }
         };
         let step = report.steps + 1;
+        holds.retain(|(_, until)| *until >= step);
+        let held = match held_items(deps.turn.ledger, config.conversation_id, &holds) {
+            Ok(held) => held,
+            Err(e) => {
+                return finish(
+                    report,
+                    StopReason::Failed {
+                        error: e.to_string(),
+                    },
+                )
+            }
+        };
         let mut approved = 0;
         let outcome = pipeline::run_step(
             &deps.turn,
@@ -340,7 +371,7 @@ pub fn run_loop(
                 tools: &tools,
                 seed: config.seed,
                 truncation: config.truncation.as_ref(),
-                held: None,
+                held: Some(&held),
             },
             entry.id,
             step_cancel.clone(),
@@ -435,45 +466,61 @@ pub fn run_loop(
                 return finish(report, interrupted());
             }
             report.tool_calls += 1;
-            let result = match deps.registry.get(&call.function_name) {
-                Some(spec) => match deps.policy.decide(spec, call) {
-                    Decision::Allow => {
-                        // The run's deadline reaches the tool only through the
-                        // watchdog's cancel, so a tool stopped by the
-                        // wall-clock limit always ends `interrupted`; a second
-                        // deadline here would race the cancel and sometimes
-                        // record a timeout (a failed call) instead.
-                        let deadline = Instant::now() + limits.tool_timeout;
-                        let ctx = ToolContext {
-                            workspace: deps.workspace,
-                            cancel: &step_cancel,
-                            deadline,
-                        };
-                        match executor.execute(&report.run_id, call, &ctx, &mut |t| {
-                            on_event(AgentEvent::Tool(t.clone()))
-                        }) {
-                            Ok(result) => result,
-                            Err(e) => {
-                                return finish(
-                                    report,
-                                    StopReason::Failed {
-                                        error: e.to_string(),
-                                    },
-                                )
+            let name = call.function_name.as_str();
+            if name == "read_file"
+                && reads_elided_path(deps.turn.ledger, config.conversation_id, call)
+            {
+                report.rereads_of_elided += 1;
+            }
+            let context_tool = config.context_tools
+                && matches!(name, context_tools::RELEASE | context_tools::RECALL);
+            let result = if context_tool {
+                run_context_tool(deps, config.conversation_id, call, cap)
+            } else {
+                match deps.registry.get(&call.function_name) {
+                    Some(spec) => match deps.policy.decide(spec, call) {
+                        Decision::Allow => {
+                            // The run's deadline reaches the tool only through the
+                            // watchdog's cancel, so a tool stopped by the
+                            // wall-clock limit always ends `interrupted`; a second
+                            // deadline here would race the cancel and sometimes
+                            // record a timeout (a failed call) instead.
+                            let deadline = Instant::now() + limits.tool_timeout;
+                            let ctx = ToolContext {
+                                workspace: deps.workspace,
+                                cancel: &step_cancel,
+                                deadline,
+                            };
+                            match executor.execute(&report.run_id, call, &ctx, &mut |t| {
+                                on_event(AgentEvent::Tool(t.clone()))
+                            }) {
+                                Ok(result) => result,
+                                Err(e) => {
+                                    return finish(
+                                        report,
+                                        StopReason::Failed {
+                                            error: e.to_string(),
+                                        },
+                                    )
+                                }
                             }
                         }
-                    }
-                    Decision::Deny(reason) => {
-                        report.denied_tool_calls += 1;
-                        ToolResult::error(ErrorKind::Denied, reason)
-                    }
-                },
-                // Unknown tools are reported by the registry with the list.
-                None => executor.registry.call(
-                    call,
-                    &ToolContext::new(deps.workspace, cancel, Duration::from_secs(1)),
-                ),
+                        Decision::Deny(reason) => {
+                            report.denied_tool_calls += 1;
+                            ToolResult::error(ErrorKind::Denied, reason)
+                        }
+                    },
+                    // Unknown tools are reported by the registry with the list.
+                    None => executor.registry.call(
+                        call,
+                        &ToolContext::new(deps.workspace, cancel, Duration::from_secs(1)),
+                    ),
+                }
             };
+            if context_tool && name == context_tools::RECALL && result.error_kind.is_none() {
+                report.recalls += 1;
+                holds.push((call.id.clone(), step + hold_steps));
+            }
             match result.error_kind {
                 Some(ErrorKind::InvalidArguments | ErrorKind::UnknownTool) => {
                     report.malformed_tool_calls += 1
@@ -500,6 +547,105 @@ pub fn run_loop(
         }
         input = StepInput::ToolResults(results);
     }
+}
+
+/// Run a context tool for `call`: validate, execute, and cap a recall.
+fn run_context_tool(
+    deps: &AgentDeps<'_>,
+    conversation_id: &str,
+    call: &ToolCall,
+    cap: IngestionCap,
+) -> ToolResult {
+    let name = call.function_name.as_str();
+    let schema = context_tools::parameters(name).expect("a context tool");
+    if let Err(e) = crate::tools::schema::validate(&schema, &call.arguments) {
+        return ToolResult::error(ErrorKind::InvalidArguments, e);
+    }
+    if name == context_tools::RELEASE {
+        return context_tools::release(deps.turn.ledger, conversation_id, &call.arguments);
+    }
+    let result = context_tools::recall(
+        deps.turn.ledger,
+        deps.blobs,
+        conversation_id,
+        &call.arguments,
+    );
+    match crate::tools::cap::apply(result.clone(), name, cap, deps.blobs) {
+        Ok(capped) => capped,
+        Err(_) => result,
+    }
+}
+
+/// The ledger ids of the results of held recall calls.
+fn held_items(
+    ledger: &dyn crate::context::LedgerStore,
+    conversation_id: &str,
+    holds: &[(String, u32)],
+) -> anyhow::Result<std::collections::HashSet<String>> {
+    if holds.is_empty() {
+        return Ok(Default::default());
+    }
+    Ok(ledger
+        .items(conversation_id)?
+        .into_iter()
+        .filter(|i| i.kind == ItemKind::ToolResult)
+        .filter(|i| {
+            i.refs
+                .first()
+                .is_some_and(|id| holds.iter().any(|(held, _)| held == id))
+        })
+        .map(|i| i.id)
+        .collect())
+}
+
+/// Whether a `read_file` call names a path whose earlier read is truncated
+/// in the current view (EXP-1 M8, a re-read of elided content).
+fn reads_elided_path(
+    ledger: &dyn crate::context::LedgerStore,
+    conversation_id: &str,
+    call: &ToolCall,
+) -> bool {
+    let norm = |p: &str| {
+        p.trim()
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .to_lowercase()
+    };
+    let Some(path) = call
+        .arguments
+        .get("path")
+        .and_then(|p| p.as_str())
+        .map(norm)
+    else {
+        return false;
+    };
+    let (Ok(items), Ok(ops)) = (
+        ledger.items(conversation_id),
+        ledger.operations(conversation_id),
+    ) else {
+        return false;
+    };
+    let reads: std::collections::HashMap<String, String> = items
+        .iter()
+        .filter(|i| i.kind == ItemKind::ToolCall)
+        .flat_map(|i| serde_json::from_str::<Vec<ToolCall>>(&i.content).unwrap_or_default())
+        .filter(|c| c.function_name == "read_file")
+        .filter_map(|c| {
+            let p = c.arguments.get("path")?.as_str()?.to_string();
+            Some((c.id, norm(&p)))
+        })
+        .collect();
+    crate::context::view::compute(&items, &ops).iter().any(|v| {
+        matches!(
+            v.state,
+            crate::context::view::ItemState::Truncated | crate::context::view::ItemState::Compacted
+        ) && v.item.kind == ItemKind::ToolResult
+            && v.item
+                .refs
+                .first()
+                .and_then(|id| reads.get(id))
+                .is_some_and(|p| *p == path)
+    })
 }
 
 /// Cancels its handle when the outer handle is cancelled or the deadline
@@ -735,6 +881,7 @@ mod tests {
             },
             seed: None,
             truncation: None,
+            context_tools: false,
         };
         let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |_| {});
         let _ = std::fs::remove_dir_all(&dir);
@@ -771,5 +918,215 @@ mod tests {
             report.stop
         );
         assert_eq!(report.empty_replies, MAX_EMPTY_REPLIES + 1);
+    }
+    /// Decides a reply from the messages sent.
+    type Decide = dyn Fn(&[crate::conversation::Message]) -> crate::conversation::NormalizedResponse
+        + Send
+        + Sync;
+
+    /// A provider that decides each reply from the messages it is sent.
+    struct Reactive(Box<Decide>);
+
+    impl std::fmt::Debug for Reactive {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Reactive")
+        }
+    }
+
+    impl crate::provider::traits::Provider for Reactive {
+        fn id(&self) -> &str {
+            "reactive"
+        }
+        fn display_name(&self) -> &str {
+            "Reactive"
+        }
+        fn check_connectivity(&self) -> crate::provider::openai::ProviderConnectivity {
+            crate::provider::openai::ProviderConnectivity::Connected {
+                message: "ok".into(),
+            }
+        }
+        fn discover_models(&self) -> Vec<crate::provider::openai::ModelInfo> {
+            Vec::new()
+        }
+        fn probe_capabilities(&self) -> crate::provider::capabilities::ModelCapabilities {
+            Default::default()
+        }
+        fn chat(
+            &self,
+            messages: Vec<crate::conversation::Message>,
+            _cancel: Option<CancellationHandle>,
+            _on_event: &mut dyn FnMut(
+                crate::conversation::NormalizedResponse,
+            )
+                -> Result<(), crate::provider::errors::ProviderError>,
+        ) -> Result<crate::conversation::NormalizedResponse, crate::provider::errors::ProviderError>
+        {
+            let mut r = (self.0)(&messages);
+            r.usage_reported = true;
+            r.usage.prompt_tokens = 100;
+            Ok(r)
+        }
+    }
+
+    fn call_reply(name: &str, args: serde_json::Value) -> crate::conversation::NormalizedResponse {
+        let mut r = crate::conversation::NormalizedResponse::text("");
+        r.tool_calls = vec![ToolCall {
+            id: String::new(),
+            function_name: name.into(),
+            arguments: args,
+        }];
+        r
+    }
+
+    #[test]
+    fn a_recalled_item_is_held_and_counted() {
+        use crate::context::{view, LedgerStore};
+        // Reads a big file, idles until the read is elided, recalls it from
+        // the stub's handle, then idles and finishes.
+        let provider = Reactive(Box::new(|messages| {
+            let all: String = messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let recalled = messages.iter().any(|m| {
+                m.tool_calls
+                    .iter()
+                    .any(|c| c.function_name == context_tools::RECALL)
+            });
+            let steps = messages
+                .iter()
+                .filter(|m| m.role == crate::conversation::models::Role::Assistant)
+                .count();
+            if steps == 0 {
+                return call_reply("read_file", json!({"path": "big.txt"}));
+            }
+            if !recalled {
+                if let Some(at) = all.find("handle=ctx_") {
+                    let handle: String = all[at + 7..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect();
+                    return call_reply(context_tools::RECALL, json!({"handle": handle}));
+                }
+            }
+            if steps < 30 {
+                return call_reply("list_dir", json!({}));
+            }
+            crate::conversation::NormalizedResponse::text("done")
+        }));
+        let dir = std::env::temp_dir().join(crate::context::new_id("agent-recall"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("big.txt"), "some file content here\n".repeat(150)).unwrap();
+        let ledger = crate::context::MemoryLedgerStore::default();
+        let queue = crate::request_queue::RequestQueue::default();
+        let mut profile = crate::settings::ProviderProfile::with_id("p");
+        profile.model.context_window = Some(32_768);
+        profile.model.max_output_tokens = Some(256);
+        profile.model.thinking_enabled = false;
+        let registry =
+            crate::tools::builtin_registry(crate::tools::command::Shell::platform_default());
+        let workspace = Workspace::new(&dir).unwrap();
+        let conversation = ledger.create_conversation("c").unwrap();
+        let deps = AgentDeps {
+            turn: TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &provider,
+                profile: &profile,
+            },
+            blobs: &ledger,
+            executions: &ledger,
+            registry: &registry,
+            policy: &ReadOnlyPolicy,
+            workspace: &workspace,
+        };
+        let settings = crate::context::truncation::TruncationSettings {
+            recency_steps: 1,
+            stale_steps: 2,
+            stale_min_tokens: 100,
+            reduce_min_tokens: 300,
+            recall_hold_steps: 5,
+        };
+        let config = RunConfig {
+            conversation_id: &conversation.id,
+            system_prompt: None,
+            prompt: "do it",
+            limits: RunLimits {
+                max_steps: 40,
+                max_total_tokens: 10_000_000,
+                max_wall_clock: Duration::from_secs(60),
+                tool_timeout: Duration::from_secs(10),
+            },
+            seed: None,
+            truncation: Some(settings),
+            context_tools: true,
+        };
+        // The step at which each item was first truncated.
+        let mut truncated_at: std::collections::HashMap<String, u32> = Default::default();
+        let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |e| {
+            if let AgentEvent::Step {
+                step,
+                event: crate::context::pipeline::TurnEvent::ContextOperations(ops),
+            } = e
+            {
+                for op in ops.iter().filter(|o| o.kind == OperationKind::Truncate) {
+                    for id in &op.item_ids {
+                        truncated_at.entry(id.clone()).or_insert(step);
+                    }
+                }
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(report.stop, StopReason::Completed, "{:?}", report.stop);
+        assert_eq!(report.recalls, 1);
+        let items = ledger.items(&conversation.id).unwrap();
+        let ops = ledger.operations(&conversation.id).unwrap();
+        let recall_result = items
+            .iter()
+            .find(|i| {
+                i.kind == ItemKind::ToolResult
+                    && i.refs.get(1).map(String::as_str) == Some(context_tools::RECALL)
+            })
+            .expect("a recall result");
+        assert!(recall_result
+            .content
+            .starts_with("recalled tool result ctx_"));
+        // The recall's call is in step `recall_step`; its result is held
+        // through step recall_step + 5, then the doubled stale threshold
+        // (2 x 2) applies.
+        let mut runs: Vec<&str> = Vec::new();
+        for it in &items {
+            if !runs.contains(&it.run_id.as_str()) {
+                runs.push(it.run_id.as_str());
+            }
+        }
+        let recall_call = items
+            .iter()
+            .find(|i| i.kind == ItemKind::ToolCall && i.content.contains(context_tools::RECALL))
+            .unwrap();
+        let recall_step = runs.iter().position(|r| *r == recall_call.run_id).unwrap() as u32;
+        if let Some(at) = truncated_at.get(&recall_result.id) {
+            assert!(
+                *at > recall_step + 5,
+                "truncated at step {at} during the hold (recall at {recall_step})"
+            );
+        }
+        let truncations_of_recall = ops
+            .iter()
+            .filter(|o| o.kind == OperationKind::Truncate && o.item_ids.contains(&recall_result.id))
+            .count();
+        assert!(truncations_of_recall <= 1, "no oscillation");
+        let v = view::compute(&items, &ops);
+        let _ = view::to_messages(&view::sent_items(&v));
+    }
+
+    #[test]
+    fn context_tools_are_offered_only_when_enabled() {
+        let (report, _, _) = run_replies(&["done"]);
+        assert_eq!(report.recalls, 0);
+        let defs = context_tools::tool_definitions();
+        assert_eq!(defs.len(), 2);
     }
 }

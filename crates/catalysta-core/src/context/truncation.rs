@@ -48,6 +48,8 @@ pub struct TruncationSettings {
     pub stale_min_tokens: u32,
     /// Rule (g) reduces command output of at least this many tokens.
     pub reduce_min_tokens: u32,
+    /// Steps a recall's result is held against truncation (`CX-5c`).
+    pub recall_hold_steps: u32,
 }
 
 impl Default for TruncationSettings {
@@ -57,6 +59,7 @@ impl Default for TruncationSettings {
             stale_steps: 8,
             stale_min_tokens: 1_000,
             reduce_min_tokens: 300,
+            recall_hold_steps: 5,
         }
     }
 }
@@ -345,7 +348,11 @@ pub fn plan(
                     keys.push(path);
                 }
             }
-            last_step.saturating_sub(last_referenced(i, &keys)) >= settings.stale_steps as usize
+            // Hysteresis (`CX-5c`): a recalled copy goes stale only after twice
+            // as long, so recall and truncation do not alternate.
+            let recalled = i.refs.get(1).map(String::as_str) == Some("context_recall");
+            let threshold = settings.stale_steps as usize * if recalled { 2 } else { 1 };
+            last_step.saturating_sub(last_referenced(i, &keys)) >= threshold
         })
         .collect();
     take(
