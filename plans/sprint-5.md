@@ -4,7 +4,7 @@
 |---|---|
 | Branch | `sprint/sprint-5` |
 | Sprint | 5 |
-| State | **Implemented 2026-12-11 on `sprint/sprint-5`; all tasks done.** The branch is pushed through `b2ec22f` (PR 6, including the Codex review fixes); the Sprint 5 review fixes after it are local and wait for the PO's review. The PO authorized Sprint 5 and approved S5-Q1–Q10 as recommended (D-041). Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-5`; nothing is pushed until the PO approves |
+| State | **Implemented 2026-12-11 on `sprint/sprint-5`; all tasks done.** The branch is pushed through `b2ec22f` (PR 6, including the Codex review fixes); the Sprint 5 review fixes are pushed through `bff262a`; later fixes are local and wait for the PO's review. The PO authorized Sprint 5 and approved S5-Q1–Q10 as recommended (D-041). Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-5`; nothing is pushed until the PO approves |
 | Sprint Goal | A headless agent can work on a repository through confined, capped, cancellable tools in a loop that runs every model request through the Sprint 4 pipeline (ledger, queue, preflight guard); an experiment runner can execute EXP-1 Arm R end to end against the mock; and the EXP-1 subjects are authored, so the Arm R pilot (PB-054) can start on the model server at the beginning of Sprint 6 |
 | Selected PBIs | PB-015 (tool registry, built-in tools, confinement, caps, 13), PB-024 (headless tool loop with autonomy limits, 8), PB-043 (EXP-1 headless harness, 8), PB-055 (EXP-1 subjects, 5): **34 points**, against observed velocity of 29 (S2), 34 (S3), and 29 planned for S4 (plus about a sprint's worth of PO-requested additions, D-031–D-040) |
 | Traceability | `MASTER-SPEC.md` TL-1, TL-2, TL-4, TL-5, TL-6, CX-5(a), CX-5b, PI-6, PM-7, ARCH-3, ARCH-7, GIT-5, GIT-6, TI-1, TI-10, §6.10 (EXP-1 W1/W2, Arm R, metrics M1–M13); D-022, D-026, D-027 |
@@ -162,6 +162,9 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 | `run_command` kills the whole process group on Unix (`b2ec22f`) | Descendants holding the pipes kept a call blocked past its deadline | Codex review, PR 6 |
 | Copies are deleted on every exit path; tool calls that mention hidden material are flagged (`6c103fb`) | `run_command` could reach the hidden suites through the source repository's path, or a failed run's copy | Sprint 5 review, K-028 |
 | The ingestion cap searches only a window at each end and estimates the total of output over 1 MiB (`532403a`) | Capping an 8.7 MB output took 38 s in a debug build; the tokenizer's quadratic cost on long runs is K-029 | Sprint 5 review |
+| Tool calls get a new id when the server sent none or reused one (`905b60f`) | Results are paired with calls by id; a server numbering from `call_0` in every reply could mispair them | Sprint 5 review |
+| `delete_file` removes a symlink or junction itself, not its target (`4c01339`) | Resolving the whole path followed the link | Sprint 5 review |
+| CI builds, lints, and tests the core, the runner, and the mock on Linux (`1e1478b`) | The Unix-only code (process groups, file permissions) had never run | Sprint 5 review |
 
 ## Live Arm R smoke (S5-16, 2026-12-11)
 
