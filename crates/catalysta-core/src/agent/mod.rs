@@ -270,6 +270,20 @@ pub fn run_loop(
         cap,
     };
     let run_deadline = started + limits.max_wall_clock;
+    // Model requests and tools run under `step_cancel`, which the watchdog
+    // cancels when the caller cancels or the wall-clock limit passes, so an
+    // in-flight request cannot run past the run's deadline.
+    let watchdog = Watchdog::start(cancel.clone(), run_deadline);
+    let step_cancel = watchdog.handle.clone();
+    let interrupted = || {
+        if cancel.is_cancelled() {
+            StopReason::Cancelled
+        } else {
+            StopReason::LimitReached {
+                limit: Limit::WallClock,
+            }
+        }
+    };
     let mut input = StepInput::User(config.prompt);
 
     loop {
@@ -308,7 +322,7 @@ pub fn run_loop(
             std::mem::replace(&mut input, StepInput::ToolResults(Vec::new())),
             &tools,
             entry.id,
-            cancel.clone(),
+            step_cancel.clone(),
             &mut |event| {
                 match &event {
                     TurnEvent::Started { estimate, .. }
@@ -323,7 +337,7 @@ pub fn run_loop(
             Err(TurnError::Guard(refusal)) => {
                 return finish(report, StopReason::BudgetRefused { refusal })
             }
-            Err(TurnError::Cancelled) => return finish(report, StopReason::Cancelled),
+            Err(TurnError::Cancelled) => return finish(report, interrupted()),
             Err(e) => {
                 report.server_overflow = matches!(
                     e,
@@ -355,8 +369,8 @@ pub fn run_loop(
 
         let mut results = Vec::with_capacity(response.tool_calls.len());
         for call in &response.tool_calls {
-            if cancel.is_cancelled() {
-                return finish(report, StopReason::Cancelled);
+            if step_cancel.is_cancelled() {
+                return finish(report, interrupted());
             }
             report.tool_calls += 1;
             let result = match deps.registry.get(&call.function_name) {
@@ -365,7 +379,7 @@ pub fn run_loop(
                         let deadline = (Instant::now() + limits.tool_timeout).min(run_deadline);
                         let ctx = ToolContext {
                             workspace: deps.workspace,
-                            cancel,
+                            cancel: &step_cancel,
                             deadline,
                         };
                         match executor.execute(&report.run_id, call, &ctx, &mut |t| {
@@ -403,7 +417,7 @@ pub fn run_loop(
                         call: call.clone(),
                         result,
                     });
-                    return finish(report, StopReason::Cancelled);
+                    return finish(report, interrupted());
                 }
                 Some(_) => report.failed_tool_calls += 1,
             }
@@ -418,6 +432,46 @@ pub fn run_loop(
             });
         }
         input = StepInput::ToolResults(results);
+    }
+}
+
+/// Cancels its handle when the outer handle is cancelled or the deadline
+/// passes; stops watching when dropped.
+struct Watchdog {
+    handle: CancellationHandle,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Watchdog {
+    fn start(outer: CancellationHandle, deadline: Instant) -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let handle = CancellationHandle::new();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let (inner, stopping) = (handle.clone(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            while !stopping.load(Ordering::SeqCst) {
+                if outer.is_cancelled() || Instant::now() >= deadline {
+                    inner.cancel();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        Self {
+            handle,
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 

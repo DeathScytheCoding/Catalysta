@@ -497,3 +497,36 @@ fn a_server_overflow_is_reported_as_such() {
     );
     assert!(!ok.report.server_overflow);
 }
+
+#[test]
+fn the_wall_clock_limit_stops_an_in_flight_model_request() {
+    // The mock waits 20 s before its reply starts; the run's limit is 2 s.
+    let script = serde_json::json!({"steps": [{"content": "too late"}]});
+    let limits = RunLimits {
+        max_wall_clock: Duration::from_secs(2),
+        ..quick_limits()
+    };
+    let started = std::time::Instant::now();
+    let r = run_with_mock_args(
+        script,
+        limits,
+        16_384,
+        &AllowAll,
+        |_| {},
+        CancellationHandle::new(),
+        &["--start-delay-ms", "20000"],
+    );
+    assert_eq!(
+        r.report.stop,
+        StopReason::LimitReached {
+            limit: Limit::WallClock
+        },
+        "{:?}",
+        r.report
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}
