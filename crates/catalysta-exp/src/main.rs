@@ -78,6 +78,25 @@ fn shell(name: Option<&str>) -> Result<Shell> {
     })
 }
 
+/// Write the core's log (requests, retries, empty streams) to `path` at info
+/// level, or as `RUST_LOG` says.
+fn log_to(path: &std::path::Path) -> Result<()> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(false)
+        .with_writer(std::sync::Mutex::new(file))
+        .try_init()
+        .map_err(|e| anyhow::anyhow!("logging: {e}"))?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut argv = std::env::args().skip(1);
     let Some(command) = argv.next() else {
@@ -98,6 +117,8 @@ fn main() -> Result<()> {
             let copies = args
                 .copies
                 .unwrap_or_else(|| std::env::temp_dir().join("catalysta-exp-copies"));
+            std::fs::create_dir_all(&out)?;
+            log_to(&out.join("runner.log"))?;
             let runner = Runner::new(
                 &plan,
                 RunnerOptions {

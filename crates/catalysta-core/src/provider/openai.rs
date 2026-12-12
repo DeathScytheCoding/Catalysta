@@ -331,9 +331,30 @@ impl OpenAiCompatibleProvider {
                 Ok(response) => {
                     let status = response.status();
                     if status.is_success() {
-                        return self
-                            .consume_stream(response, started, cancel, on_event)
-                            .await;
+                        match self
+                            .consume_stream(response, started, cancel.clone(), on_event)
+                            .await
+                        {
+                            Ok(response) => return Ok(response),
+                            // An error event before any output is retried like
+                            // a 5xx: nothing has reached the caller yet.
+                            Err(StreamFailure {
+                                error: ProviderError::Server(message),
+                                before_output: true,
+                            }) if attempt < MAX_RETRIES => {
+                                attempt += 1;
+                                let delay = retry_delay(None, attempt);
+                                tracing::warn!(
+                                    "the stream reported an error before any output ({message}); \
+                                     retrying in {delay:?} (attempt {attempt}/{MAX_RETRIES})"
+                                );
+                                if sleep_or_cancel(delay, cancel.as_ref()).await {
+                                    return Err(Self::cancelled_error());
+                                }
+                                continue;
+                            }
+                            Err(failure) => return Err(failure.error),
+                        }
                     }
                     let retry_after = retry_after_header(&response);
                     // A server asking for a longer wait than we are willing to
@@ -427,7 +448,11 @@ impl OpenAiCompatibleProvider {
         started: std::time::Instant,
         cancel: Option<CancellationHandle>,
         on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
-    ) -> Result<NormalizedResponse, ProviderError> {
+    ) -> Result<NormalizedResponse, StreamFailure> {
+        let fail = |error: ProviderError| StreamFailure {
+            error,
+            before_output: false,
+        };
         // Diagnostic: record how the endpoint actually answered so a non-SSE or
         // error body can be distinguished from a malformed SSE line.
         let status = response.status();
@@ -446,6 +471,8 @@ impl OpenAiCompatibleProvider {
         let mut state = ChatStreamState::default();
         // When the last chunk arrived, or `None` before the first.
         let mut last_chunk: Option<std::time::Instant> = None;
+        // The last few payloads, logged if the stream yields nothing (K-030).
+        let mut recent: std::collections::VecDeque<String> = std::collections::VecDeque::new();
 
         loop {
             // Check cancellation between chunks without blocking: the wait for the
@@ -454,7 +481,7 @@ impl OpenAiCompatibleProvider {
             if let Some(cancel) = &cancel {
                 if cancel.is_cancelled() {
                     tracing::info!("stream cancelled by caller");
-                    return Err(Self::cancelled_error());
+                    return Err(fail(Self::cancelled_error()));
                 }
             }
 
@@ -467,17 +494,17 @@ impl OpenAiCompatibleProvider {
                         None => {
                             let limit = self.response_start_timeout();
                             if !limit.is_zero() && started.elapsed() > limit {
-                                return Err(self.start_timeout_error());
+                                return Err(fail(self.start_timeout_error()));
                             }
                         }
                         Some(at) => {
                             let limit = self.timeout();
                             if !limit.is_zero() && at.elapsed() > limit {
-                                return Err(ProviderError::Connection(format!(
+                                return Err(fail(ProviderError::Connection(format!(
                                     "the server stopped sending the reply for more than {} ms \
                                      (the request timeout in the provider settings)",
                                     limit.as_millis()
-                                )));
+                                ))));
                             }
                         }
                     }
@@ -489,14 +516,27 @@ impl OpenAiCompatibleProvider {
                 Some(chunk) => {
                     last_chunk = Some(std::time::Instant::now());
                     let bytes = chunk.map_err(|e| {
-                        ProviderError::Connection(format!("failed to read stream chunk: {e}"))
+                        fail(ProviderError::Connection(format!(
+                            "failed to read stream chunk: {e}"
+                        )))
                     })?;
                     parser.feed(&bytes);
                     while let Some(event) = parser.pop_next() {
                         match event {
-                            SseEvent::Done => return Ok(state.finalize()),
+                            SseEvent::Done => return Ok(finish(&state, &recent)),
                             SseEvent::Data(payload) => {
-                                let response = parse_chunk(&payload, &mut state)?;
+                                if recent.len() == 5 {
+                                    recent.pop_front();
+                                }
+                                recent.push_back(payload.chars().take(500).collect());
+                                let before_output = !state.has_output();
+                                let response =
+                                    parse_chunk(&payload, &mut state).map_err(|error| {
+                                        StreamFailure {
+                                            error,
+                                            before_output,
+                                        }
+                                    })?;
                                 if on_event(response).is_err() {
                                     // The caller declined this event; stop the stream.
                                     return Ok(state.finalize());
@@ -507,7 +547,7 @@ impl OpenAiCompatibleProvider {
                 }
                 // The stream ended without the `[DONE]` sentinel; finalize with
                 // whatever was accumulated.
-                None => return Ok(state.finalize()),
+                None => return Ok(finish(&state, &recent)),
             }
         }
     }
@@ -682,6 +722,10 @@ struct ChatChunk {
     /// endpoints. Optional because not every endpoint reports usage per chunk.
     #[serde(default)]
     usage: Option<ChatUsage>,
+    /// An error the server reports inside the stream (`data: {"error": …}`),
+    /// for example when generation fails after the response started.
+    #[serde(default)]
+    error: Option<serde_json::Value>,
 }
 
 /// The first (and only) choice of a streamed chat-completion chunk.
@@ -844,6 +888,11 @@ struct ChatStreamState {
 
 impl ChatStreamState {
     /// The fully-accumulated response, whether or not the stream ended cleanly.
+    /// Whether any text, reasoning, or tool call has arrived.
+    fn has_output(&self) -> bool {
+        !self.content.is_empty() || !self.reasoning.is_empty() || !self.tool_calls.is_empty()
+    }
+
     fn finalize(&self) -> NormalizedResponse {
         let (answer, reasoning) = self.split(false);
         let mut response = NormalizedResponse::text(answer);
@@ -980,6 +1029,39 @@ fn hold_back_partial<'a>(text: &'a str, tag: &str, streaming: bool) -> &'a str {
 /// Accumulates incremental content and the latest `usage` block into `state`,
 /// and returns the current normalized snapshot. Returns an error if the payload
 /// is not a valid chat-completion chunk.
+/// A failed stream, and whether it failed before any output reached the
+/// caller (so the request can be retried).
+struct StreamFailure {
+    error: ProviderError,
+    before_output: bool,
+}
+
+/// The finished response; an empty one (no text, reasoning, calls, or usage)
+/// is logged with the stream's last payloads, to diagnose K-030.
+fn finish(
+    state: &ChatStreamState,
+    recent: &std::collections::VecDeque<String>,
+) -> NormalizedResponse {
+    let response = state.finalize();
+    if !state.has_output() && state.usage.is_none() {
+        tracing::warn!(
+            last_payloads = ?recent,
+            "the chat stream ended with no text, reasoning, tool calls, or usage"
+        );
+    }
+    response
+}
+
+/// The message of an in-stream error object, whatever its shape.
+fn stream_error_message(error: &serde_json::Value) -> String {
+    error
+        .get("message")
+        .and_then(|m| m.as_str())
+        .map(str::to_string)
+        .or_else(|| error.as_str().map(str::to_string))
+        .unwrap_or_else(|| error.to_string())
+}
+
 fn parse_chunk(
     payload: &str,
     state: &mut ChatStreamState,
@@ -1000,6 +1082,17 @@ fn parse_chunk(
             });
         }
     };
+    if let Some(error) = &chunk.error {
+        let message = stream_error_message(error);
+        let body = error.to_string();
+        return Err(if is_context_overflow(StatusCode::BAD_REQUEST, &body) {
+            ProviderError::ContextOverflow(message)
+        } else {
+            ProviderError::Server(format!(
+                "the server reported an error in the stream: {message}"
+            ))
+        });
+    }
     // The streaming contract carries incremental content inside `choices[0]`.
     if let Some(choice) = chunk.choices.first() {
         if let Some(content) = &choice.delta.content {

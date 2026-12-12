@@ -908,6 +908,45 @@ fn rejected_thinking_switch_falls_back_once_and_is_remembered() {
 }
 
 #[test]
+fn an_error_event_before_any_output_is_retried() {
+    // K-030: a 200 stream whose only event is an error is not an empty reply.
+    let mock = spawn_mock_with_args(&["--stream", "--stream-error", "1"]);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &mock.base_url));
+    let response = provider
+        .chat_with_options(
+            vec![Message::user("hello")],
+            &with_usage(),
+            None,
+            &mut |_| Ok(()),
+        )
+        .expect("retried after the error event");
+    assert_eq!(
+        response.message.content,
+        catalysta_mock::STREAM_WORDS.concat()
+    );
+}
+
+#[test]
+fn a_repeated_error_event_is_surfaced_as_a_server_error() {
+    let mock = spawn_mock_with_args(&["--stream", "--stream-error", "100"]);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &mock.base_url));
+    let error = provider
+        .chat_with_options(
+            vec![Message::user("hello")],
+            &with_usage(),
+            None,
+            &mut |_| Ok(()),
+        )
+        .expect_err("an error event is an error");
+    match error {
+        ProviderError::Server(message) => {
+            assert!(message.contains("generation failed"), "{message}")
+        }
+        other => panic!("expected a server error, got {other:?}"),
+    }
+}
+
+#[test]
 fn rejected_seed_falls_back_once_and_is_remembered() {
     // K-024: the seed is sent, and a server that refuses it still chats.
     let mock = spawn_mock_with_args(&["--stream", "--reject-seed"]);

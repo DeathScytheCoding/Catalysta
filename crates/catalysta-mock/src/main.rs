@@ -56,6 +56,8 @@
 //!   reject requests that carry `chat_template_kwargs` (the thinking switch).
 //! * `--reject-seed` / `MOCK_REJECT_SEED=1` — reject requests that carry
 //!   `seed` with a 400.
+//! * `--stream-error N` — answer the first N streamed chat requests with a
+//!   200 stream whose only event is `data: {"error": …}` (K-030).
 //!
 //! Streams report usage only when the request asks for it with
 //! `stream_options: {"include_usage": true}`, as OpenAI-compatible servers do.
@@ -82,6 +84,8 @@ const CHAT_PATH: &str = "/v1/chat/completions";
 
 /// The number of chat-completion requests seen so far in this process.
 static REQUEST_COUNT: AtomicU32 = AtomicU32::new(0);
+/// Streamed requests answered so far, for `--stream-error`.
+static STREAM_ERRORS_SENT: AtomicU32 = AtomicU32::new(0);
 
 struct Args {
     host: String,
@@ -121,6 +125,8 @@ struct Args {
     reject_chat_template_kwargs: bool,
     /// Reject `seed` with a 400.
     reject_seed: bool,
+    /// Answer this many streamed requests with an in-stream error event.
+    stream_errors: u32,
     /// Scripted replies (`--script FILE`): the reply follows the request's
     /// assistant-message count. Implies streaming.
     script: Option<Script>,
@@ -153,6 +159,7 @@ fn parse_args() -> Args {
         reject_reasoning_effort: false,
         reject_chat_template_kwargs: false,
         reject_seed: false,
+        stream_errors: 0,
         script: None,
     };
 
@@ -209,6 +216,9 @@ fn parse_args() -> Args {
             "--reject-reasoning-effort" => args.reject_reasoning_effort = true,
             "--reject-chat-template-kwargs" => args.reject_chat_template_kwargs = true,
             "--reject-seed" => args.reject_seed = true,
+            "--stream-error" => {
+                args.stream_errors = iter.next().and_then(|v| v.parse().ok()).unwrap_or(1)
+            }
             "--context-window" => {
                 args.context_window = Some(parse_or_exit(iter.next(), "--context-window"))
             }
@@ -232,7 +242,7 @@ fn parse_args() -> Args {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--script FILE] [--context-window N] [--token-skew F] [--code-skew F] [--start-delay-ms MS] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs] [--reject-seed]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--script FILE] [--context-window N] [--token-skew F] [--code-skew F] [--start-delay-ms MS] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs] [--reject-seed] [--stream-error N]");
                 std::process::exit(0);
             }
             other => {
@@ -520,6 +530,15 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         .unwrap_or(false);
     let usage = (usage_requested && !args.no_usage)
         .then(|| (f64::from(true_prompt) * args.usage_factor).round() as u32);
+    if STREAM_ERRORS_SENT.fetch_add(1, Ordering::SeqCst) < args.stream_errors {
+        tracing::warn!("sending an in-stream error event (--stream-error)");
+        let body = format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            serde_json::json!({"error": {"message": "generation failed", "type": "server_error"}})
+        );
+        stream_chat_completion(req.into_writer(), args, body);
+        return;
+    }
     let body = if let Some(script) = &args.script {
         let (index, step) = script.step_for(&request);
         script_stream_body(index, step, usage.map(usage_block))
