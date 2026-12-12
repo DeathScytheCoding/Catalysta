@@ -19,6 +19,7 @@ pub mod calibration;
 pub mod estimate;
 pub mod pipeline;
 pub mod store;
+pub mod truncation;
 pub mod view;
 
 use serde::{Deserialize, Serialize};
@@ -183,8 +184,12 @@ pub enum OperationKind {
     Pin,
     /// Show items as a `CX-5b` stub with a handle (`CX-5`).
     Truncate,
-    /// Show truncated items in full again (the recall hold, `CX-5c`).
+    /// Show truncated or reduced items in full again (the recall hold,
+    /// `CX-5c`).
     Restore,
+    /// Show command output as its exit code, error lines, and tail, with a
+    /// handle (`CX-5` (g)).
+    Reduce,
     /// Replace items with a summary item (`CX-7`); recorded together with the
     /// summary by [`LedgerStore::append_compaction`].
     Compact,
@@ -198,6 +203,7 @@ impl OperationKind {
             OperationKind::Truncate => "truncate",
             OperationKind::Restore => "restore",
             OperationKind::Compact => "compact",
+            OperationKind::Reduce => "reduce",
         }
     }
 
@@ -208,6 +214,7 @@ impl OperationKind {
             "truncate" => Some(OperationKind::Truncate),
             "restore" => Some(OperationKind::Restore),
             "compact" => Some(OperationKind::Compact),
+            "reduce" => Some(OperationKind::Reduce),
             _ => None,
         }
     }
@@ -285,6 +292,7 @@ mod tests {
             OperationKind::Truncate,
             OperationKind::Restore,
             OperationKind::Compact,
+            OperationKind::Reduce,
         ] {
             assert_eq!(OperationKind::parse(kind.as_str()), Some(kind));
         }

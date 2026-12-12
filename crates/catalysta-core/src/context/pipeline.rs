@@ -15,13 +15,16 @@
 //! The escalation ladder (truncation, folding, compaction) has no rungs until
 //! Sprints 6–7, so a guard failure aborts the turn with an actionable error.
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 use super::budget::{self, Budget, BudgetError};
 use super::calibration::{Calibration, CalibrationStore, UsageObservation};
 use super::store::{next_turn, LedgerStore};
+use super::truncation::{self, TruncationSettings};
 use super::view;
-use super::{estimate, new_id, ItemKind, LedgerItem, NewItem, OperationKind};
+use super::{estimate, new_id, ContextOperation, ItemKind, LedgerItem, NewItem, OperationKind};
 use crate::conversation::NormalizedResponse;
 use crate::provider::errors::ProviderError;
 use crate::provider::traits::{ChatOptions, Provider};
@@ -39,6 +42,11 @@ pub struct StepOptions<'a> {
     pub tools: &'a [serde_json::Value],
     /// A sampling seed to send (K-024); dropped once the server rejects it.
     pub seed: Option<u64>,
+    /// Tier-1 truncation applied after the step's reply (`CX-5`), or `None`
+    /// for none (EXP-1 Arms R, A, D).
+    pub truncation: Option<&'a TruncationSettings>,
+    /// Items a recall protects from truncation (`CX-5c`).
+    pub held: Option<&'a HashSet<String>>,
 }
 
 /// What a turn needs.
@@ -88,6 +96,8 @@ pub enum TurnEvent {
     Delta(NormalizedResponse),
     /// Something the user should know about the endpoint.
     Warning(TurnWarning),
+    /// Context operations recorded after the reply (Tier-1 truncation).
+    ContextOperations(Vec<ContextOperation>),
 }
 
 /// A non-fatal finding about the endpoint.
@@ -576,7 +586,7 @@ pub fn run_step_in_slot(
     let view = view::compute(&items, &operations);
     let messages = view::to_messages(&view::sent_items(&view));
     let thinking = thinking_plan(deps.profile);
-    let options = ChatOptions {
+    let chat_options = ChatOptions {
         max_tokens: Some(budget.reserve),
         include_usage: !calibration.usage_option_rejected,
         reasoning_effort: thinking
@@ -587,12 +597,15 @@ pub fn run_step_in_slot(
         tools: tools.to_vec(),
         seed: options.seed,
     };
-    let result =
-        deps.provider
-            .chat_with_options(messages, &options, Some(cancel.clone()), &mut |delta| {
-                on_event(TurnEvent::Delta(delta));
-                Ok(())
-            });
+    let result = deps.provider.chat_with_options(
+        messages,
+        &chat_options,
+        Some(cancel.clone()),
+        &mut |delta| {
+            on_event(TurnEvent::Delta(delta));
+            Ok(())
+        },
+    );
 
     if deps.provider.usage_option_rejected() && !calibration.usage_option_rejected {
         calibration.usage_option_rejected = true;
@@ -688,6 +701,26 @@ pub fn run_step_in_slot(
                 REASONING_DROP_DECIDER,
             )
             .map_err(storage)?;
+    }
+
+    if let Some(settings) = options.truncation {
+        // One batch at the step's end (`CX-10`).
+        let items = deps.ledger.items(conversation_id).map_err(storage)?;
+        let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+        let none = HashSet::new();
+        let batch = truncation::plan(
+            &items,
+            &view::compute(&items, &operations),
+            settings,
+            options.held.unwrap_or(&none),
+        );
+        if !batch.is_empty() {
+            let recorded = deps
+                .ledger
+                .append_operations(conversation_id, &batch)
+                .map_err(storage)?;
+            on_event(TurnEvent::ContextOperations(recorded));
+        }
     }
 
     match calibration.observe(raw_estimate, reported) {
@@ -851,7 +884,10 @@ mod tests {
             deps,
             conversation,
             input,
-            StepOptions { tools, seed: None },
+            StepOptions {
+                tools,
+                ..Default::default()
+            },
             entry.id,
             entry.cancel,
             &mut |_| {},
@@ -894,8 +930,8 @@ mod tests {
             &conversation.id,
             StepInput::User("hi"),
             StepOptions {
-                tools: &[],
                 seed: Some(7),
+                ..Default::default()
             },
             entry.id,
             entry.cancel,

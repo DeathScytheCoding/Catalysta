@@ -147,6 +147,8 @@ pub struct RunConfig<'a> {
     pub limits: RunLimits,
     /// A sampling seed sent with every request (EXP-1 block seed, K-024).
     pub seed: Option<u64>,
+    /// Tier-1 truncation after each step (`CX-5`), or `None` for none.
+    pub truncation: Option<crate::context::truncation::TruncationSettings>,
 }
 
 /// Progress reported while a run works.
@@ -337,6 +339,8 @@ pub fn run_loop(
             pipeline::StepOptions {
                 tools: &tools,
                 seed: config.seed,
+                truncation: config.truncation.as_ref(),
+                held: None,
             },
             entry.id,
             step_cancel.clone(),
@@ -730,6 +734,7 @@ mod tests {
                 tool_timeout: Duration::from_secs(10),
             },
             seed: None,
+            truncation: None,
         };
         let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |_| {});
         let _ = std::fs::remove_dir_all(&dir);

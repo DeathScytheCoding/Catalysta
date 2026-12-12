@@ -44,6 +44,8 @@ pub enum ItemState {
     Truncated,
     /// Replaced by a summary item (`CX-7`).
     Compacted,
+    /// Command output sent as exit code, error lines, and tail (`CX-5` (g)).
+    Reduced,
 }
 
 /// A ledger item with its view state.
@@ -51,7 +53,8 @@ pub enum ItemState {
 pub struct ViewItem {
     pub item: LedgerItem,
     pub state: ItemState,
-    /// What is sent instead of the content while the item is truncated.
+    /// What is sent instead of the content while the item is truncated or
+    /// reduced.
     pub stub: Option<String>,
 }
 
@@ -79,11 +82,15 @@ fn next_state(kind: OperationKind, item: &LedgerItem, state: ItemState) -> ItemS
         }
         (OperationKind::Drop, _) => ItemState::Dropped,
         // Only what is shown can be truncated; a stub of nothing is nothing.
-        (OperationKind::Truncate, ItemState::Live) => ItemState::Truncated,
+        (OperationKind::Truncate, ItemState::Live | ItemState::Reduced) => ItemState::Truncated,
         (OperationKind::Truncate, state) => state,
-        (OperationKind::Restore, ItemState::Truncated) => ItemState::Live,
+        (OperationKind::Reduce, ItemState::Live) => ItemState::Reduced,
+        (OperationKind::Reduce, state) => state,
+        (OperationKind::Restore, ItemState::Truncated | ItemState::Reduced) => ItemState::Live,
         (OperationKind::Restore, state) => state,
-        (OperationKind::Compact, ItemState::Live | ItemState::Truncated) => ItemState::Compacted,
+        (OperationKind::Compact, ItemState::Live | ItemState::Truncated | ItemState::Reduced) => {
+            ItemState::Compacted
+        }
         (OperationKind::Compact, state) => state,
     }
 }
@@ -122,7 +129,15 @@ pub fn compute(items: &[LedgerItem], operations: &[ContextOperation]) -> Vec<Vie
     let push = |view: &mut Vec<ViewItem>, i: usize| {
         let item = &items[i];
         let state = states[i];
-        let stub = (state == ItemState::Truncated).then(|| stub(item, &calls));
+        let stub = match state {
+            ItemState::Truncated => Some(stub(item, &calls)),
+            ItemState::Reduced => Some(super::truncation::reduce_command_output(
+                &item.content,
+                &handle_for(&item.id),
+                item.token_estimate,
+            )),
+            _ => None,
+        };
         view.push(ViewItem {
             item: item.clone(),
             state,
@@ -259,7 +274,7 @@ pub fn sent_items(view: &[ViewItem]) -> Vec<SentItem<'_>> {
         .filter(|entry| {
             matches!(
                 entry.state,
-                ItemState::Live | ItemState::Pinned | ItemState::Truncated
+                ItemState::Live | ItemState::Pinned | ItemState::Truncated | ItemState::Reduced
             )
         })
         .filter(|entry| {
@@ -598,6 +613,7 @@ mod tests {
             OperationKind::Truncate,
             OperationKind::Restore,
             OperationKind::Compact,
+            OperationKind::Reduce,
         ];
         for seed in 0..300u64 {
             let mut rng = rand::rngs::StdRng::seed_from_u64(seed);

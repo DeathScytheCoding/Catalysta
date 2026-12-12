@@ -298,6 +298,7 @@ impl<'a> Runner<'a> {
             prompt: &prompt,
             limits: subject.limits(),
             seed: Some(run.block_seed),
+            truncation: None,
         };
 
         let started_at_ms = catalysta_core::event::Event::now_ms();

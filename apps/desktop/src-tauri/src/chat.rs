@@ -158,6 +158,8 @@ pub async fn chat_send(
                 },
                 // The chat page offers no tools, so no tool results are sent.
                 TurnEvent::ToolResultsRecorded { .. } => {}
+                // Chat runs no truncation until S6-10 wires the product policy.
+                TurnEvent::ContextOperations(_) => {}
                 TurnEvent::Warning(warning) => emit(
                     &handle,
                     CHAT_WARNING_NAME,
