@@ -72,9 +72,13 @@ impl HiddenMaterial {
             .iter()
             .map(|(text, label)| (normalize(text), label.to_string()))
             .collect();
-        let workspace = normalize(&plain(workspace).to_string_lossy());
+        // Both sides are canonicalized, so 8.3 short names (`RUNNER~1`) and
+        // links compare in their long form.
+        let canonical =
+            |p: &Path| plain(&std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+        let workspace = normalize(&canonical(workspace).to_string_lossy());
         for (label, path) in paths {
-            let path = plain(&std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+            let path = canonical(path);
             let named = path
                 .components()
                 .filter(|c| matches!(c, Component::Normal(_)))
@@ -181,6 +185,30 @@ mod tests {
             .check(2, &call(json!({"command": "type .exp-suite/run.ps1"})))
             .unwrap();
         assert_eq!(flag.matched, "suite directory");
+    }
+
+    /// The workspace and a needle that contains it, spelled differently (here
+    /// through a junction; on CI runners, an 8.3 short name such as
+    /// `RUNNER~1`), still compare as the same place.
+    #[cfg(windows)]
+    #[test]
+    fn a_containing_path_spelled_another_way_is_not_a_needle() {
+        let base = crate::copy::tests::temp("hidden-alias");
+        let real = base.join("real");
+        std::fs::create_dir_all(real.join("copies").join("run-1")).unwrap();
+        let alias = base.join("alias");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&alias)
+            .arg(&real)
+            .output()
+            .expect("run mklink");
+        assert!(made.status.success(), "mklink /J failed: {made:?}");
+        let workspace = alias.join("copies").join("run-1");
+        let hidden = HiddenMaterial::new(&[("copies", &real.join("copies"))], &workspace);
+        assert_eq!(hidden.needles.len(), MARKERS.len());
+        std::fs::remove_dir(&alias).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
