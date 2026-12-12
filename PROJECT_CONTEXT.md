@@ -1,6 +1,6 @@
 # Catalysta — Project Context
 
-> Last updated: 2026-12-11 (Sprint 5 planning; America/Indianapolis, UTC-5).
+> Last updated: 2026-12-11 (Sprint 5 implemented; America/Indianapolis, UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
 > exact build/test commands, and what hurt while working here.
 
@@ -39,24 +39,25 @@ progress** (2026-12-11, D-041, S5-Q1–Q10 approved as recommended). Plan: [`pla
 on branch `sprint/sprint-5`. **Workflow:** each feature or fix on its own branch, squash-merged into
 `sprint/sprint-5` (one commit per feature or fix); nothing is pushed until the PO approves after review.
 
-### Sprint 5 at a glance
+### Sprint 5 at a glance (where things live)
 
-- **Goal:** a headless agent loop with confined, capped, cancellable tools that calls `run_turn` for every model
-  request, plus an experiment runner that executes EXP-1 Arm R end to end against the mock, and the EXP-1 subjects,
-  so the Arm R pilot (PB-054) starts on the model server at the start of Sprint 6.
-- **Core (proposed):** `tools/` (`Tool` trait, `ToolRegistry`, `TL-2` file/search/edit/run tools and read-only
-  `git_status`/`git_diff`, `PI-6` path confinement, ingestion caps with a SQLite blob store in migration 6, execution
-  lifecycle) and `agent::run_loop` (`PM-7` limits, recorded stop reasons).
-- **New crate (proposed, S5-Q8):** `crates/catalysta-exp`: run plans, disposable working copies without
-  `experiments/`, experiment-only auto-approve, hidden-suite scoring, metrics M1–M13 export. Never linked into the app.
-- **Mock (proposed):** `--script <file>` for deterministic tool-calling transcripts.
-- **Subjects (proposed, S5-Q9):** `experiments/exp-1/` (W1 tasks measured on Catalysta's own repo first; ≥ 2 W2 app
-  prompts with hidden suites; needles). Frozen later by the pilot, not in Sprint 5.
-- **Decisions (D-041):** PB-015 split into PB-015 (8) + PB-057 (5); `CX-5`(a) ingestion caps moved from PB-020 to
-  PB-015 (every arm shares them); `run_command` as a plain child process with Job Object tree kill (PTY stays in
-  PB-018); new deps `ignore`, `regex` (direct), `windows-sys` features.
-- **Carried over from Sprint 4 (S5-00):** launch the app against a real Sprint 3 database; live-server check of
-  usage reporting and the guard on Polystrata.
+- `crates/catalysta-core/src/workspace.rs`: `Workspace::resolve` confines every tool path to the root (`PI-6`),
+  canonicalizing each existing component; UNC, device, and drive-relative paths are refused up front.
+- `crates/catalysta-core/src/tools/`: `mod.rs` (`Tool`, `ToolRegistry`, `ToolResult`, `builtin_registry`),
+  `schema.rs` (argument checks), `cap.rs` + `blob.rs` (ingestion cap `min(8k, 10% of InputBudget)`, full output in
+  the `blobs` table, migration 7), `lifecycle.rs` (`ToolExecutor`, append-only `tool_executions`, migration 8),
+  `fs.rs` (read tools; `read_file` prints a content version), `write.rs`, `git.rs` (fsmonitor/ext-diff/textconv
+  off), `command.rs` (`run_command`, `Shell`, Job Object tree kill), `process.rs`.
+- `crates/catalysta-core/src/context/pipeline.rs`: `run_step(StepInput::User | ToolResults, tools)`; `run_turn` is
+  the user-message case. Tool definitions count toward the guard. `view.rs` pairs tool calls and results.
+- `crates/catalysta-core/src/agent/mod.rs`: `run_loop`, `RunLimits` (`PM-7`), `StopReason`, `ToolPolicy`
+  (`ReadOnlyPolicy` only in the core), `RunReport`. Headless: nothing in the app calls it (D-041).
+- `crates/catalysta-exp/`: the EXP-1 runner (`catalysta-exp schedule|run|summarize|measure`), disposable copies
+  without history or `experiments/`, `AutoApprove` bound to one copy, hidden-suite scoring, metrics CSV and summary,
+  `--dry-run` on the mock. Uses PowerShell with `-ExecutionPolicy Bypass` for runs (D-043).
+- Mock: `--script FILE` (step n answers a request holding n assistant messages), `--port 0` prints the bound port.
+- `experiments/exp-1/`: plan, system prompt, 4 W1 tasks (pinned to `3a9f1c4`), 2 W2 apps, needles; README there.
+- Tests: `tests/agent_loop.rs` (core), `tests/dry_run.rs` (exp, Windows). Run `cargo build --workspace` first (K-019).
 
 ### Sprint 4 at a glance (where things live)
 
@@ -255,8 +256,13 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 5 is authorized and in progress on `sprint/sprint-5` (2026-12-11, D-041).** Task status lives in
-[`plans/sprint-5.md`](plans/sprint-5.md)'s Sprint Backlog.
+**Sprint 5 is implemented on `sprint/sprint-5` (2026-12-11) and waits for the PO's review; nothing is pushed.**
+One squashed commit per feature or fix (`git log --oneline main..sprint/sprint-5`). Gates: fmt and clippy clean;
+210 core unit + 8 agent-loop + 30 provider-contract + 1 soak + 17 mock + 13 harness unit + 1 harness dry-run tests
+pass. Frontend gates were not re-run (no frontend changes). Still open: S5-00 (desktop launch on a real Sprint 3
+database; Polystrata live check) and S5-16 (one live Arm R run; fill `endpoint.base_url`/`model` in
+`experiments/exp-1/plan.json`). Next after review: push and open the PR; Sprint 6 (truncation, compaction, the
+Arm R pilot) needs authorization. Fix K-024 (send the seed) before scored runs.
 
 *Sprint 4 (merged 2026-12-11, PR 5):* gates on
 that date: fmt and clippy clean; 127 core unit + 21 provider-contract + 1 soak + 12 mock Rust tests;
@@ -288,7 +294,7 @@ model (Tiel Coder 35B-A3B) with Arm R at 128k as the reference; DCG = destructiv
 Git CLI with no mutating model tools; memory in SQLite only; three modes; D-020–D-024 accepted. **No PO
 decisions are open.** Backlog total 259 points (PB-055 added).
 
-**Do NOT:** start Sprint 6 work without authorization; push before the PO approves; expose the tool
+**Do NOT:** start Sprint 6 work without authorization; push before the PO approves; expose the agent loop or auto-approve in the app; expose the tool
 loop through Tauri or the chat page before PB-016; let experiment auto-approve exist outside `catalysta-exp`; implement orchestration, subagents, the knowledge
 base, or scrum views (all deferred); build a chat path that bypasses `context::pipeline::run_turn` (the
 queue and the preflight guard); store an API key anywhere but the credential store; commit to `main`.
@@ -298,5 +304,5 @@ queue and the preflight guard); store an API key anywhere but the credential sto
 
 ## Git Status
 
-Branch `sprint/sprint-5` (from `main` at `b5b1a22`, after PR 5 merged Sprint 4). It holds the Sprint 5 planning
-docs only; no code. Sprint branches now use the `sprint/` prefix (earlier ones were `feature/sprint-N`).
+Branch `sprint/sprint-5` (from `main` at `b5b1a22`, after PR 5 merged Sprint 4) holds all Sprint 5 work, local only.
+Feature branches are squash-merged into it and deleted. Sprint branches now use the `sprint/` prefix (earlier ones were `feature/sprint-N`).

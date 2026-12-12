@@ -15,6 +15,7 @@ experiments/exp-1/
   w1/measurement.md      Catalysta's repository against the W1 size rule
   w1/t<n>-<name>/
     task.md              the prompt the agent gets (with its planted needles)
+    needles.json         the task's planted notes and their probe questions
     script.json          mock replies for --dry-run
     suite/run.ps1        the hidden oracle: builds, runs the hidden test, then the existing suites
     suite/exp_t<n>.rs    the hidden test, copied into the copy by run.ps1
