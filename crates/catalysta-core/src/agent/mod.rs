@@ -338,10 +338,7 @@ pub fn run_loop(
         } else {
             report.steps_without_usage += 1;
             report.prompt_tokens += u64::from(approved);
-            report.completion_tokens += u64::from(
-                crate::context::estimate::text_tokens(&response.message.content)
-                    + crate::context::estimate::text_tokens(&response.reasoning),
-            );
+            report.completion_tokens += u64::from(estimated_completion_tokens(response));
         }
         report.final_text = response.message.content.clone();
         if response.tool_calls.is_empty() {
@@ -416,6 +413,26 @@ pub fn run_loop(
     }
 }
 
+/// The completion tokens of a response whose server reported no usage: its
+/// text, its reasoning, and the tool calls it generated (a `write_file` call
+/// can carry a whole file in its arguments).
+fn estimated_completion_tokens(response: &crate::conversation::NormalizedResponse) -> u32 {
+    use crate::context::estimate::text_tokens;
+    let calls = if response.tool_calls.is_empty() {
+        0
+    } else {
+        let wire: Vec<serde_json::Value> = response
+            .tool_calls
+            .iter()
+            .map(|c| serde_json::json!({ "name": c.function_name, "arguments": c.arguments }))
+            .collect();
+        text_tokens(&serde_json::Value::Array(wire).to_string())
+    };
+    text_tokens(&response.message.content)
+        .saturating_add(text_tokens(&response.reasoning))
+        .saturating_add(calls)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,6 +445,28 @@ mod tests {
             parameters: json!({}),
             permission,
         }
+    }
+
+    #[test]
+    fn estimated_completion_counts_tool_call_payloads() {
+        use crate::conversation::NormalizedResponse;
+        let text_only = NormalizedResponse::text("ok");
+        let mut tool_only = NormalizedResponse::text("");
+        tool_only.tool_calls = vec![ToolCall {
+            id: "c".into(),
+            function_name: "write_file".into(),
+            arguments: json!({"path": "a.rs", "content": "fn main() { println!(\"hi\"); }\n".repeat(200)}),
+        }];
+        let file_tokens = crate::context::estimate::text_tokens(
+            tool_only.tool_calls[0].arguments["content"]
+                .as_str()
+                .unwrap(),
+        );
+        assert!(estimated_completion_tokens(&tool_only) >= file_tokens);
+        assert_eq!(
+            estimated_completion_tokens(&text_only),
+            crate::context::estimate::text_tokens("ok")
+        );
     }
 
     #[test]
