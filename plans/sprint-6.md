@@ -1,0 +1,166 @@
+# Sprint 6 — Truncation, Compaction, and the Arm R Pilot (Plan)
+
+| Field | Value |
+|---|---|
+| Branch | `sprint/sprint-6` (cut from `main` at `5ceaa6e`) |
+| Sprint | 6 |
+| State | **Authorized by the PO 2026-12-12 (D-045); plan decisions S6-Q1–Q12 wait for the PO.** No implementation starts until the PO answers them. Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-6`; nothing is pushed until the PO approves |
+| Sprint Goal | The working context stays inside a small window without the model losing what it needs: Tier-1 truncation (`CX-5` b–g) with explicit release and recall, a pressure ladder that applies them before falling back to last-resort compaction with rollback, and the server-overflow retry, all on the one pipeline; EXP-1 Arms A, B, and D run end to end on the mock; and the Arm R pilot on the model server filters W1 tasks, checks W2 sizes, prices a run, and freezes the subjects |
+| Selected PBIs (proposed, S6-Q1–Q3) | PB-020 (Tier-1 truncation rules, 8), PB-058 (`context_release`, `context_recall`, anti-thrash, 3), PB-022 (pressure ladder, assembly, compaction, overflow retry, 8), PB-059 (EXP-1 Arms A, B, D in the harness, 3), PB-054 (Arm R pilot and subject freeze, 3): **25 points**, against observed velocity of 29 (S2), 34 (S3), 29 (S4), and 34 (S5) |
+| Traceability | `MASTER-SPEC.md` CX-1, CX-2, CX-5, CX-5a, CX-5b, CX-5c, CX-6, CX-7, CX-8 (server-overflow defense), CX-9, CX-10, CX-11, CX-13, AC-CX-1, AC-CX-3, AC-CX-4, AC-CX-9, §6.10 (Arms A, B, D; pilot; freeze; Cost); D-025, D-026, D-027, D-029(5), D-032, D-041(2), D-043(6) |
+| Carry-overs | K-020 (server-overflow retry, deferred from PB-012 by D-029), K-024 (send the block seed), K-026 (contract-test port race), K-025 (symlink and 8.3 confinement tests on a machine that allows them), K-028 (hidden-suite isolation decision before the freeze), K-029 (estimator cost on long single-class runs), the W1 re-pin to a commit on `main` (D-043(6)) |
+| Not in this sprint | Folding, branches, summaries of closed branches, and the `context_branch_*` tools (PB-021, S7); Arm C (S7); the context inspector UI (PB-052, S9); the policy engine and permission modes (PB-016, S8, D-044); tool calls in the chat UI (PB-053, S8); the 16k secondary tier; scored EXP-1 runs (PB-044, S7) |
+
+## Why this sprint
+
+Arm A needs compaction, Arm B needs truncation and release, and Arm D needs a sliding window (§6.10). With those, every arm except C exists, so the scored runs can start as soon as folding lands in Sprint 7. Model time remains the critical path (D-025), so the Arm R pilot runs on the model server **while** this sprint's code is written: it freezes the subjects, and its cost per run decides whether the design's run count fits (a Decisions Log entry before any scored run if it does not).
+
+Sprint 4 left two promises open that this sprint keeps: a request over budget is "refused now and will trigger compaction once it exists" (D-032), and a server overflow is retried once with a smaller view (`CX-8`, deferred by D-029, K-020). After this sprint the chat path no longer dead-ends at a full window.
+
+```text
+after each step (turn end, CX-10 batch)            before each request (preflight, CX-8)
+        │                                                     │
+        ▼                                                     ▼
+ Tier-1 rules (b)–(g) ──▶ context ops ──▶ view ──▶ estimate ≤ InputBudget? ── yes ─▶ send
+ + context_release          (truncate,              │ no / U above the level threshold
+                             restore, compact)      ▼
+                                             pressure ladder (CX-6)
+                                             L1: aggressive stale truncation
+                                             L2: shrink the recency window
+                                             L3: compaction (CX-7) ── fails ─▶ roll back, refuse, never send
+                                                     │ fits
+                                                     ▼
+                                                    send ── server overflow ─▶ shrink using reported limit, retry once, defect event
+```
+
+## Proposed design (for PO review)
+
+**Operations, not edits (`CX-1`, `CX-2`, `CX-11`).** Three new operation kinds join `drop` and `pin`: `truncate` (the item is shown as a `CX-5b` stub), `restore` (a truncated item is live again, used by the anti-thrash hold), and `compact` (a range of items is replaced in the view by one summary item). Each records who decided (`harness:CX-5b`, `harness:ladder-L2`, `model:context_release`, …) and why. The ledger never changes; every view is rebuilt from ledger plus operations, so AC-CX-3 stays a property test over random operation sequences. One new item kind, `summary`, holds compaction digests; it is `untrusted`-derived when any source item was (`PI-7`), and records its source item ids. Migration 9 adds the kinds and a `context_policy` record per conversation.
+
+**Stubs keep requests well formed.** A truncated tool result stays a `role: "tool"` message paired with its call, with the stub as content: `[elided: read_file, src/lib.rs, 4,812 tokens, handle=ctx_8f2a; use context_recall]`. A truncated tool call keeps its id and name and elides only large argument values (a `write_file` with a whole file is the main case). The guard's estimate counts stubs, not originals.
+
+**Tier-1 rules (PB-020).** Applied after each step, in one batch per step (`CX-10`), never to pinned items or to the recency window (the last K steps, `CX-5a`):
+
+| Rule | Trigger | Result |
+|---|---|---|
+| (b) Superseded | A `read_file` result whose file is later edited, written, deleted, or re-read in full | Truncate the older read |
+| (c) Duplicates | A tool result whose content hash equals an earlier live result's | Truncate the earlier one (the newest stays, so a fresh read is never hidden) |
+| (d) Stale large | A result or call ≥ `stale_min_tokens` not referenced for `stale_steps` steps | Truncate |
+| (e) Reasoning | Already done each step since Sprint 4 (`PR-7`) | Unchanged; covered by the new property tests |
+| (f) Retry noise | A failed call followed, within the same tool and target, by a later success | Truncate the failed attempts' calls and results |
+| (g) Command output | A `run_command` result outside the recency window | Reduce to exit code, error lines (by pattern), and a tail; the full output stays behind the handle |
+
+"Referenced" means the item's path, handle, or tool-call id appears in a later call's arguments or in the assistant's text (`CX-5a` last-referenced tracking).
+
+**Release and recall (PB-058).** `context_release(handles, reason)` truncates the named items (never pinned ones, never the current step's results). `context_recall(handle, start_line?, max_lines?)` returns the original content of a truncated item, a capped output's full blob, or (after compaction) a replaced item, as a new tool result under the ingestion cap; nothing old is un-truncated, which keeps the prefix stable (`CX-10`). A recalled item gets a hold of `recall_hold_steps` steps during which no rule truncates it, and rules use hysteresis: an item restored by a hold is not truncated again by the same rule until it has been unreferenced for twice `stale_steps` (`CX-5c`). Recalls and re-reads of elided content are counted for M8.
+
+**Pressure ladder and compaction (PB-022).** Utilization `U = view_tokens / InputBudget` with `CX-6` thresholds per profile (50 / 70 / 85%). Level 0 is the Tier-1 batch. Level 1 halves `stale_steps`. Level 2 shrinks the recency window to 1 step. Level 3, only if the view is still over 85% or preflight still fails, compacts (`CX-7`): a fresh, minimal summarizer request (through the guard, `CX-13`) receives the items being replaced and returns a structured state digest (task, decisions, files read and modified, commands and results, errors and their status, open issues, facts labeled confirmed or assumed); the digest is validated mechanically (required fields, every modified file listed against the ledger, size cap) with one retry, then a deterministic fallback digest built from the ledger. The `compact` operation commits in one transaction with the summary item, so a failure leaves the last valid view untouched and the turn is refused with an actionable error (AC-CX-9); the over-limit request is never sent. Kept verbatim: pinned items, earlier summaries, and the last `compaction_keep_steps` steps. Compactions emit an event the chat shows as a notable marker and the harness counts (M5). Folding's level actions ("fold sub-spans", "fold outside the active branch") are no-ops until PB-021.
+
+**Server-overflow retry (`CX-8`, K-020).** On `ProviderError::ContextOverflow`, parse the server's reported limit if present, lower this request's budget to it (minus the margin), run the ladder, and retry once; record a `catalysta::defect` event either way. A second overflow surfaces the error. Calibration is not changed by the retry (the overflow usually means the server counts differently, which calibration learns from the next usage report).
+
+**Arms in the harness (PB-059).** A `ContextPolicy` chosen per conversation selects the machinery, so the pipeline has one path and the arms differ only in configuration:
+
+| Arm | Truncation (b)–(g) | Release / recall tools | Ladder L1–L2 | Compaction | Sliding window |
+|---|---|---|---|---|---|
+| R (128k) | – | – | – | – | – |
+| A | – | – | – | yes (at > 85% or preflight failure) | – |
+| D | – | – | – | – | yes: drop the oldest unpinned steps until `U ≤` the target, no summary |
+| B | yes | yes | yes | yes | – |
+| C (S7) | yes | yes | yes | yes | – (+ folding) |
+
+The chat path uses the full product policy (B's row; C's once folding exists). The sliding window is experiment-only and lives behind `ContextPolicy::SlidingWindow`, which the app never selects.
+
+**Pilot (PB-054).** On the PO's server, with a runner binary built once and copied outside `target/` so development builds cannot change it mid-pilot: each W1 task runs under Arm R at full caps (S6-Q8), each W2 app runs once. Outputs: the kept W1 tasks (≥ 50% Arm R success), the W2 size check (finished code plus session ≥ 3× W), measured wall clock and tokens per step and per run, the projected total for the scored design, and the freeze: W1 re-pinned to a commit on `main`, prompts, hidden suites, needles, seeds, caps, and the run count, recorded in `experiments/exp-1/freeze.md` with a Decisions Log entry. If the projected total is too large, the repeats or the W2 app count are reduced by that entry, before any scored run (§6.10 Cost).
+
+## Plan decisions for the PO
+
+| ID | Question | Recommendation |
+|---|---|---|
+| S6-Q1 | PB-020 is a 13-point epic; the refinement rule says split 13-point items before pulling them in, and S5-Q6 already moved the ingestion caps out of it | Re-estimate PB-020 to **8** (rules (b)–(g), stubs, recency window, hysteresis) and split release, recall, and the hold period into **PB-058** (3). 11 points instead of 13, because caps and the blob store already exist |
+| S6-Q2 | PB-022 (5) now also carries the server-overflow retry deferred from PB-012 (D-029(5)) and the chat path's compaction marker | Re-estimate PB-022 to **8** |
+| S6-Q3 | Arms A, B, and D are not in any PBI (the harness is Done, and it refuses A/B/D until "Sprint 6") | New **PB-059** (3): `ContextPolicy`, the experiment-only sliding window, arm configs, M5 and M8 measured, and a mock dry run of R, A, B, D |
+| S6-Q4 | In a headless run the whole run is one user turn, so "last K turns" and "older than `stale_turns`" would never trigger | Count **steps** (one request/response cycle, the ledger's `run_id`) for the recency window, staleness, holds, and `compaction_keep_steps`. In chat, where each step is a turn, nothing changes |
+| S6-Q5 | Defaults the spec leaves open | Recency window K = 3 steps (1 at level 2); `stale_steps` = 8 (4 at level 1); `stale_min_tokens` = 1,000; `recall_hold_steps` = 5; `compaction_keep_steps` = 4; summary cap 15% of `InputBudget`. Per-profile, recorded in the freeze, changed after it only by a Decisions Log entry |
+| S6-Q6 | Which arms get `context_recall`? Stubs tell the model to use it, but D-041(2) names only `context_release` for B and C | Both tools in **B and C** only. A and D get no context tools (a conventional agent has none), so A's compaction is not recallable by the model; the harness can still restore it (AC-CX-3) |
+| S6-Q7 | Truncation and compaction in the desktop chat now, or experiment-only until PB-052's inspector? | **In chat now**, full policy: otherwise a full window still dead-ends (D-032's promise). Chat shows a "context compacted" marker; the inspector stays PB-052 |
+| S6-Q8 | Pilot size | **2 runs per W1 task** at full caps (keep a task at ≥ 1 of 2) and **1 run per W2 app**: about 8 × 1.4 h + 2 × 1.8 h ≈ 15 h of model time from the S5-16 figures. A third W1 run only for a task at 1 of 2, if time allows |
+| S6-Q9 | Hidden-suite isolation before the freeze (K-028) | Move hidden suites and needles **out of the repository** into a sibling directory outside any W1 copy's path, referenced by the plan, and leave the path-bearing files (`PROJECT_CONTEXT.md`, `build_test.bat`, `out*.txt`, `plans/`, `docs/KNOWN_ISSUES.md`) out of W1 copies at the freeze. Keep the detection flags. A separate Windows account is stronger but costs setup time; revisit only if a flag fires in the pilot |
+| S6-Q10 | Seed (K-024) | Add `seed` to `ChatOptions` and the request body with the reject-and-remember fallback used for `reasoning_effort`; the harness sends the block seed. First task of the sprint, so the pilot runs with it |
+| S6-Q11 | Running the pilot on the same machine as development skews wall-clock cost (cargo builds compete with the model server) | Run pilot batches when development is idle (overnight), record each run's start and end beside the development log, and report per-step **prefill and generation times from the server** next to wall clock |
+| S6-Q12 | K-029 (estimator stalls on long single-class runs) affects every item the ledger records, and long runs make it likelier | Fix in this sprint as a small task: estimate in bounded pieces (as the ingestion cap already does) for any text over a threshold, with a test that 64 KB of spaces estimates in under 100 ms in a debug build |
+
+## Sprint Backlog
+
+Work in this order; each task builds and passes its tests before the next starts. The pilot (S6-03) runs in the background from early in the sprint.
+
+| ID | Task | PBI | Evidence of done | Status |
+|---|---|---|---|---|
+| S6-01 | Carry-overs that the pilot needs: send the block seed (K-024); contract tests on `--port 0` (K-026); estimator in bounded pieces (K-029) | PB-054, PB-012 | Tests: seed in the request body and the rejection fallback; contract tests read the bound port; 64 KB single-class text estimates under 100 ms | Not started |
+| S6-02 | Freeze preparation: hidden suites and needles moved outside the repository, path-bearing files left out of W1 copies (K-028), W1 re-pinned to a commit on `main` and oracles re-validated against the reference solutions | PB-054 | Copy test: none of the listed files or suite paths exist in a W1 copy; each oracle fails before and passes after on the new pin | Not started |
+| S6-03 | Arm R pilot on the PO's server (S6-Q8), run in the background with a frozen runner binary | PB-054 | Run records and a pilot summary in this plan: per-task success, W2 size check, cost per step and run, hidden-material flags | Not started |
+| S6-04 | Operations `truncate`, `restore`, `compact`; item kind `summary`; migration 9; stub rendering with paired tool messages; view property tests | PB-020 | Property tests: random operation sequences keep ledger hashes (AC-CX-3), pinned items always sent (AC-CX-4), no unpaired tool call in any request | Not started |
+| S6-05 | Tier-1 rules (b), (c), (d), (f), (g) with last-referenced tracking and the recency window, applied in one batch per step | PB-020 | Unit test per rule, including "never pinned, never in the recency window"; a scripted loop run shows the expected operations | Not started |
+| S6-06 | `context_release` and `context_recall` tools; hold period and hysteresis; M8 counters | PB-058 | Tests: release refuses pinned items; recall returns originals, capped blobs, and compacted items; a held item is not re-truncated; an oscillation scenario settles | Not started |
+| S6-07 | Pressure ladder L0–L2 in the preflight path; utilization per step recorded | PB-022 | Tests: each level's action at its threshold; a view that fits after L2 does not compact | Not started |
+| S6-08 | Compaction (L3): summarizer request through the guard, digest validation with one retry, deterministic fallback, atomic commit, rollback and refusal on failure; compaction event | PB-022 | Fault-injection tests (AC-CX-9): summarizer error, invalid digest twice, digest still over budget → rollback, refusal, no over-limit request; success replaces the range in one transaction | Not started |
+| S6-09 | Server-overflow retry (K-020): parse reported limits, shrink, retry once, defect event | PB-022 | Mock overflow modes (with and without a reported limit): one retry, then a surfaced error; defect events recorded | Not started |
+| S6-10 | Chat integration: the desktop chat runs the product policy; a refused-for-budget turn now compacts; "context compacted" marker | PB-022 | Frontend test for the marker; manual check in the desktop app on a small-window profile | Not started |
+| S6-11 | `ContextPolicy` and arms A, B, D in `catalysta-exp`; sliding window; M5 and M8 reported; mock dry run of R, A, B, D | PB-059 | `tests/dry_run.rs` covers all four arms with complete records; the app cannot select the sliding window | Not started |
+| S6-12 | Soak extension: AC-CX-1 soak with truncation, the ladder, and compaction active at every tier; compactions per 100 turns reported (AC-CX-2 is measured, not claimed, until folding) | PB-022 | 0 over-limit requests and 0 app-caused truncation warnings across the D-040 matrix | Not started |
+| S6-13 | Live smoke of Arms A, B, D: one W2 run each at 32k on the PO's server, short caps | PB-059 | Run records; issues logged. Not scored | Not started |
+| S6-14 | Freeze: kept tasks, caps, seeds, run count, and the projected cost recorded in `experiments/exp-1/freeze.md` and the Decisions Log | PB-054 | Freeze manifest with hashes of prompts, suites, and needles; Decisions Log entry; any run-count reduction recorded before scored runs | Not started |
+| S6-15 | Docs: `PROJECT_CONTEXT.md`, `DECISIONS.md`, `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md`, this plan; K-025 run in CI if a runner allows symlinks and 8.3 names | All | Docs match the code | Not started |
+
+## Acceptance summary
+
+Sprint 6 is successful when:
+
+1. Every truncation, restore, and compaction is a persisted operation; any sequence keeps ledger hashes unchanged and every truncated or compacted item is restorable (AC-CX-3); pinned items are in every request (AC-CX-4).
+2. Tier-1 rules (b)–(g) apply after each step without touching pinned items or the recency window, and every stub has kind, original token count, and handle (`CX-5b`).
+3. The ladder applies levels 0–2 before compacting; compaction failure rolls back to the last valid view and refuses the turn, and no request is sent with `estimate > InputBudget` (AC-CX-9, `CX-8`).
+4. A server overflow is retried once with a smaller view and recorded as a defect.
+5. The AC-CX-1 soak passes with the new machinery active at every tier.
+6. Arms R, A, B, and D run end to end on the mock with complete records, and the app cannot select the experiment-only sliding window.
+7. The pilot results and the freeze are recorded, with any change to the run count made by a Decisions Log entry before the first scored run.
+8. `cargo fmt --check`, clippy with `-D warnings`, all Rust tests (after `cargo build --workspace`, K-019), and the frontend gates pass; Sprint 1–5 behavior is intact.
+
+## Verification commands
+
+```bat
+cd "e:\Software Projects\Catalysta"
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo build --workspace
+cargo test --workspace
+cd apps\desktop\frontend
+npm run typecheck
+npm run lint
+npm run format:check
+npm run test
+npm run build
+```
+
+Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache is locked ("Access is denied"), set `CARGO_INCREMENTAL=0`.
+
+## Dependencies on the PO
+
+- Answers to S6-Q1–Q12.
+- The Polystrata server (`tiel-coder-35b-a3b-ud-q3_k_xl`, 131,072 tokens) available for about 15 hours of pilot runs, preferably overnight, and for the 32k smoke of Arms A, B, D.
+- Review of the pilot results and the freeze before the first scored run (Sprint 7).
+
+## Risks
+
+| ID | Risk | Mitigation |
+|---|---|---|
+| R-038 | Truncation hides content the model still needs, and it thrashes (re-reads, recalls) | Recency window, reference tracking, holds and hysteresis (`CX-5c`); M8 counted in the A/B/D smoke; defaults tunable until the freeze |
+| R-039 | Compaction digests from a 35B-A3B model fail validation often | One retry, then the deterministic fallback; first-pass validation rate reported (feeds AC-EX-6 in S7) |
+| R-040 | Pilot wall-clock figures are skewed by development on the same machine | S6-Q11: idle-time batches and server-side prefill/generation times |
+| R-041 | Pilot shows the scored design does not fit the available model time | Reduce repeats or W2 apps by a Decisions Log entry before any scored run (§6.10 Cost); never after |
+| R-042 | Changing the view breaks prefix caching and slows every arm but R | Batches only at step end (`CX-10`); stubs replace in place, recall appends; prefix-cache hit rate reported by the server is recorded where available |
+| R-036 | Hidden suites leak into the agent's view (K-028) | S6-Q9 moves them outside the repository and removes path-bearing files from W1 copies before the freeze; detection flags stay |
+
+## Sprint Review
+
+**Review date:** TBD
+
+**Outcome:** TBD
