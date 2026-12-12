@@ -24,7 +24,7 @@ use serde::Serialize;
 use crate::context::pipeline::{
     self, GuardRefusal, NewToolResult, StepInput, TurnDeps, TurnError, TurnEvent,
 };
-use crate::context::{ItemKind, NewItem};
+use crate::context::{ItemKind, NewItem, OperationKind};
 use crate::conversation::models::ToolCall;
 use crate::request_queue::{CancellationHandle, Priority};
 use crate::tools::blob::BlobStore;
@@ -78,6 +78,13 @@ pub enum Limit {
     TotalTokens,
     WallClock,
 }
+
+/// Empty replies (no text, no tool calls) re-asked in a row before the run
+/// fails.
+pub const MAX_EMPTY_REPLIES: u32 = 2;
+
+/// Who decided to hide an empty reply, as recorded on the operation.
+pub const EMPTY_REPLY_DECIDER: &str = "harness:empty-reply";
 
 /// Why a run ended.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -180,6 +187,9 @@ pub struct RunReport {
     pub wall_clock: Duration,
     /// The last reply's text.
     pub final_text: String,
+    /// Replies with neither text nor tool calls (re-asked, see
+    /// [`MAX_EMPTY_REPLIES`]).
+    pub empty_replies: u32,
     /// Whether the run ended because the server rejected a request as longer
     /// than its context window (`ProviderError::ContextOverflow`, EXP-1 M2).
     pub server_overflow: bool,
@@ -220,6 +230,7 @@ pub fn run_loop(
         wall_clock: Duration::ZERO,
         final_text: String::new(),
         server_overflow: false,
+        empty_replies: 0,
     };
     let finish = |mut report: RunReport, stop: StopReason| {
         report.stop = stop;
@@ -287,6 +298,7 @@ pub fn run_loop(
         }
     };
     let mut input = StepInput::User(config.prompt);
+    let mut empty_in_a_row = 0u32;
 
     loop {
         if cancel.is_cancelled() {
@@ -367,6 +379,47 @@ pub fn run_loop(
             report.prompt_tokens += u64::from(approved);
             report.completion_tokens += u64::from(estimated_completion_tokens(response));
         }
+        if response.tool_calls.is_empty() && response.message.content.trim().is_empty() {
+            // Neither an answer nor a call: not the model declaring itself
+            // done (seen live as a stream with no content and no usage). Hide
+            // the empty reply and ask again with the same context.
+            report.empty_replies += 1;
+            empty_in_a_row += 1;
+            let empty: Vec<String> = outcome
+                .items
+                .iter()
+                .filter(|i| i.kind == ItemKind::AssistantMessage)
+                .map(|i| i.id.clone())
+                .collect();
+            if let Err(e) = deps.turn.ledger.append_operation(
+                config.conversation_id,
+                OperationKind::Drop,
+                &empty,
+                "empty reply",
+                EMPTY_REPLY_DECIDER,
+            ) {
+                return finish(
+                    report,
+                    StopReason::Failed {
+                        error: e.to_string(),
+                    },
+                );
+            }
+            if empty_in_a_row > MAX_EMPTY_REPLIES {
+                return finish(
+                    report,
+                    StopReason::Failed {
+                        error: format!(
+                            "the model sent {empty_in_a_row} empty replies in a row \
+                             (no text and no tool calls)"
+                        ),
+                    },
+                );
+            }
+            input = StepInput::ToolResults(Vec::new());
+            continue;
+        }
+        empty_in_a_row = 0;
         report.final_text = response.message.content.clone();
         if response.tool_calls.is_empty() {
             return finish(report, StopReason::Completed);
@@ -585,5 +638,133 @@ mod tests {
         assert_eq!(limits.max_steps, 200);
         assert_eq!(limits.max_total_tokens, 20_000_000);
         assert_eq!(limits.max_wall_clock, Duration::from_secs(14_400));
+    }
+    /// Replies in order, then repeats the last one.
+    #[derive(Debug)]
+    struct Replies(std::sync::Mutex<Vec<crate::conversation::NormalizedResponse>>);
+
+    impl crate::provider::traits::Provider for Replies {
+        fn id(&self) -> &str {
+            "replies"
+        }
+        fn display_name(&self) -> &str {
+            "Replies"
+        }
+        fn check_connectivity(&self) -> crate::provider::openai::ProviderConnectivity {
+            crate::provider::openai::ProviderConnectivity::Connected {
+                message: "ok".into(),
+            }
+        }
+        fn discover_models(&self) -> Vec<crate::provider::openai::ModelInfo> {
+            Vec::new()
+        }
+        fn probe_capabilities(&self) -> crate::provider::capabilities::ModelCapabilities {
+            Default::default()
+        }
+        fn chat(
+            &self,
+            _messages: Vec<crate::conversation::Message>,
+            _cancel: Option<CancellationHandle>,
+            _on_event: &mut dyn FnMut(
+                crate::conversation::NormalizedResponse,
+            )
+                -> Result<(), crate::provider::errors::ProviderError>,
+        ) -> Result<crate::conversation::NormalizedResponse, crate::provider::errors::ProviderError>
+        {
+            let mut replies = self.0.lock().unwrap();
+            let reply = if replies.len() > 1 {
+                replies.remove(0)
+            } else {
+                replies[0].clone()
+            };
+            Ok(reply)
+        }
+    }
+
+    fn run_replies(texts: &[&str]) -> (RunReport, crate::context::MemoryLedgerStore, String) {
+        use crate::context::LedgerStore;
+        let replies = Replies(std::sync::Mutex::new(
+            texts
+                .iter()
+                .map(|t| {
+                    let mut r = crate::conversation::NormalizedResponse::text(*t);
+                    r.usage_reported = true;
+                    r.usage.prompt_tokens = 50;
+                    r
+                })
+                .collect(),
+        ));
+        let ledger = crate::context::MemoryLedgerStore::default();
+        let queue = crate::request_queue::RequestQueue::default();
+        let mut profile = crate::settings::ProviderProfile::with_id("p");
+        profile.model.context_window = Some(16_384);
+        profile.model.max_output_tokens = Some(256);
+        profile.model.thinking_enabled = false;
+        let registry = ToolRegistry::default();
+        let dir = std::env::temp_dir().join(crate::context::new_id("agent-empty"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let workspace = Workspace::new(&dir).unwrap();
+        let conversation = ledger.create_conversation("c").unwrap();
+        let deps = AgentDeps {
+            turn: TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &replies,
+                profile: &profile,
+            },
+            blobs: &ledger,
+            executions: &ledger,
+            registry: &registry,
+            policy: &ReadOnlyPolicy,
+            workspace: &workspace,
+        };
+        let config = RunConfig {
+            conversation_id: &conversation.id,
+            system_prompt: None,
+            prompt: "do it",
+            limits: RunLimits {
+                max_steps: 20,
+                max_total_tokens: 1_000_000,
+                max_wall_clock: Duration::from_secs(60),
+                tool_timeout: Duration::from_secs(10),
+            },
+            seed: None,
+        };
+        let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |_| {});
+        let _ = std::fs::remove_dir_all(&dir);
+        (report, ledger, conversation.id)
+    }
+
+    #[test]
+    fn an_empty_reply_is_asked_again_not_taken_as_done() {
+        use crate::context::{view, LedgerStore};
+        let (report, ledger, conversation) = run_replies(&["", "  ", "all done"]);
+        assert_eq!(report.stop, StopReason::Completed);
+        assert_eq!(report.final_text, "all done");
+        assert_eq!(report.empty_replies, 2);
+        assert_eq!(report.steps, 3);
+        // The empty replies are in the ledger but not in the view.
+        let items = ledger.items(&conversation).unwrap();
+        let ops = ledger.operations(&conversation).unwrap();
+        let v = view::compute(&items, &ops);
+        let sent: Vec<String> = view::sent_items(&v)
+            .iter()
+            .filter(|s| s.kind == ItemKind::AssistantMessage)
+            .map(|s| s.content.to_string())
+            .collect();
+        assert_eq!(sent, vec!["all done".to_string()]);
+        assert!(ops.iter().any(|o| o.decided_by == EMPTY_REPLY_DECIDER));
+    }
+
+    #[test]
+    fn too_many_empty_replies_in_a_row_fail_the_run() {
+        let (report, _, _) = run_replies(&[""]);
+        assert!(
+            matches!(&report.stop, StopReason::Failed { error } if error.contains("empty replies")),
+            "{:?}",
+            report.stop
+        );
+        assert_eq!(report.empty_replies, MAX_EMPTY_REPLIES + 1);
     }
 }
