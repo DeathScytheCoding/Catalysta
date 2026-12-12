@@ -42,6 +42,10 @@ impl ProcessOutput {
 /// Something that can end a process tree. The default kills the direct child;
 /// `run_command` supplies a Windows Job Object that ends every descendant.
 pub trait Killer: Send {
+    /// Called just before spawning, for example to start a process group.
+    fn prepare(&mut self, command: &mut Command) {
+        let _ = command;
+    }
     /// Called right after spawning.
     fn attach(&mut self, child: &std::process::Child) -> std::io::Result<()> {
         let _ = child;
@@ -95,6 +99,7 @@ pub fn run_captured(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
+    killer.prepare(&mut command);
     let program = command.get_program().to_string_lossy().into_owned();
     let mut child = command.spawn().map_err(|e| {
         ToolResult::error(ErrorKind::Io, format!("could not start `{program}`: {e}"))

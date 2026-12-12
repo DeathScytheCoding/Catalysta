@@ -5,7 +5,8 @@
 //! configurable; the default is `powershell -NoProfile -NonInteractive
 //! -Command`. On Windows the process is placed in a Job Object, so a timeout
 //! or a cancel ends every process it started, and the job is closed when the
-//! command ends: a command cannot leave background processes running. A child
+//! command ends: a command cannot leave background processes running. On Unix
+//! the command runs in its own process group, which is killed the same way. A child
 //! started in the instant between spawning and joining the job could escape;
 //! shells take far longer than that to start running a command.
 //!
@@ -174,9 +175,65 @@ fn tree_killer() -> Box<dyn Killer> {
     {
         Box::new(job::JobKiller::default())
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        Box::new(group::GroupKiller::default())
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         Box::new(super::process::ChildKiller)
+    }
+}
+
+#[cfg(unix)]
+mod group {
+    //! Process-group control on Unix: the command leads a new group, and the
+    //! whole group gets SIGKILL on timeout, on cancel, and when the shell
+    //! exits, so descendants cannot hold the output pipes open. Signals are
+    //! sent with the `kill` program, which avoids a libc dependency.
+
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    use crate::tools::process::Killer;
+
+    #[derive(Default)]
+    pub struct GroupKiller {
+        group: Option<u32>,
+    }
+
+    impl GroupKiller {
+        fn kill_group(&self) {
+            if let Some(group) = self.group {
+                let _ = Command::new("kill")
+                    .args(["-KILL", "--", &format!("-{group}")])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+        }
+    }
+
+    impl Killer for GroupKiller {
+        fn prepare(&mut self, command: &mut Command) {
+            // 0: the child's own pid becomes the group id.
+            command.process_group(0);
+        }
+
+        fn attach(&mut self, child: &std::process::Child) -> std::io::Result<()> {
+            self.group = Some(child.id());
+            Ok(())
+        }
+
+        fn kill(&mut self, child: &mut std::process::Child) {
+            self.kill_group();
+            let _ = child.kill();
+        }
+
+        fn finish(&mut self) {
+            self.kill_group();
+        }
     }
 }
 
@@ -436,5 +493,49 @@ mod tests {
         let result = tool.execute(&json!({"command": "echo hi && exit /b 2"}), &ctx);
         assert_eq!(result.error_kind, Some(ErrorKind::NonZeroExit));
         assert!(result.content.starts_with("exit code 2\nhi"));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::*;
+    use crate::request_queue::CancellationHandle;
+    use crate::workspace::test_support::TempDir;
+    use crate::workspace::Workspace;
+
+    #[test]
+    fn a_timeout_ends_descendants_that_hold_the_pipes() {
+        let dir = TempDir::new("cmd-unix");
+        let ws = Workspace::new(dir.path()).unwrap();
+        let cancel = CancellationHandle::new();
+        let ctx = ToolContext::new(&ws, &cancel, Duration::from_secs(60));
+        let started = Instant::now();
+        let result = RunCommand { shell: Shell::sh() }.execute(
+            &json!({"command": "sleep 30 & sleep 30", "timeout_seconds": 1}),
+            &ctx,
+        );
+        assert_eq!(result.error_kind, Some(ErrorKind::Timeout), "{result:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn background_processes_end_with_the_command() {
+        let dir = TempDir::new("cmd-unix-bg");
+        let ws = Workspace::new(dir.path()).unwrap();
+        let cancel = CancellationHandle::new();
+        let ctx = ToolContext::new(&ws, &cancel, Duration::from_secs(60));
+        let started = Instant::now();
+        let result = RunCommand { shell: Shell::sh() }
+            .execute(&json!({"command": "sleep 30 & echo started"}), &ctx);
+        assert!(result.ok, "{result:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }
