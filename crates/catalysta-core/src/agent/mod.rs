@@ -178,6 +178,9 @@ pub struct RunReport {
     pub wall_clock: Duration,
     /// The last reply's text.
     pub final_text: String,
+    /// Whether the run ended because the server rejected a request as longer
+    /// than its context window (`ProviderError::ContextOverflow`, EXP-1 M2).
+    pub server_overflow: bool,
 }
 
 impl RunReport {
@@ -214,6 +217,7 @@ pub fn run_loop(
             .map(|b| b.input_budget),
         wall_clock: Duration::ZERO,
         final_text: String::new(),
+        server_overflow: false,
     };
     let finish = |mut report: RunReport, stop: StopReason| {
         report.stop = stop;
@@ -321,12 +325,16 @@ pub fn run_loop(
             }
             Err(TurnError::Cancelled) => return finish(report, StopReason::Cancelled),
             Err(e) => {
+                report.server_overflow = matches!(
+                    e,
+                    TurnError::Provider(crate::provider::errors::ProviderError::ContextOverflow(_))
+                );
                 return finish(
                     report,
                     StopReason::Failed {
                         error: e.to_string(),
                     },
-                )
+                );
             }
         };
         report.steps = step;

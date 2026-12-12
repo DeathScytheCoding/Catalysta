@@ -139,11 +139,23 @@ fn run(
     setup: impl FnOnce(&std::path::Path),
     cancel: CancellationHandle,
 ) -> Run {
+    run_with_mock_args(script, limits, window, policy, setup, cancel, &[])
+}
+
+fn run_with_mock_args(
+    script: serde_json::Value,
+    limits: RunLimits,
+    window: u32,
+    policy: &dyn ToolPolicy,
+    setup: impl FnOnce(&std::path::Path),
+    cancel: CancellationHandle,
+    mock_args: &[&str],
+) -> Run {
     let dir = Temp::new("run");
     let workspace_dir = dir.0.join("ws");
     std::fs::create_dir_all(&workspace_dir).unwrap();
     setup(&workspace_dir);
-    let (_mock, base_url) = start_mock(&dir, script, &[]);
+    let (_mock, base_url) = start_mock(&dir, script, mock_args);
     let ledger = MemoryLedgerStore::default();
     let queue = RequestQueue::default();
     let profile = profile(&base_url, window);
@@ -453,4 +465,35 @@ fn cancelling_mid_tool_stops_the_run() {
         transitions.last().map(|t| t.state),
         Some(ExecutionState::Interrupted)
     );
+}
+
+#[test]
+fn a_server_overflow_is_reported_as_such() {
+    // The server's real window (500) is far smaller than the profile says, so
+    // the guard passes and the server rejects the request.
+    let script = serde_json::json!({"steps": [{"content": "never"}]});
+    let r = run_with_mock_args(
+        script,
+        quick_limits(),
+        16_384,
+        &AllowAll,
+        |_| {},
+        CancellationHandle::new(),
+        &["--context-window", "500"],
+    );
+    assert!(
+        matches!(r.report.stop, StopReason::Failed { .. }),
+        "{:?}",
+        r.report
+    );
+    assert!(r.report.server_overflow);
+    let ok = run(
+        serde_json::json!({"steps": [{"content": "fine"}]}),
+        quick_limits(),
+        16_384,
+        &AllowAll,
+        |_| {},
+        CancellationHandle::new(),
+    );
+    assert!(!ok.report.server_overflow);
 }

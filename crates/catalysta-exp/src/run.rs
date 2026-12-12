@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use catalysta_core::agent::{run_loop, AgentDeps, AgentEvent, RunConfig, RunReport, StopReason};
+use catalysta_core::agent::{run_loop, AgentDeps, AgentEvent, RunConfig, RunReport};
 use catalysta_core::context::pipeline::{TurnDeps, TurnEvent, TurnWarning};
 use catalysta_core::context::{LedgerStore, SqliteLedgerStore};
 use catalysta_core::credentials::Secret;
@@ -288,10 +288,8 @@ impl<'a> Runner<'a> {
             }
             AgentEvent::Tool(_) => {}
         });
-        let server_overflow_errors = match &report.stop {
-            StopReason::Failed { error } if error.contains("longer than its context window") => 1,
-            _ => 0,
-        };
+        // The provider's normalized error, whatever the server's wording.
+        let server_overflow_errors = u32::from(report.server_overflow);
 
         let ledger_integrity_failures = ledger
             .items(&conversation.id)?
