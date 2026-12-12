@@ -7,11 +7,11 @@
   ],
   "endpoint": {
     "base_url": "http://127.0.0.1:8080",
-    "model": "tiel-coder-35b-a3b-ud-q3_k_xl",
+    "model": "qwen4-35b-a3b-ud-q3_k_xl",
     "max_output_tokens": 4096,
     "thinking": true,
     "response_start_timeout_secs": 600,
-    "reasoning_level": "medium"
+    "reasoning_level": "high"
   },
   "system_prompt_file": "system.md",
   "subjects": [

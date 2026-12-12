@@ -685,7 +685,7 @@ The result gates project memory and decides how folding ships (§7, D-026); the 
 
 **Schedule.** Runs at the end of Phase 2, once the ledger, preflight guard, minimal tool loop, truncation, folding, pressure ladder, and last-resort compaction exist. It is executed by a **headless runner** in the core (`TI-10`) against a disposable working copy, with an experiment-only auto-approve mode that is not a product feature. Dry-run the harness and metrics on the mock endpoint (`TI-1`) first. **Arm R runs early:** it needs only the tool loop and the harness, so the pilot (task filtering, cost per run) starts in Sprints 5–6, before truncation and folding exist. Model time, not development time, is the critical path to the gate.
 
-**Model.** One model for the gate: **Tiel Coder 35B-A3B**, served by the PO through Polystrata (64k normally, 128k available; about 60 tokens/s generation and 1,200 tokens/s prefill as measured by the PO). Other models run later in the reference-model matrix (`TI-8`), not here (D-027).
+**Model.** One model for the gate: **Qwen4 35B-A3B** (`qwen4-35b-a3b-ud-q3_k_xl`, reasoning level high; Tiel Coder 35B-A3B until D-047), served by the PO through Polystrata (64k normally, 128k available; about 60 tokens/s generation and 1,200 tokens/s prefill as measured by the PO). Other models run later in the reference-model matrix (`TI-8`), not here (D-027).
 
 **Arms.** Model, prompts, tool set and schemas, sampling settings, and run caps are identical in every arm; only the window and context handling differ. Every arm keeps the preflight guard, so no arm ever sends an over-limit request. **Shared by every arm** (tool behavior, not context handling): tool-level result limits (`read_file`'s line cap in `TL-2`, capped results with handles in `TL-4`) and ingestion caps (`CX-5`(a)); every real agent caps tool output, so a baseline without them would be a strawman.
 
@@ -919,7 +919,7 @@ All decisions are recorded in [`docs/DECISIONS.md`](DECISIONS.md), the single de
 3. **Initial supported languages** for syntax highlighting and `outline_file` (proposed: Rust, TypeScript/JavaScript, Python, JSON/TOML/YAML/Markdown).
 4. ~~Orchestrator editing~~ — moot while orchestration is deferred (D-019).
 5. **Application name** and branding.
-6. **EXP-1 specifics (§6.10)** — *approach resolved (D-027):* one model (Tiel Coder 35B-A3B); W1 starts by measuring Catalysta's own repository against the size rule; W2 app prompts and hidden acceptance suites are written and frozen before the pilot. Still to be done (work, not decisions): choosing the W1 tasks and the W2 apps, and sizing the run count from the pilot's measured cost.
+6. **EXP-1 specifics (§6.10)** — *approach resolved (D-027):* one model (Qwen4 35B-A3B since D-047; Tiel Coder 35B-A3B before); W1 starts by measuring Catalysta's own repository against the size rule; W2 app prompts and hidden acceptance suites are written and frozen before the pilot. Still to be done (work, not decisions): choosing the W1 tasks and the W2 apps, and sizing the run count from the pilot's measured cost.
 7. ~~Gate scope~~ — *Resolved (D-026):* only project memory is gated; everything else proceeds.
 8. ~~Git~~ — *Resolved (D-027):* system `git` CLI; no mutating Git tools for the model in the MVP.
 9. ~~Project memory~~ — *Resolved (D-027):* SQLite only, Markdown/JSON export SHOULD; the six types stand; `ask_user` stays.

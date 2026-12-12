@@ -145,7 +145,7 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 ## Dependencies on the PO
 
 - ~~Answers to S6-Q1–Q12.~~ Approved as recommended 2026-12-12 (D-046).
-- The Polystrata server (`tiel-coder-35b-a3b-ud-q3_k_xl`, 131,072 tokens) available for about 15 hours of pilot runs, preferably overnight, and for the 32k smoke of Arms A, B, D.
+- The Polystrata server (`qwen4-35b-a3b-ud-q3_k_xl`, 131,072 tokens, reasoning level high; D-047) available for about 15 hours of pilot runs, preferably overnight, and for the 32k smoke of Arms A, B, D.
 - Review of the pilot results and the freeze before the first scored run (Sprint 7).
 
 ## Risks
