@@ -282,9 +282,16 @@ mod tests {
     }
 
     /// Exercises the real OS store. Skipped where no credential service is
-    /// available (for example some CI runners).
+    /// available (for example some CI runners), and on platforms other than
+    /// Windows: `keyring` is built with only its `windows-native` backend, so
+    /// elsewhere it falls back to an in-memory mock where a write succeeds but
+    /// a new entry reads back empty.
     #[test]
     fn keyring_store_round_trips_when_available() {
+        if !cfg!(windows) {
+            eprintln!("skipping: keyring has no native backend on this platform");
+            return;
+        }
         let store = KeyringCredentialStore;
         let reference = format!(
             "{KEYRING_REFERENCE_PREFIX}catalysta-test-{}",
