@@ -4,6 +4,12 @@
 //! between them, and the full text goes to the [`BlobStore`] under a handle.
 //! The cap is `min(8k tokens, 10% of InputBudget)`. Every EXP-1 arm shares it:
 //! it is tool behavior, not context handling (spec §6.10, D-041).
+//!
+//! Capping stays cheap however large the output (`run_command` keeps up to
+//! 16 MiB per stream): the head and tail are searched for only within a
+//! window of [`WINDOW_BYTES_PER_TOKEN`] bytes per token at each end, and
+//! output over [`EXACT_COUNT_BYTES`] has its total token count estimated from
+//! samples instead of tokenizing all of it; the marker then says "about".
 
 use anyhow::Result;
 
@@ -17,6 +23,20 @@ pub const MAX_CAP_TOKENS: u32 = 8_000;
 pub const MIN_CAP_TOKENS: u32 = 256;
 /// Tokens kept free for the elision marker.
 const MARKER_TOKENS: u32 = 80;
+/// The head and tail are searched for within this many bytes per token of
+/// their share of the cap, at the start and the end of the output. Text
+/// averages about 4 bytes per token, so the window holds the share several
+/// times over; text with longer tokens shows fewer tokens, never more.
+pub const WINDOW_BYTES_PER_TOKEN: usize = 16;
+/// Output up to this size has its tokens counted exactly; larger output is
+/// estimated from samples at both ends.
+pub const EXACT_COUNT_BYTES: usize = 1024 * 1024;
+/// The size of each sample used to estimate a large output's token count.
+const SAMPLE_BYTES: usize = 128 * 1024;
+/// Large text is counted in pieces of about this size: the tokenizer's cost
+/// grows with the square of an unbroken run (a long run of spaces is one
+/// piece to it; K-029), so pieces keep the count linear.
+const COUNT_CHUNK_BYTES: usize = 1024;
 
 /// The cap for one tool result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +61,11 @@ pub fn apply(
     cap: IngestionCap,
     blobs: &dyn BlobStore,
 ) -> Result<ToolResult> {
-    let total = text_tokens(&result.content);
+    // Every token covers at least one byte, so short output is within the cap.
+    if result.content.len() <= cap.max_tokens as usize {
+        return Ok(result);
+    }
+    let (total, approximate) = count_tokens(&result.content);
     if total <= cap.max_tokens {
         return Ok(result);
     }
@@ -51,8 +75,9 @@ pub fn apply(
     let rest = &result.content[head.len()..];
     let tail = suffix_within(rest, keep - text_tokens(head));
     let shown = text_tokens(head) + text_tokens(tail);
+    let about = if approximate { "about " } else { "" };
     let marker = format!(
-        "\n[elided: tool output, {label}, {} of {} tokens not shown, handle={handle}; \
+        "\n[elided: tool output, {label}, {about}{} of {about}{} tokens not shown, handle={handle}; \
          narrow the request (a line range, a more specific pattern, less output) to see the rest]\n",
         group(total.saturating_sub(shown)),
         group(total)
@@ -61,6 +86,58 @@ pub fn apply(
     result.truncated = true;
     result.handle = Some(handle);
     Ok(result)
+}
+
+/// The token count of `text` and whether it is an estimate. Text over
+/// [`EXACT_COUNT_BYTES`] is estimated from its first and last
+/// [`SAMPLE_BYTES`]; if that estimate is implausibly small (fewer tokens than
+/// a cap could hold), the whole text is counted piece by piece instead.
+fn count_tokens(text: &str) -> (u32, bool) {
+    if text.len() <= EXACT_COUNT_BYTES {
+        return (text_tokens(text), false);
+    }
+    let head = &text[..floor_boundary(text, SAMPLE_BYTES)];
+    let tail = &text[ceil_boundary(text, text.len() - SAMPLE_BYTES)..];
+    let sampled = chunked_tokens(head).saturating_add(chunked_tokens(tail));
+    let estimate = (f64::from(sampled) * text.len() as f64 / (head.len() + tail.len()) as f64)
+        .min(f64::from(u32::MAX)) as u32;
+    if estimate <= MAX_CAP_TOKENS {
+        (chunked_tokens(text), true)
+    } else {
+        (estimate, true)
+    }
+}
+
+/// `text`'s tokens counted in pieces of [`COUNT_CHUNK_BYTES`]; within a
+/// fraction of a percent of the exact count for ordinary text.
+fn chunked_tokens(text: &str) -> u32 {
+    let mut total = 0u32;
+    let mut start = 0;
+    while start < text.len() {
+        let end =
+            floor_boundary(text, start + COUNT_CHUNK_BYTES).max(ceil_boundary(text, start + 1));
+        total = total.saturating_add(text_tokens(&text[start..end]));
+        start = end;
+    }
+    total
+}
+
+/// The largest char boundary of `text` at or below `at`.
+fn floor_boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+/// The smallest char boundary of `text` at or above `at`.
+fn ceil_boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at += 1;
+    }
+    at
 }
 
 /// The longest prefix of `text` within `max_tokens`, cut at a line end when
@@ -87,8 +164,17 @@ fn suffix_within(text: &str, max_tokens: u32) -> &str {
 
 /// The largest byte length on a char boundary such that the prefix (or, with
 /// `from_end`, the suffix) of `text` of that length is within `max_tokens`,
-/// by binary search over the char boundaries.
+/// by binary search over the char boundaries of a window of
+/// [`WINDOW_BYTES_PER_TOKEN`] bytes per token at that end.
 fn longest_fit(text: &str, max_tokens: u32, from_end: bool) -> usize {
+    let window = (max_tokens as usize).saturating_mul(WINDOW_BYTES_PER_TOKEN);
+    let text = if window >= text.len() {
+        text
+    } else if from_end {
+        &text[ceil_boundary(text, text.len() - window)..]
+    } else {
+        &text[..floor_boundary(text, window)]
+    };
     let mut lengths: Vec<usize> = text
         .char_indices()
         .map(|(i, _)| if from_end { text.len() - i } else { i })
@@ -215,6 +301,69 @@ mod tests {
         .unwrap();
         assert!(!capped.ok);
         assert!(capped.truncated);
+    }
+
+    #[test]
+    fn huge_output_is_capped_quickly_with_an_estimated_total() {
+        let store = MemoryLedgerStore::default();
+        let full = big_output(150_000);
+        assert!(full.len() > 8 * 1024 * 1024);
+        let cap = IngestionCap { max_tokens: 8_000 };
+        let started = std::time::Instant::now();
+        let capped = apply(ToolResult::ok(full.clone()), "run_command x", cap, &store).unwrap();
+        // About 1.3 s in a debug build here; 38 s before the search was windowed.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(text_tokens(&capped.content) <= cap.max_tokens);
+        assert!(capped.content.starts_with("line 0:"));
+        assert!(capped
+            .content
+            .trim_end()
+            .ends_with(&(149_999 * 7).to_string()));
+        let marker = capped
+            .content
+            .lines()
+            .find(|l| l.starts_with("[elided"))
+            .unwrap();
+        assert!(marker.contains("tokens not shown"), "{marker}");
+        // The estimate is close to the true count.
+        let exact = f64::from(text_tokens(&full));
+        let estimated: f64 = marker
+            .split("of about ")
+            .nth(1)
+            .and_then(|rest| rest.split(' ').next())
+            .map(|n| n.replace(',', "").parse().unwrap())
+            .unwrap();
+        assert!(
+            (estimated / exact - 1.0).abs() < 0.05,
+            "{estimated} vs {exact}"
+        );
+        assert_eq!(
+            store
+                .get_blob(capped.handle.as_ref().unwrap())
+                .unwrap()
+                .unwrap(),
+            full
+        );
+    }
+
+    #[test]
+    fn whitespace_heavy_output_is_still_counted_and_capped() {
+        // Long runs of spaces make few, long tokens: the window shows fewer
+        // tokens, and the sampled estimate falls back to counting the whole
+        // text piece by piece. (A large cap's window of spaces is still slow
+        // to tokenize, K-029, so this uses a small cap.)
+        let store = MemoryLedgerStore::default();
+        let full = format!("start{}end\n", " ".repeat(2 * 1024 * 1024));
+        let cap = IngestionCap { max_tokens: 300 };
+        let capped = apply(ToolResult::ok(full), "read_file pad.txt", cap, &store).unwrap();
+        assert!(text_tokens(&capped.content) <= cap.max_tokens);
+        assert!(capped.content.starts_with("start"));
+        assert!(capped.content.trim_end().ends_with("end"));
+        assert!(capped.content.contains("of about "), "{}", capped.content);
     }
 
     #[test]
