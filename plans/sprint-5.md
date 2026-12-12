@@ -4,7 +4,7 @@
 |---|---|
 | Branch | `sprint/sprint-5` |
 | Sprint | 5 |
-| State | **Implemented 2026-12-11 on `sprint/sprint-5`; all tasks done.** The PO reviewed and pushed the branch; commits after `513a14c` (the live-smoke fixes and these notes) are local and wait for the PO's review. The PO authorized Sprint 5 and approved S5-Q1–Q10 as recommended (D-041). Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-5`; nothing is pushed until the PO approves |
+| State | **Implemented 2026-12-11 on `sprint/sprint-5`; all tasks done.** The branch is pushed through `b2ec22f` (PR 6, including the Codex review fixes); the Sprint 5 review fixes after it are local and wait for the PO's review. The PO authorized Sprint 5 and approved S5-Q1–Q10 as recommended (D-041). Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-5`; nothing is pushed until the PO approves |
 | Sprint Goal | A headless agent can work on a repository through confined, capped, cancellable tools in a loop that runs every model request through the Sprint 4 pipeline (ledger, queue, preflight guard); an experiment runner can execute EXP-1 Arm R end to end against the mock; and the EXP-1 subjects are authored, so the Arm R pilot (PB-054) can start on the model server at the beginning of Sprint 6 |
 | Selected PBIs | PB-015 (tool registry, built-in tools, confinement, caps, 13), PB-024 (headless tool loop with autonomy limits, 8), PB-043 (EXP-1 headless harness, 8), PB-055 (EXP-1 subjects, 5): **34 points**, against observed velocity of 29 (S2), 34 (S3), and 29 planned for S4 (plus about a sprint's worth of PO-requested additions, D-031–D-040) |
 | Traceability | `MASTER-SPEC.md` TL-1, TL-2, TL-4, TL-5, TL-6, CX-5(a), CX-5b, PI-6, PM-7, ARCH-3, ARCH-7, GIT-5, GIT-6, TI-1, TI-10, §6.10 (EXP-1 W1/W2, Arm R, metrics M1–M13); D-022, D-026, D-027 |
@@ -140,7 +140,7 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 | R-033 | Path canonicalization on Windows misses an escape vector (8.3 names, junctions, `\\?\`) | Per-vector tests; canonicalize the nearest existing parent for new files; fail closed on any resolution error |
 | R-034 | Tiel Coder's tool-call output is malformed often enough to dominate runs | Malformed calls go back to the model as errors and are counted (M9); the S5-16 smoke shows the rate early, before the pilot |
 | R-035 | Catalysta's repository does not meet the W1 rule (≥ 96k tokens) or has too few qualifying tasks | Measure first (S5-14); fall back to an open-licensed Rust or TypeScript repository with a Windows-runnable suite, recorded in the subject notes |
-| R-036 | Hidden suites leak into the agent's view | Working copies built without `experiments/` (S5-12 test); suites copied in only after the run ends |
+| R-036 | Hidden suites leak into the agent's view | Working copies built without `experiments/` (S5-12 test); suites copied in only after the run ends. Not enough on its own: `run_command` can read outside the copy, which names the source repository's path (K-028). Copies are now deleted on every exit path and tool calls that mention hidden material are flagged for review; isolating runs is decided before PB-054 |
 | R-037 | 34 points is at the top of observed velocity, and Sprint 4 also absorbed many PO requests | Order puts the loop and Arm R dry run first; PB-055's W2 suites are the first thing to move to Sprint 6 if needed, since the pilot (S6) is what freezes them |
 
 ## Added during the sprint (2026-12-11)
@@ -155,6 +155,13 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 | `run_command` reports the last native program's exit code under PowerShell; the EXP-1 system prompt names the shell | Found in the live smoke: wrong exit codes and bash idioms | K-027 |
 | The plan's endpoint takes a `reasoning_level`; run profiles set thinking and reasoning levels explicitly (`eb78c4d`) | The PO's model has reasoning levels; detection would have left the first steps without `reasoning_effort` | D-043 |
 | The harness records each block's seed but does not send it to the server | `ChatOptions` has no seed yet; sampling is otherwise identical across arms | D-043, K-024 |
+| Fallback completion estimates count tool-call payloads (`7d04b3f`) | A tool-only reply with a whole file in `write_file` was recorded as 0 completion tokens when the server reported no usage | Codex review, PR 6 |
+| `edit_file` and `write_file` keep a file's Unix permissions (`1ce5be1`) | The atomic replace dropped executable bits | Codex review, PR 6 |
+| M2 counts server overflows from `ProviderError::ContextOverflow` (`5e7a7f0`) | Matching one message fragment missed other servers' wording | Codex review, PR 6 |
+| The wall-clock limit also stops a model request in flight (`84408dd`) | The deadline was checked only between steps | Codex review, PR 6 |
+| `run_command` kills the whole process group on Unix (`b2ec22f`) | Descendants holding the pipes kept a call blocked past its deadline | Codex review, PR 6 |
+| Copies are deleted on every exit path; tool calls that mention hidden material are flagged (`6c103fb`) | `run_command` could reach the hidden suites through the source repository's path, or a failed run's copy | Sprint 5 review, K-028 |
+| The ingestion cap searches only a window at each end and estimates the total of output over 1 MiB (`532403a`) | Capping an 8.7 MB output took 38 s in a debug build; the tokenizer's quadratic cost on long runs is K-029 | Sprint 5 review |
 
 ## Live Arm R smoke (S5-16, 2026-12-11)
 
