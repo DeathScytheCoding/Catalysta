@@ -306,7 +306,8 @@ export type LedgerItemKind =
   | 'system'
   | 'tool_call'
   | 'tool_result'
-  | 'usage_report';
+  | 'usage_report'
+  | 'summary';
 
 /** One immutable item of a conversation's ledger. */
 export interface LedgerItem {

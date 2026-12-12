@@ -1,33 +1,49 @@
-//! The working-context view (`CX-1`, `CX-2`, `CX-9`, `PR-7`).
+//! The working-context view (`CX-1`, `CX-2`, `CX-5b`, `CX-7`, `CX-9`, `PR-7`).
 //!
 //! The view is computed, never stored: every ledger item gets a state from its
-//! kind, then the conversation's context operations are applied in order. Only
-//! `live` and `pinned` items are sent.
+//! kind, then the conversation's context operations are applied in order.
+//! `live` and `pinned` items are sent as they are, `truncated` items as a stub,
+//! and summary items in place of the items they replaced.
 //!
-//! * User messages and system items are **pinned** (`CX-9`). A drop never removes
-//!   a pinned item, and only those kinds can be pinned (`PI-7`).
+//! * User messages and system items are **pinned** (`CX-9`). No operation
+//!   removes, truncates, or compacts a pinned item, and only those kinds can be
+//!   pinned (`PI-7`).
 //! * Usage reports are never sent.
-//! * Reasoning is dropped by a recorded operation once its turn completes
+//! * Reasoning is dropped by a recorded operation once its step completes
 //!   (`PR-7`); see [`super::pipeline`].
-//! * Tool calls and results (from the agent loop, PB-024) are live. They are
-//!   sent as an assistant message's `tool_calls` and `role: "tool"` messages;
-//!   a call without a recorded result, or a result without its call, is left
-//!   out so a request never carries an unpaired call.
+//! * Tool calls and results (from the agent loop, PB-024) are sent as an
+//!   assistant message's `tool_calls` and `role: "tool"` messages; a call
+//!   without a recorded result, or a result without its call, is left out so a
+//!   request never carries an unpaired call. A truncated result stays a tool
+//!   message whose content is the stub; a truncated call keeps its id and name
+//!   and elides only its long argument values, so pairs survive truncation.
+//! * A summary item (`compact`, `CX-7`) is placed where the first item it
+//!   replaced was, and sent as a user message: chat templates such as Qwen's
+//!   refuse a system message after the first.
+
+use std::borrow::Cow;
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{estimate, ContextOperation, ItemKind, LedgerItem, OperationKind};
+use super::{estimate, handle_for, ContextOperation, ItemKind, LedgerItem, OperationKind};
 use crate::conversation::models::{Role, ToolCall};
 use crate::conversation::Message;
 
-/// An item's state in the view (`CX-2`). Truncated and folded arrive with
-/// PB-020 and PB-021.
+/// Argument strings longer than this are elided in a truncated tool call.
+pub const ELIDED_ARGUMENT_CHARS: usize = 200;
+
+/// An item's state in the view (`CX-2`). Folded arrives with PB-021.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemState {
     Live,
     Pinned,
     Dropped,
+    /// Sent as a `CX-5b` stub; the original is in the ledger behind a handle.
+    Truncated,
+    /// Replaced by a summary item (`CX-7`).
+    Compacted,
 }
 
 /// A ledger item with its view state.
@@ -35,6 +51,8 @@ pub enum ItemState {
 pub struct ViewItem {
     pub item: LedgerItem,
     pub state: ItemState,
+    /// What is sent instead of the content while the item is truncated.
+    pub stub: Option<String>,
 }
 
 fn default_state(kind: ItemKind) -> ItemState {
@@ -44,54 +62,229 @@ fn default_state(kind: ItemKind) -> ItemState {
         ItemKind::AssistantMessage
         | ItemKind::Reasoning
         | ItemKind::ToolCall
-        | ItemKind::ToolResult => ItemState::Live,
+        | ItemKind::ToolResult
+        | ItemKind::Summary => ItemState::Live,
+    }
+}
+
+fn next_state(kind: OperationKind, item: &LedgerItem, state: ItemState) -> ItemState {
+    match (kind, state) {
+        (_, ItemState::Pinned) => ItemState::Pinned,
+        (OperationKind::Pin, state) => {
+            if matches!(item.kind, ItemKind::UserMessage | ItemKind::System) {
+                ItemState::Pinned
+            } else {
+                state
+            }
+        }
+        (OperationKind::Drop, _) => ItemState::Dropped,
+        // Only what is shown can be truncated; a stub of nothing is nothing.
+        (OperationKind::Truncate, ItemState::Live) => ItemState::Truncated,
+        (OperationKind::Truncate, state) => state,
+        (OperationKind::Restore, ItemState::Truncated) => ItemState::Live,
+        (OperationKind::Restore, state) => state,
+        (OperationKind::Compact, ItemState::Live | ItemState::Truncated) => ItemState::Compacted,
+        (OperationKind::Compact, state) => state,
     }
 }
 
 /// Compute the view of `items` after applying `operations` in order.
 pub fn compute(items: &[LedgerItem], operations: &[ContextOperation]) -> Vec<ViewItem> {
-    let mut view: Vec<ViewItem> = items
+    let index: HashMap<&str, usize> = items
         .iter()
-        .map(|item| ViewItem {
-            state: default_state(item.kind),
-            item: item.clone(),
-        })
+        .enumerate()
+        .map(|(i, item)| (item.id.as_str(), i))
         .collect();
+    let mut states: Vec<ItemState> = items.iter().map(|i| default_state(i.kind)).collect();
     for operation in operations {
-        for entry in view
-            .iter_mut()
-            .filter(|entry| operation.item_ids.contains(&entry.item.id))
-        {
-            entry.state = match (operation.kind, entry.state) {
-                (_, ItemState::Pinned) => ItemState::Pinned,
-                (OperationKind::Drop, _) => ItemState::Dropped,
-                (OperationKind::Pin, state) => {
-                    if matches!(entry.item.kind, ItemKind::UserMessage | ItemKind::System) {
-                        ItemState::Pinned
-                    } else {
-                        state
-                    }
-                }
-            };
+        for id in &operation.item_ids {
+            if let Some(&i) = index.get(id.as_str()) {
+                states[i] = next_state(operation.kind, &items[i], states[i]);
+            }
+        }
+    }
+
+    let calls = calls_by_id(items);
+    let mut view: Vec<ViewItem> = Vec::with_capacity(items.len());
+    // Summaries go where the first item they replaced was.
+    let mut summaries_at: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (i, item) in items.iter().enumerate() {
+        if item.kind == ItemKind::Summary {
+            let anchor = item
+                .refs
+                .iter()
+                .filter_map(|id| index.get(id.as_str()).copied())
+                .min()
+                .unwrap_or(i);
+            summaries_at.entry(anchor).or_default().push(i);
+        }
+    }
+    let push = |view: &mut Vec<ViewItem>, i: usize| {
+        let item = &items[i];
+        let state = states[i];
+        let stub = (state == ItemState::Truncated).then(|| stub(item, &calls));
+        view.push(ViewItem {
+            item: item.clone(),
+            state,
+            stub,
+        });
+    };
+    for (i, item) in items.iter().enumerate() {
+        if let Some(summaries) = summaries_at.get(&i) {
+            for &s in summaries {
+                push(&mut view, s);
+            }
+        }
+        if item.kind != ItemKind::Summary {
+            push(&mut view, i);
         }
     }
     view
 }
 
-/// The items that are sent, in ledger order.
-pub fn sent_items(view: &[ViewItem]) -> Vec<&LedgerItem> {
+/// Each tool call in the ledger by id: (tool name, arguments).
+fn calls_by_id(items: &[LedgerItem]) -> HashMap<String, ToolCall> {
+    items
+        .iter()
+        .filter(|i| i.kind == ItemKind::ToolCall)
+        .flat_map(|i| serde_json::from_str::<Vec<ToolCall>>(&i.content).unwrap_or_default())
+        .map(|c| (c.id.clone(), c))
+        .collect()
+}
+
+/// `4812` → `4,812`.
+fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// What a tool call was about, for a stub: its `path`, else a short `command`.
+fn call_subject(call: &ToolCall) -> Option<String> {
+    let args = &call.arguments;
+    if let Some(path) = args.get("path").and_then(|v| v.as_str()) {
+        return Some(path.to_string());
+    }
+    args.get("command").and_then(|v| v.as_str()).map(|c| {
+        let short: String = c.chars().take(60).collect();
+        if short.len() < c.len() {
+            format!("{short}…")
+        } else {
+            short
+        }
+    })
+}
+
+/// The `CX-5b` stub for a truncated item.
+pub fn stub(item: &LedgerItem, calls: &HashMap<String, ToolCall>) -> String {
+    let handle = handle_for(&item.id);
+    let tokens = thousands(item.token_estimate);
+    match item.kind {
+        ItemKind::ToolCall => elided_calls(item, &handle),
+        ItemKind::ToolResult => {
+            let call = item.refs.first().and_then(|id| calls.get(id));
+            let tool = item
+                .refs
+                .get(1)
+                .cloned()
+                .or_else(|| call.map(|c| c.function_name.clone()))
+                .unwrap_or_else(|| "tool result".to_string());
+            match call.and_then(call_subject) {
+                Some(subject) => format!(
+                    "[elided: {tool}, {subject}, {tokens} tokens, handle={handle}; use context_recall]"
+                ),
+                None => {
+                    format!("[elided: {tool}, {tokens} tokens, handle={handle}; use context_recall]")
+                }
+            }
+        }
+        other => format!(
+            "[elided: {}, {tokens} tokens, handle={handle}; use context_recall]",
+            other.as_str().replace('_', " ")
+        ),
+    }
+}
+
+/// A truncated tool-call item: the same calls with long string arguments
+/// replaced by a stub, as JSON (the item's content format).
+fn elided_calls(item: &LedgerItem, handle: &str) -> String {
+    let mut calls: Vec<ToolCall> = serde_json::from_str(&item.content).unwrap_or_default();
+    for call in &mut calls {
+        elide_long_strings(&mut call.arguments, handle);
+    }
+    serde_json::to_string(&calls).unwrap_or_else(|_| item.content.clone())
+}
+
+fn elide_long_strings(value: &mut serde_json::Value, handle: &str) {
+    match value {
+        serde_json::Value::String(text) if text.chars().count() > ELIDED_ARGUMENT_CHARS => {
+            let tokens = thousands(estimate::text_tokens(text));
+            *text = format!("[elided: {tokens} tokens, handle={handle}; use context_recall]");
+        }
+        serde_json::Value::Array(items) => {
+            items.iter_mut().for_each(|v| elide_long_strings(v, handle))
+        }
+        serde_json::Value::Object(map) => {
+            map.values_mut().for_each(|v| elide_long_strings(v, handle))
+        }
+        _ => {}
+    }
+}
+
+/// An item as it is sent: the ledger item, and its content and raw estimate
+/// as shown (the stub, for a truncated item).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentItem<'a> {
+    pub item: &'a LedgerItem,
+    pub content: Cow<'a, str>,
+    pub token_estimate: u32,
+}
+
+impl std::ops::Deref for SentItem<'_> {
+    type Target = LedgerItem;
+    fn deref(&self) -> &LedgerItem {
+        self.item
+    }
+}
+
+/// The items that are sent, in view order.
+pub fn sent_items(view: &[ViewItem]) -> Vec<SentItem<'_>> {
     view.iter()
-        .filter(|entry| matches!(entry.state, ItemState::Live | ItemState::Pinned))
-        .map(|entry| &entry.item)
-        .filter(|item| {
+        .filter(|entry| {
             matches!(
-                item.kind,
+                entry.state,
+                ItemState::Live | ItemState::Pinned | ItemState::Truncated
+            )
+        })
+        .filter(|entry| {
+            matches!(
+                entry.item.kind,
                 ItemKind::UserMessage
                     | ItemKind::AssistantMessage
                     | ItemKind::System
                     | ItemKind::ToolCall
                     | ItemKind::ToolResult
+                    | ItemKind::Summary
             )
+        })
+        .map(|entry| match &entry.stub {
+            Some(stub) => SentItem {
+                item: &entry.item,
+                content: Cow::Borrowed(stub.as_str()),
+                // What is sent is estimated, never the smaller of the two.
+                token_estimate: estimate::item_tokens(stub),
+            },
+            None => SentItem {
+                item: &entry.item,
+                content: Cow::Borrowed(entry.item.content.as_str()),
+                token_estimate: entry.item.token_estimate,
+            },
         })
         .collect()
 }
@@ -101,18 +294,21 @@ pub fn sent_items(view: &[ViewItem]) -> Vec<&LedgerItem> {
 /// A tool-call item joins the assistant message of the same run before it
 /// (or becomes an assistant message with no text); a tool-result item becomes
 /// a tool message answering the call named by its first ref. Calls and results
-/// that are not paired are dropped.
-pub fn to_messages(items: &[&LedgerItem]) -> Vec<Message> {
+/// that are not paired are dropped. A summary is a user message.
+pub fn to_messages(items: &[SentItem<'_>]) -> Vec<Message> {
     let mut messages: Vec<(Message, &str)> = Vec::new();
     for item in items {
+        let content = item.content.as_ref();
         match item.kind {
-            ItemKind::UserMessage => messages.push((Message::user(&item.content), &item.run_id)),
-            ItemKind::System => messages.push((Message::system(&item.content), &item.run_id)),
+            ItemKind::UserMessage | ItemKind::Summary => {
+                messages.push((Message::user(content), &item.item.run_id))
+            }
+            ItemKind::System => messages.push((Message::system(content), &item.item.run_id)),
             ItemKind::AssistantMessage => {
-                messages.push((Message::assistant(&item.content), &item.run_id))
+                messages.push((Message::assistant(content), &item.item.run_id))
             }
             ItemKind::ToolCall => {
-                let calls: Vec<ToolCall> = serde_json::from_str(&item.content).unwrap_or_default();
+                let calls: Vec<ToolCall> = serde_json::from_str(content).unwrap_or_default();
                 match messages.last_mut() {
                     Some((last, run)) if last.role == Role::Assistant && *run == item.run_id => {
                         last.tool_calls.extend(calls)
@@ -120,13 +316,13 @@ pub fn to_messages(items: &[&LedgerItem]) -> Vec<Message> {
                     _ => {
                         let mut message = Message::assistant("");
                         message.tool_calls = calls;
-                        messages.push((message, &item.run_id));
+                        messages.push((message, &item.item.run_id));
                     }
                 }
             }
             ItemKind::ToolResult => {
                 if let Some(call_id) = item.refs.first() {
-                    messages.push((Message::tool(call_id, &item.content), &item.run_id));
+                    messages.push((Message::tool(call_id, content), &item.item.run_id));
                 }
             }
             ItemKind::Reasoning | ItemKind::UsageReport => {}
@@ -159,7 +355,7 @@ fn pair_tool_messages(messages: &mut Vec<Message>) {
 }
 
 /// Raw token estimate of the sent items as one request.
-pub fn raw_estimate(items: &[&LedgerItem]) -> u32 {
+pub fn raw_estimate(items: &[SentItem<'_>]) -> u32 {
     estimate::request_tokens(items.iter().map(|item| item.token_estimate))
 }
 
@@ -326,10 +522,257 @@ mod tests {
     #[test]
     fn raw_estimate_sums_items_plus_priming() {
         let items = [item(1, ItemKind::UserMessage, "hello world")];
-        let sent: Vec<&LedgerItem> = items.iter().collect();
+        let view = compute(&items, &[]);
+        let sent = sent_items(&view);
         assert_eq!(
             raw_estimate(&sent),
             estimate::item_tokens("hello world") + estimate::REQUEST_OVERHEAD
         );
+    }
+    fn agent_session(steps: usize) -> Vec<LedgerItem> {
+        // system, user prompt, then steps of: assistant + tool call, results.
+        let mut items = vec![
+            tool_item("r0", ItemKind::System, "be careful", &[]),
+            tool_item("r0", ItemKind::UserMessage, "do the task", &[]),
+        ];
+        for step in 0..steps {
+            let run = format!("r{}", step + 1);
+            let a = format!("c{step}a");
+            let b = format!("c{step}b");
+            items.push(tool_item(&run, ItemKind::AssistantMessage, "working", &[]));
+            items.push(tool_item(
+                &run,
+                ItemKind::ToolCall,
+                &calls(&[&a, &b]),
+                &[&a, &b],
+            ));
+            let next = format!("r{}", step + 2);
+            items.push(tool_item(
+                &next,
+                ItemKind::ToolResult,
+                &"file text ".repeat(50 + step),
+                &[&a, "read_file"],
+            ));
+            items.push(tool_item(
+                &next,
+                ItemKind::ToolResult,
+                &"more ".repeat(10),
+                &[&b, "read_file"],
+            ));
+        }
+        items
+    }
+
+    fn assert_paired(messages: &[Message]) {
+        let mut called = std::collections::HashSet::new();
+        for m in messages {
+            for c in &m.tool_calls {
+                called.insert(c.id.clone());
+            }
+            if let Some(id) = &m.tool_call_id {
+                assert!(
+                    called.contains(id),
+                    "result {id} before or without its call"
+                );
+            }
+        }
+        let answered: std::collections::HashSet<_> = messages
+            .iter()
+            .filter_map(|m| m.tool_call_id.clone())
+            .collect();
+        for m in messages {
+            for c in &m.tool_calls {
+                assert!(answered.contains(&c.id), "call {} unanswered", c.id);
+            }
+        }
+    }
+
+    #[test]
+    fn random_operation_sequences_keep_the_ledger_pinned_items_and_pairs() {
+        // AC-CX-3 (ledger unchanged), AC-CX-4 (pinned in every request), and
+        // well-formed requests, over many random sequences of operations.
+        use rand::{Rng, SeedableRng};
+        let kinds = [
+            OperationKind::Drop,
+            OperationKind::Pin,
+            OperationKind::Truncate,
+            OperationKind::Restore,
+            OperationKind::Compact,
+        ];
+        for seed in 0..300u64 {
+            let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+            let items = agent_session(rng.gen_range(1..8));
+            let hashes: Vec<String> = items.iter().map(|i| i.content_hash.clone()).collect();
+            let operations: Vec<ContextOperation> = (0..rng.gen_range(0..12))
+                .map(|_| {
+                    let chosen: Vec<&LedgerItem> =
+                        items.iter().filter(|_| rng.gen_bool(0.3)).collect();
+                    op(kinds[rng.gen_range(0..kinds.len())], &chosen)
+                })
+                .collect();
+            let view = compute(&items, &operations);
+            assert_eq!(view.len(), items.len());
+            for entry in &view {
+                assert_eq!(
+                    entry.item.content_hash,
+                    content_hash(entry.item.kind, &entry.item.content),
+                    "the view never changes item content"
+                );
+            }
+            let after: Vec<String> = items.iter().map(|i| i.content_hash.clone()).collect();
+            assert_eq!(hashes, after);
+            let sent = sent_items(&view);
+            for pinned in items
+                .iter()
+                .filter(|i| matches!(i.kind, ItemKind::System | ItemKind::UserMessage))
+            {
+                let s = sent
+                    .iter()
+                    .find(|s| s.id == pinned.id)
+                    .expect("pinned sent");
+                assert_eq!(s.content, pinned.content, "pinned items are never stubbed");
+            }
+            assert_paired(&to_messages(&sent));
+            for entry in view.iter().filter(|e| e.state == ItemState::Truncated) {
+                let stub = entry.stub.as_ref().unwrap();
+                // A call with no long argument has nothing to elide.
+                if entry.item.kind == ItemKind::ToolCall && *stub == entry.item.content {
+                    continue;
+                }
+                assert!(stub.contains(&handle_for(&entry.item.id)), "{stub}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_truncated_result_is_a_stub_still_paired_with_its_call() {
+        let items = agent_session(1);
+        let result = &items[4];
+        let view = compute(&items, &[op(OperationKind::Truncate, &[result])]);
+        assert_eq!(view[4].state, ItemState::Truncated);
+        let messages = to_messages(&sent_items(&view));
+        let tool = messages
+            .iter()
+            .find(|m| m.tool_call_id.as_deref() == Some("c0a"))
+            .unwrap();
+        let tokens = thousands(result.token_estimate);
+        assert_eq!(
+            tool.content,
+            format!(
+                "[elided: read_file, a, {tokens} tokens, handle={}; use context_recall]",
+                handle_for(&result.id)
+            )
+        );
+        assert_paired(&messages);
+    }
+
+    #[test]
+    fn a_stub_is_estimated_as_sent() {
+        let items = agent_session(1);
+        let view = compute(&items, &[op(OperationKind::Truncate, &[&items[4]])]);
+        let sent = sent_items(&view);
+        let stubbed = sent.iter().find(|s| s.id == items[4].id).unwrap();
+        assert_eq!(
+            stubbed.token_estimate,
+            estimate::item_tokens(&stubbed.content)
+        );
+        assert!(stubbed.token_estimate < items[4].token_estimate);
+    }
+
+    #[test]
+    fn a_truncated_call_keeps_ids_and_elides_only_long_arguments() {
+        let long = "x".repeat(ELIDED_ARGUMENT_CHARS + 1);
+        let call = ToolCall {
+            id: "w1".into(),
+            function_name: "write_file".into(),
+            arguments: serde_json::json!({"path": "big.rs", "content": long}),
+        };
+        let items = vec![
+            tool_item("r0", ItemKind::UserMessage, "go", &[]),
+            tool_item(
+                "r1",
+                ItemKind::ToolCall,
+                &serde_json::to_string(&vec![call]).unwrap(),
+                &["w1"],
+            ),
+            tool_item("r2", ItemKind::ToolResult, "wrote", &["w1", "write_file"]),
+        ];
+        let view = compute(&items, &[op(OperationKind::Truncate, &[&items[1]])]);
+        let messages = to_messages(&sent_items(&view));
+        let sent_call = &messages[1].tool_calls[0];
+        assert_eq!(sent_call.id, "w1");
+        assert_eq!(sent_call.function_name, "write_file");
+        assert_eq!(sent_call.arguments["path"], "big.rs");
+        let content = sent_call.arguments["content"].as_str().unwrap();
+        assert!(content.starts_with("[elided: ") && content.contains(&handle_for(&items[1].id)));
+        assert_paired(&messages);
+    }
+
+    #[test]
+    fn restore_shows_a_truncated_item_again_and_cannot_resurrect_dropped_ones() {
+        let items = agent_session(1);
+        let r = &items[4];
+        let view = compute(
+            &items,
+            &[
+                op(OperationKind::Truncate, &[r]),
+                op(OperationKind::Restore, &[r]),
+            ],
+        );
+        assert_eq!(view[4].state, ItemState::Live);
+        assert_eq!(view[4].stub, None);
+        let view = compute(
+            &items,
+            &[
+                op(OperationKind::Drop, &[r]),
+                op(OperationKind::Restore, &[r]),
+            ],
+        );
+        assert_eq!(view[4].state, ItemState::Dropped);
+    }
+
+    #[test]
+    fn a_summary_takes_the_place_of_the_items_it_replaced() {
+        let mut items = agent_session(3);
+        // Replace the first two steps (items 2..10), keep the last.
+        let replaced: Vec<String> = items[2..10].iter().map(|i| i.id.clone()).collect();
+        let mut summary = tool_item("r9", ItemKind::Summary, "[Summary] did steps 1-2", &[]);
+        summary.refs = replaced.clone();
+        items.push(summary.clone());
+        let replaced_items: Vec<&LedgerItem> = items[2..10].iter().collect();
+        let view = compute(&items, &[op(OperationKind::Compact, &replaced_items)]);
+        let sent = sent_items(&view);
+        let order: Vec<ItemKind> = sent.iter().map(|s| s.kind).collect();
+        assert_eq!(
+            &order[..4],
+            &[
+                ItemKind::System,
+                ItemKind::UserMessage,
+                ItemKind::Summary,
+                ItemKind::AssistantMessage
+            ]
+        );
+        assert!(sent.iter().all(|s| !replaced.contains(&s.id)));
+        let messages = to_messages(&sent);
+        assert_eq!(messages[2], Message::user("[Summary] did steps 1-2"));
+        assert_paired(&messages);
+    }
+
+    #[test]
+    fn compaction_never_removes_pinned_items() {
+        let items = agent_session(2);
+        let every: Vec<&LedgerItem> = items.iter().collect();
+        let view = compute(&items, &[op(OperationKind::Compact, &every)]);
+        assert_eq!(view[0].state, ItemState::Pinned);
+        assert_eq!(view[1].state, ItemState::Pinned);
+        assert!(view[2..].iter().all(|e| e.state == ItemState::Compacted));
+    }
+
+    #[test]
+    fn thousands_are_grouped() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(4812), "4,812");
+        assert_eq!(thousands(1_234_567), "1,234,567");
     }
 }
