@@ -34,7 +34,19 @@ pub struct Shell {
     pub args: Vec<String>,
     /// Text put before the command, for example to set the output encoding.
     pub prelude: String,
+    /// Text put after the command on its own line, for example to report the
+    /// right exit code.
+    pub postlude: String,
 }
+
+/// After a command, exit with the last native program's exit code if one ran,
+/// else 1 if the last statement failed. Windows PowerShell 5.1 otherwise
+/// reports failure for a program that succeeded but wrote to stderr through
+/// `2>&1` (cargo prints its progress to stderr), which would tell the agent a
+/// passing build failed.
+const POWERSHELL_POSTLUDE: &str =
+    "\nif ($null -ne $global:LASTEXITCODE) { exit $global:LASTEXITCODE } \
+    elseif (-not $?) { exit 1 } else { exit 0 }";
 
 impl Shell {
     /// `powershell -NoProfile -NonInteractive -Command`, writing UTF-8.
@@ -44,7 +56,10 @@ impl Shell {
             args: ["-NoProfile", "-NonInteractive", "-Command"]
                 .map(String::from)
                 .to_vec(),
-            prelude: "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ".to_string(),
+            prelude: "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+                      $global:LASTEXITCODE = $null; "
+                .to_string(),
+            postlude: POWERSHELL_POSTLUDE.to_string(),
         }
     }
 
@@ -54,6 +69,7 @@ impl Shell {
             program: "cmd".to_string(),
             args: ["/D", "/S", "/C"].map(String::from).to_vec(),
             prelude: String::new(),
+            postlude: String::new(),
         }
     }
 
@@ -63,6 +79,7 @@ impl Shell {
             program: "sh".to_string(),
             args: vec!["-c".to_string()],
             prelude: String::new(),
+            postlude: String::new(),
         }
     }
 
@@ -130,7 +147,10 @@ impl Tool for RunCommand {
         let mut command = Command::new(&self.shell.program);
         command
             .args(&self.shell.args)
-            .arg(format!("{}{text}", self.shell.prelude))
+            .arg(format!(
+                "{}{text}{}",
+                self.shell.prelude, self.shell.postlude
+            ))
             .current_dir(ctx.workspace.display_root());
         let mut killer = tree_killer();
         match run_captured(command, &limited, killer.as_mut()) {
@@ -311,6 +331,45 @@ mod tests {
         assert_eq!(failed.error_kind, Some(ErrorKind::NonZeroExit));
         assert!(failed.content.starts_with("exit code 3\n"));
         assert!(failed.content.contains("[stderr]"));
+    }
+
+    #[test]
+    fn exit_codes_come_from_the_program_not_from_stderr_redirection() {
+        let dir = TempDir::new("cmd-exit");
+        // Succeeds but writes to stderr, piped through 2>&1: exit code 0.
+        let ok = run(
+            &dir,
+            json!({"command": "cmd /c \"echo progress 1>&2 & echo done\" 2>&1 | Select-Object -Last 5"}),
+        );
+        assert!(ok.ok, "{ok:?}");
+        assert!(ok.content.starts_with("exit code 0\n"), "{}", ok.content);
+        // A failing program through a pipeline: its own exit code.
+        let failed = run(
+            &dir,
+            json!({"command": "cmd /c \"exit 4\" 2>&1 | Select-Object -Last 5"}),
+        );
+        assert!(
+            failed.content.starts_with("exit code 4\n"),
+            "{}",
+            failed.content
+        );
+        // A failing cmdlet with no program run: exit code 1.
+        let cmdlet = run(&dir, json!({"command": "Get-Content no-such-file.txt"}));
+        assert!(
+            cmdlet.content.starts_with("exit code 1\n"),
+            "{}",
+            cmdlet.content
+        );
+        // A trailing comment does not swallow the exit-code line.
+        let comment = run(&dir, json!({"command": "cmd /c \"exit 0\" # done"}));
+        assert!(comment.ok, "{comment:?}");
+        // An explicit exit still wins.
+        let explicit = run(&dir, json!({"command": "Write-Output hi; exit 7"}));
+        assert!(
+            explicit.content.starts_with("exit code 7\n"),
+            "{}",
+            explicit.content
+        );
     }
 
     #[test]
