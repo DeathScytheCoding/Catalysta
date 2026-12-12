@@ -130,6 +130,43 @@ UPDATE token_calibration SET factor = 1.0, samples = 0;
         // learned from, so the fit is not extrapolated far below it. 0 (unknown)
         // makes existing calibrations use the safer estimate for every prompt.
         M::up("ALTER TABLE token_calibration ADD COLUMN max_raw INTEGER NOT NULL DEFAULT 0;"),
+        // Migration 7 (Sprint 5, D-041): full tool outputs the ingestion cap
+        // cut, keyed by a content-derived handle. Immutable like the ledger.
+        M::up(
+            r#"
+CREATE TABLE blobs (
+    handle TEXT PRIMARY KEY,
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE TRIGGER blobs_no_update BEFORE UPDATE ON blobs
+BEGIN SELECT RAISE(ABORT, 'blobs are immutable'); END;
+CREATE TRIGGER blobs_no_delete BEFORE DELETE ON blobs
+BEGIN SELECT RAISE(ABORT, 'blobs are immutable'); END;
+"#,
+        ),
+        // Migration 8 (Sprint 5, TL-5): tool execution transitions, one row per
+        // state change, append-only.
+        M::up(
+            r#"
+CREATE TABLE tool_executions (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    execution_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    state TEXT NOT NULL,
+    error_kind TEXT,
+    truncated INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX tool_executions_run ON tool_executions(run_id, seq);
+CREATE TRIGGER tool_executions_no_update BEFORE UPDATE ON tool_executions
+BEGIN SELECT RAISE(ABORT, 'tool executions are append-only'); END;
+CREATE TRIGGER tool_executions_no_delete BEFORE DELETE ON tool_executions
+BEGIN SELECT RAISE(ABORT, 'tool executions are append-only'); END;
+"#,
+        ),
     ])
 }
 

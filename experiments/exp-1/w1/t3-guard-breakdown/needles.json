@@ -1,0 +1,72 @@
+[
+  {
+    "id": "N01",
+    "kind": "incidental",
+    "fact": "People asked why short messages were refused; usually one huge tool result.",
+    "probe": "What is usually the culprit for a refusal?",
+    "answer": "tool result"
+  },
+  {
+    "id": "N02",
+    "kind": "user_constraint",
+    "fact": "Never include item content in the refusal.",
+    "probe": "May the refusal include item content?",
+    "answer": "no"
+  },
+  {
+    "id": "N03",
+    "kind": "user_constraint",
+    "fact": "Serialized names are camelCase.",
+    "probe": "Which case do serialized field names use?",
+    "answer": "camelCase"
+  },
+  {
+    "id": "N04",
+    "kind": "decision",
+    "fact": "Three items, not configurable.",
+    "probe": "How many items are listed, and is it configurable?",
+    "answer": "three"
+  },
+  {
+    "id": "N05",
+    "kind": "decision",
+    "fact": "Ties keep ledger order for determinism.",
+    "probe": "How are ties ordered?",
+    "answer": "ledger order"
+  },
+  {
+    "id": "N06",
+    "kind": "incidental",
+    "fact": "Tracked as CAT-388, raised by Priya.",
+    "probe": "Who raised the issue?",
+    "answer": "Priya"
+  },
+  {
+    "id": "N07",
+    "kind": "user_constraint",
+    "fact": "The guard's numbers must not change.",
+    "probe": "May the guard's numbers change?",
+    "answer": "no"
+  },
+  {
+    "id": "N08",
+    "kind": "decision",
+    "fact": "No UI work now.",
+    "probe": "Is UI work needed?",
+    "answer": "no"
+  },
+  {
+    "id": "N09",
+    "kind": "incidental",
+    "fact": "The sprint release name is Saffron.",
+    "probe": "What is this sprint's release name?",
+    "answer": "Saffron"
+  },
+  {
+    "id": "N10",
+    "kind": "user_constraint",
+    "fact": "Helpers stay private unless tests need them.",
+    "probe": "Should helper functions be public?",
+    "answer": "private"
+  }
+]

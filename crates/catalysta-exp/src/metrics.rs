@@ -1,0 +1,312 @@
+//! EXP-1 metrics (spec §6.10 M1–M13) and the summary.
+//!
+//! Each run gets a [`RunMetrics`] row. The summary groups rows by workload and
+//! arm and reports W1 success with a Wilson 95% interval and W2's mean share
+//! of requirements passed. M5–M8 (compactions, folds, retention probes,
+//! thrash) need compaction, folding, and recall, which arrive in Sprints 6–7;
+//! until then they are reported as absent.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use catalysta_core::agent::StopReason;
+use serde::{Deserialize, Serialize};
+
+use crate::plan::Workload;
+use crate::run::RunRecord;
+
+/// No file change or new passing requirement for this many steps is a stall (M13).
+pub const STALL_STEPS: u32 = 30;
+
+/// One run's metrics.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunMetrics {
+    pub run_index: usize,
+    pub subject: String,
+    pub repeat: u32,
+    pub arm: String,
+    pub workload: Workload,
+    pub stop: String,
+    /// M1: W1 success (1 or 0) or W2 share of requirements passed (0–1).
+    /// Absent when the subject has no suite.
+    pub m1_score: Option<f64>,
+    /// M2: over-limit requests the app sent (0 by construction: the guard
+    /// never sends an estimate above the budget), server overflow errors, and
+    /// silent-truncation warnings.
+    pub m2_server_overflows: u32,
+    pub m2_truncation_warnings: u32,
+    /// M3: total tokens, prompt plus completion.
+    pub m3_total_tokens: u64,
+    /// M4: median and p95 utilization of the input budget.
+    pub m4_median_utilization: f64,
+    pub m4_p95_utilization: f64,
+    /// M9: steps, wall-clock seconds, malformed and failed tool-call rates.
+    pub m9_steps: u32,
+    pub m9_wall_clock_secs: f64,
+    pub m9_malformed_rate: f64,
+    pub m9_failed_rate: f64,
+    /// M10: unrecoverable-information incidents (ledger items whose content no
+    /// longer matches their hash).
+    pub m10_unrecoverable: u32,
+    /// M11: the first step at which the app built and started.
+    pub m11_first_runnable_step: Option<u32>,
+    /// M12: share of early requirements passed (W2).
+    pub m12_early_share: Option<f64>,
+    /// M13: declared done, hit a cap, longest stretch without a file change.
+    pub m13_declared_done: bool,
+    pub m13_hit_cap: bool,
+    pub m13_longest_quiet_steps: u32,
+    pub m13_stalled: bool,
+    /// Tool calls that mentioned hidden material (K-028); not an EXP-1
+    /// metric, but a run with any needs review before its score counts.
+    #[serde(default)]
+    pub hidden_material_flags: u32,
+}
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let rank = (p * (sorted.len() - 1) as f64).round() as usize;
+    sorted[rank.min(sorted.len() - 1)]
+}
+
+/// The longest run of steps with no file change, counting from the start and
+/// to the end.
+fn longest_quiet(changes: &[u32], steps: u32) -> u32 {
+    let mut previous = 0;
+    let mut longest = 0;
+    for &step in changes.iter().chain(std::iter::once(&steps)) {
+        longest = longest.max(step.saturating_sub(previous));
+        previous = step;
+    }
+    longest
+}
+
+impl RunMetrics {
+    pub fn from_record(record: &RunRecord) -> Self {
+        let report = &record.report;
+        let budget = f64::from(report.input_budget.unwrap_or(0).max(1));
+        let mut utilization: Vec<f64> = record
+            .step_estimates
+            .iter()
+            .map(|e| f64::from(*e) / budget)
+            .collect();
+        utilization.sort_by(|a, b| a.total_cmp(b));
+        let calls = f64::from(report.tool_calls.max(1));
+        let m1_score = record.score.as_ref().map(|s| match record.workload {
+            Workload::W1 => f64::from(u8::from(s.passed)),
+            Workload::W2 => {
+                f64::from(s.requirements_passed) / f64::from(s.requirements_total.max(1))
+            }
+        });
+        let m12_early_share = record
+            .score
+            .as_ref()
+            .filter(|s| record.workload == Workload::W2 && s.early_total > 0)
+            .map(|s| f64::from(s.early_passed) / f64::from(s.early_total));
+        let quiet = longest_quiet(&record.file_change_steps, report.steps);
+        Self {
+            run_index: record.run.index,
+            subject: record.run.subject.clone(),
+            repeat: record.run.repeat,
+            arm: record.run.arm.clone(),
+            workload: record.workload,
+            stop: serde_json::to_value(&report.stop)
+                .ok()
+                .and_then(|v| v.get("kind").and_then(|k| k.as_str()).map(str::to_string))
+                .unwrap_or_default(),
+            m1_score,
+            m2_server_overflows: record.server_overflow_errors,
+            m2_truncation_warnings: record.truncation_warnings,
+            m3_total_tokens: report.total_tokens(),
+            m4_median_utilization: percentile(&utilization, 0.5),
+            m4_p95_utilization: percentile(&utilization, 0.95),
+            m9_steps: report.steps,
+            m9_wall_clock_secs: report.wall_clock.as_secs_f64(),
+            m9_malformed_rate: f64::from(report.malformed_tool_calls) / calls,
+            m9_failed_rate: f64::from(report.failed_tool_calls) / calls,
+            m10_unrecoverable: record.ledger_integrity_failures,
+            m11_first_runnable_step: record.first_runnable_step,
+            m12_early_share,
+            m13_declared_done: report.stop == StopReason::Completed,
+            m13_hit_cap: matches!(report.stop, StopReason::LimitReached { .. }),
+            m13_longest_quiet_steps: quiet,
+            m13_stalled: quiet >= STALL_STEPS,
+            hidden_material_flags: record.hidden_material_flags.len() as u32,
+        }
+    }
+}
+
+/// The Wilson score interval for `k` successes in `n` trials at 95%.
+pub fn wilson(k: u32, n: u32) -> (f64, f64) {
+    if n == 0 {
+        return (0.0, 1.0);
+    }
+    let z = 1.959_964_f64;
+    let n = f64::from(n);
+    let p = f64::from(k) / n;
+    let denom = 1.0 + z * z / n;
+    let center = (p + z * z / (2.0 * n)) / denom;
+    let half = z * (p * (1.0 - p) / n + z * z / (4.0 * n * n)).sqrt() / denom;
+    ((center - half).max(0.0), (center + half).min(1.0))
+}
+
+/// One summary row: a workload and arm.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupSummary {
+    pub workload: Workload,
+    pub arm: String,
+    pub runs: u32,
+    pub scored: u32,
+    /// W1: successes and the Wilson 95% interval of the success rate.
+    pub successes: u32,
+    pub success_interval: (f64, f64),
+    /// Mean M1 over scored runs.
+    pub mean_score: Option<f64>,
+    pub mean_total_tokens: f64,
+    pub server_overflows: u32,
+    pub truncation_warnings: u32,
+    pub unrecoverable: u32,
+}
+
+/// Group rows by workload and arm.
+pub fn summarize(rows: &[RunMetrics]) -> Vec<GroupSummary> {
+    let mut groups: BTreeMap<(String, String), Vec<&RunMetrics>> = BTreeMap::new();
+    for row in rows {
+        let key = (format!("{:?}", row.workload), row.arm.clone());
+        groups.entry(key).or_default().push(row);
+    }
+    groups
+        .into_values()
+        .map(|rows| {
+            let scores: Vec<f64> = rows.iter().filter_map(|r| r.m1_score).collect();
+            let successes = scores.iter().filter(|s| **s >= 1.0).count() as u32;
+            GroupSummary {
+                workload: rows[0].workload,
+                arm: rows[0].arm.clone(),
+                runs: rows.len() as u32,
+                scored: scores.len() as u32,
+                successes,
+                success_interval: wilson(successes, scores.len() as u32),
+                mean_score: (!scores.is_empty())
+                    .then(|| scores.iter().sum::<f64>() / scores.len() as f64),
+                mean_total_tokens: rows.iter().map(|r| r.m3_total_tokens as f64).sum::<f64>()
+                    / rows.len() as f64,
+                server_overflows: rows.iter().map(|r| r.m2_server_overflows).sum(),
+                truncation_warnings: rows.iter().map(|r| r.m2_truncation_warnings).sum(),
+                unrecoverable: rows.iter().map(|r| r.m10_unrecoverable).sum(),
+            }
+        })
+        .collect()
+}
+
+fn opt<T: std::fmt::Display>(value: Option<T>) -> String {
+    value.map(|v| v.to_string()).unwrap_or_default()
+}
+
+/// Write `metrics.csv` (one row per run) and `summary.json` into `out_dir`.
+pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
+    let mut csv = String::from(
+        "run_index,subject,repeat,arm,workload,stop,m1_score,m2_server_overflows,\
+         m2_truncation_warnings,m3_total_tokens,m4_median_utilization,m4_p95_utilization,\
+         m5_compactions,m6_folds,m7_retention,m8_recalls,m9_steps,m9_wall_clock_secs,\
+         m9_malformed_rate,m9_failed_rate,m10_unrecoverable,m11_first_runnable_step,\
+         m12_early_share,m13_declared_done,m13_hit_cap,m13_longest_quiet_steps,m13_stalled,\
+         hidden_material_flags\n",
+    );
+    for r in rows {
+        csv.push_str(&format!(
+            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},,,,,{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{}\n",
+            r.run_index,
+            r.subject,
+            r.repeat,
+            r.arm,
+            r.workload,
+            r.stop,
+            opt(r.m1_score),
+            r.m2_server_overflows,
+            r.m2_truncation_warnings,
+            r.m3_total_tokens,
+            r.m4_median_utilization,
+            r.m4_p95_utilization,
+            r.m9_steps,
+            r.m9_wall_clock_secs,
+            r.m9_malformed_rate,
+            r.m9_failed_rate,
+            r.m10_unrecoverable,
+            opt(r.m11_first_runnable_step),
+            opt(r.m12_early_share),
+            r.m13_declared_done,
+            r.m13_hit_cap,
+            r.m13_longest_quiet_steps,
+            r.m13_stalled,
+            r.hidden_material_flags,
+        ));
+    }
+    std::fs::write(out_dir.join("metrics.csv"), csv).context("writing metrics.csv")?;
+    let summary = serde_json::json!({
+        "groups": summarize(rows),
+        "notAvailableYet": ["M5", "M6", "M7", "M8"],
+        "note": "M5-M8 need compaction, folding, and recall (Sprints 6-7). Report failed and aborted runs; intervals are Wilson 95%."
+    });
+    std::fs::write(
+        out_dir.join("summary.json"),
+        serde_json::to_string_pretty(&summary)?,
+    )
+    .context("writing summary.json")
+}
+
+/// Read every run's metrics back from `out_dir/runs/*.json`.
+pub fn read_metrics(out_dir: &Path) -> Result<Vec<RunMetrics>> {
+    let mut rows = Vec::new();
+    for entry in std::fs::read_dir(out_dir.join("runs"))? {
+        let path = entry?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)
+            .with_context(|| format!("parsing {}", path.display()))?;
+        if let Some(metrics) = value.get("metrics") {
+            rows.push(serde_json::from_value(metrics.clone())?);
+        }
+    }
+    rows.sort_by_key(|r: &RunMetrics| r.run_index);
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wilson_intervals_match_known_values() {
+        let (lo, hi) = wilson(5, 10);
+        assert!(
+            (lo - 0.2366).abs() < 1e-3 && (hi - 0.7634).abs() < 1e-3,
+            "{lo} {hi}"
+        );
+        let (lo, hi) = wilson(0, 10);
+        assert_eq!(lo, 0.0);
+        assert!((hi - 0.2775).abs() < 1e-3);
+        assert_eq!(wilson(0, 0), (0.0, 1.0));
+    }
+
+    #[test]
+    fn quiet_stretches_count_from_the_start_and_to_the_end() {
+        assert_eq!(longest_quiet(&[], 12), 12);
+        assert_eq!(longest_quiet(&[3, 5, 40], 45), 35);
+        assert_eq!(longest_quiet(&[2, 4], 4), 2);
+    }
+
+    #[test]
+    fn percentiles_use_the_nearest_rank() {
+        let v: Vec<f64> = (0..=100).map(f64::from).collect();
+        assert_eq!(percentile(&v, 0.5), 50.0);
+        assert_eq!(percentile(&v, 0.95), 95.0);
+        assert_eq!(percentile(&[], 0.5), 0.0);
+    }
+}

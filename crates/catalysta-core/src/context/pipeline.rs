@@ -40,12 +40,37 @@ pub struct TurnDeps<'a> {
     pub profile: &'a ProviderProfile,
 }
 
+/// What a step adds to the conversation before its request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepInput<'a> {
+    /// A user message: starts a new turn.
+    User(&'a str),
+    /// The results of the previous reply's tool calls: continues the turn.
+    ToolResults(Vec<NewToolResult>),
+}
+
+/// One tool result to record (the agent loop, PB-024).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewToolResult {
+    /// The id of the call it answers.
+    pub call_id: String,
+    pub tool: String,
+    /// The text the model sees.
+    pub text: String,
+}
+
 /// Progress reported while a turn runs.
 #[derive(Clone, Debug)]
 pub enum TurnEvent {
     /// The guard passed and the user message was recorded.
     Started {
         user_item: LedgerItem,
+        estimate: u32,
+        budget: Budget,
+    },
+    /// The guard passed and the tool results were recorded.
+    ToolResultsRecorded {
+        items: Vec<LedgerItem>,
         estimate: u32,
         budget: Budget,
     },
@@ -177,7 +202,7 @@ fn storage(e: anyhow::Error) -> TurnError {
 #[derive(Clone, Debug)]
 pub struct TurnOutcome {
     pub response: NormalizedResponse,
-    /// Items appended by the turn, in order (user message first).
+    /// Items appended by the turn, in order (the input items first).
     pub items: Vec<LedgerItem>,
     /// The conversation's context usage after the turn.
     pub usage: ContextUsage,
@@ -372,6 +397,40 @@ pub fn wait_for_slot<'a>(
     Ok(slot)
 }
 
+/// Give every tool call in `calls` an id that no earlier call in the
+/// conversation (`items`) or in the same reply uses. Some servers leave the id
+/// out or number calls from `call_0` in every reply; a tool result is paired
+/// with its call by id, so a repeated id could pair a result with the wrong
+/// call. Ids the server made unique are kept.
+fn unique_call_ids(calls: &mut [crate::conversation::models::ToolCall], items: &[LedgerItem]) {
+    let mut seen: std::collections::HashSet<String> = items
+        .iter()
+        .filter(|item| item.kind == ItemKind::ToolCall)
+        .flat_map(|item| item.refs.iter().cloned())
+        .collect();
+    for call in calls {
+        if call.id.trim().is_empty() || seen.contains(&call.id) {
+            call.id = new_id("call");
+        }
+        seen.insert(call.id.clone());
+    }
+}
+
+/// Run one step of the agent loop: record `input`, offer `tools`, and send.
+/// Like [`run_turn`], but for any [`StepInput`].
+pub fn run_step(
+    deps: &TurnDeps<'_>,
+    conversation_id: &str,
+    input: StepInput<'_>,
+    tools: &[serde_json::Value],
+    entry_id: QueueEntryId,
+    cancel: CancellationHandle,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<TurnOutcome, TurnError> {
+    let slot = wait_for_slot(deps.queue, entry_id, &cancel)?;
+    run_step_in_slot(deps, slot, conversation_id, input, tools, cancel, on_event)
+}
+
 /// Run one chat turn. See the module documentation for the steps.
 ///
 /// `entry_id` and `cancel` come from enqueuing the turn on `deps.queue`.
@@ -397,6 +456,29 @@ pub fn run_turn_in_slot(
     cancel: CancellationHandle,
     on_event: &mut dyn FnMut(TurnEvent),
 ) -> Result<TurnOutcome, TurnError> {
+    run_step_in_slot(
+        deps,
+        slot,
+        conversation_id,
+        StepInput::User(text),
+        &[],
+        cancel,
+        on_event,
+    )
+}
+
+/// Run one step whose queue entry already holds the in-flight slot. The tool
+/// definitions count toward the guard's estimate, since the server reads them
+/// as part of the prompt.
+pub fn run_step_in_slot(
+    deps: &TurnDeps<'_>,
+    slot: TurnSlot<'_>,
+    conversation_id: &str,
+    input: StepInput<'_>,
+    tools: &[serde_json::Value],
+    cancel: CancellationHandle,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<TurnOutcome, TurnError> {
     let _slot = slot;
 
     let budget = profile_budget(deps.profile).map_err(TurnError::Budget)?;
@@ -407,13 +489,40 @@ pub fn run_turn_in_slot(
     let items = deps.ledger.items(conversation_id).map_err(storage)?;
     let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
 
-    let turn = next_turn(&items);
     let run_id = new_id("run");
-    let user = NewItem::new(conversation_id, &run_id, turn, ItemKind::UserMessage, text);
+    let (turn, new_items) = match &input {
+        StepInput::User(text) => {
+            let turn = next_turn(&items);
+            let user = NewItem::new(conversation_id, &run_id, turn, ItemKind::UserMessage, *text);
+            (turn, vec![user])
+        }
+        StepInput::ToolResults(results) => {
+            let turn = next_turn(&items).saturating_sub(1).max(1);
+            let new_items = results
+                .iter()
+                .map(|result| {
+                    let mut item = NewItem::new(
+                        conversation_id,
+                        &run_id,
+                        turn,
+                        ItemKind::ToolResult,
+                        result.text.clone(),
+                    );
+                    item.refs = vec![result.call_id.clone(), result.tool.clone()];
+                    item
+                })
+                .collect();
+            (turn, new_items)
+        }
+    };
+    let new_tokens = new_items
+        .iter()
+        .map(|item| item.token_estimate)
+        .fold(estimate::tools_tokens(tools), u32::saturating_add);
     let (raw_estimate, estimate) = preflight(
         &items,
         &operations,
-        user.token_estimate,
+        new_tokens,
         &calibration,
         deps.profile.model.uncalibrated_margin_percent,
         &budget,
@@ -427,13 +536,22 @@ pub fn run_turn_in_slot(
         TurnError::Guard(refusal)
     })?;
 
-    let user_item = deps.ledger.append_item(user).map_err(storage)?;
-    let mut appended = vec![user_item.clone()];
-    on_event(TurnEvent::Started {
-        user_item,
-        estimate,
-        budget,
-    });
+    let mut appended = Vec::with_capacity(new_items.len());
+    for item in new_items {
+        appended.push(deps.ledger.append_item(item).map_err(storage)?);
+    }
+    match input {
+        StepInput::User(_) => on_event(TurnEvent::Started {
+            user_item: appended[0].clone(),
+            estimate,
+            budget,
+        }),
+        StepInput::ToolResults(_) => on_event(TurnEvent::ToolResultsRecorded {
+            items: appended.clone(),
+            estimate,
+            budget,
+        }),
+    }
 
     let items = deps.ledger.items(conversation_id).map_err(storage)?;
     let view = view::compute(&items, &operations);
@@ -447,6 +565,7 @@ pub fn run_turn_in_slot(
             .filter(|_| !calibration.reasoning_option_rejected)
             .map(str::to_string),
         disable_thinking: thinking.disable_thinking && !calibration.thinking_option_rejected,
+        tools: tools.to_vec(),
     };
     let result =
         deps.provider
@@ -468,7 +587,7 @@ pub fn run_turn_in_slot(
         on_event(TurnEvent::Warning(TurnWarning::ThinkingOptionRejected));
     }
 
-    let response = match result {
+    let mut response = match result {
         Ok(response) => response,
         Err(e) => {
             // Usage-option state may have changed even on failure.
@@ -491,24 +610,35 @@ pub fn run_turn_in_slot(
         }
     };
 
-    let mut append = |kind: ItemKind, content: String| -> Result<LedgerItem, TurnError> {
-        let item = deps
-            .ledger
-            .append_item(NewItem::new(conversation_id, &run_id, turn, kind, content))
-            .map_err(storage)?;
-        appended.push(item.clone());
-        Ok(item)
-    };
+    unique_call_ids(&mut response.tool_calls, &items);
+
+    let mut append =
+        |kind: ItemKind, content: String, refs: Vec<String>| -> Result<LedgerItem, TurnError> {
+            let mut item = NewItem::new(conversation_id, &run_id, turn, kind, content);
+            item.refs = refs;
+            let item = deps.ledger.append_item(item).map_err(storage)?;
+            appended.push(item.clone());
+            Ok(item)
+        };
     let reasoning = if response.reasoning.is_empty() {
         None
     } else {
-        Some(append(ItemKind::Reasoning, response.reasoning.clone())?)
+        Some(append(
+            ItemKind::Reasoning,
+            response.reasoning.clone(),
+            Vec::new(),
+        )?)
     };
-    append(ItemKind::AssistantMessage, response.message.content.clone())?;
+    append(
+        ItemKind::AssistantMessage,
+        response.message.content.clone(),
+        Vec::new(),
+    )?;
     if !response.tool_calls.is_empty() {
         append(
             ItemKind::ToolCall,
             serde_json::to_string(&response.tool_calls).map_err(|e| storage(e.into()))?,
+            response.tool_calls.iter().map(|c| c.id.clone()).collect(),
         )?;
     }
     let reported = response
@@ -525,6 +655,7 @@ pub fn run_turn_in_slot(
             "estimate": estimate,
         })
         .to_string(),
+        Vec::new(),
     )?;
 
     if let Some(reasoning) = reasoning {
@@ -593,6 +724,8 @@ mod tests {
         reasoning_rejected: std::sync::atomic::AtomicBool,
         reject_thinking: bool,
         thinking_rejected: std::sync::atomic::AtomicBool,
+        /// Tool calls the first reply makes; later replies make none.
+        tool_calls: Vec<crate::conversation::models::ToolCall>,
     }
 
     impl Provider for ScriptedProvider {
@@ -649,6 +782,9 @@ mod tests {
                 return Err(error.clone());
             }
             let mut response = NormalizedResponse::text(self.reply.clone());
+            if self.sent.lock().unwrap().len() == 1 {
+                response.tool_calls = self.tool_calls.clone();
+            }
             response.reasoning = self.reasoning.clone();
             if let Some(prompt) = self.usage {
                 response.usage = Usage {
@@ -682,6 +818,199 @@ mod tests {
             events.push(e)
         });
         (result, events)
+    }
+
+    fn step(
+        deps: &TurnDeps<'_>,
+        conversation: &str,
+        input: StepInput<'_>,
+        tools: &[serde_json::Value],
+    ) -> Result<TurnOutcome, TurnError> {
+        let (entry, _) = deps.queue.enqueue(Priority::Foreground, "t").unwrap();
+        run_step(
+            deps,
+            conversation,
+            input,
+            tools,
+            entry.id,
+            entry.cancel,
+            &mut |_| {},
+        )
+    }
+
+    fn read_call(id: &str) -> crate::conversation::models::ToolCall {
+        crate::conversation::models::ToolCall {
+            id: id.into(),
+            function_name: "read_file".into(),
+            arguments: serde_json::json!({"path": "a.rs"}),
+        }
+    }
+
+    fn a_tool() -> serde_json::Value {
+        serde_json::json!({"type": "function", "function": {"name": "read_file", "parameters": {}}})
+    }
+
+    #[test]
+    fn a_tool_result_step_continues_the_turn_and_is_sent_paired() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(40),
+            tool_calls: vec![read_call("c1")],
+            ..Default::default()
+        };
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let tools = [a_tool()];
+        let first = step(&deps, &conversation.id, StepInput::User("fix a.rs"), &tools).unwrap();
+        assert_eq!(first.response.tool_calls.len(), 1);
+        let call_item = first
+            .items
+            .iter()
+            .find(|i| i.kind == ItemKind::ToolCall)
+            .unwrap();
+        assert_eq!(call_item.refs, vec!["c1".to_string()]);
+
+        let results = vec![NewToolResult {
+            call_id: "c1".into(),
+            tool: "read_file".into(),
+            text: "fn a() {}".into(),
+        }];
+        let second = step(
+            &deps,
+            &conversation.id,
+            StepInput::ToolResults(results),
+            &tools,
+        )
+        .unwrap();
+        assert_eq!(second.items[0].kind, ItemKind::ToolResult);
+        assert_eq!(second.items[0].turn, first.items[0].turn, "same turn");
+        assert_eq!(
+            second.items[0].refs,
+            vec!["c1".to_string(), "read_file".to_string()]
+        );
+
+        let sent = provider.sent.lock().unwrap();
+        assert_eq!(sent[0].1.tools, tools.to_vec());
+        let messages = &sent[1].0;
+        assert_eq!(messages[0], Message::user("fix a.rs"));
+        assert_eq!(messages[1].tool_calls, vec![read_call("c1")]);
+        assert_eq!(messages[2], Message::tool("c1", "fn a() {}"));
+    }
+
+    #[test]
+    fn missing_and_repeated_call_ids_are_replaced_with_unique_ones() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(40),
+            tool_calls: vec![read_call("call_0"), read_call(""), read_call("call_0")],
+            ..Default::default()
+        };
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let outcome = step(&deps, &conversation.id, StepInput::User("go"), &[a_tool()]).unwrap();
+        let ids: Vec<&str> = outcome
+            .response
+            .tool_calls
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(ids[0], "call_0", "a unique server id is kept");
+        assert!(!ids[1].is_empty() && ids[1] != "call_0");
+        assert!(ids[2] != "call_0" && ids[2] != ids[1]);
+        let recorded = outcome
+            .items
+            .iter()
+            .find(|i| i.kind == ItemKind::ToolCall)
+            .unwrap();
+        assert_eq!(recorded.refs, ids);
+
+        // A later reply that reuses `call_0` gets a fresh id too.
+        let items = ledger.items(&conversation.id).unwrap();
+        let mut later = vec![read_call("call_0"), read_call("call_new")];
+        unique_call_ids(&mut later, &items);
+        assert_ne!(later[0].id, "call_0");
+        assert_eq!(later[1].id, "call_new");
+    }
+
+    #[test]
+    fn the_guard_refuses_tool_output_that_does_not_fit() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(40),
+            tool_calls: vec![read_call("c1")],
+            ..Default::default()
+        };
+        let profile = profile(Some(2_048));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        step(&deps, &conversation.id, StepInput::User("go"), &[a_tool()]).unwrap();
+        let before = ledger.items(&conversation.id).unwrap().len();
+        let huge = NewToolResult {
+            call_id: "c1".into(),
+            tool: "read_file".into(),
+            text: "word ".repeat(5_000),
+        };
+        let refused = step(
+            &deps,
+            &conversation.id,
+            StepInput::ToolResults(vec![huge]),
+            &[a_tool()],
+        );
+        assert!(matches!(refused, Err(TurnError::Guard(_))), "{refused:?}");
+        assert_eq!(ledger.items(&conversation.id).unwrap().len(), before);
+        assert_eq!(provider.sent.lock().unwrap().len(), 1, "nothing sent");
+    }
+
+    #[test]
+    fn tool_definitions_count_toward_the_guard() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            ..Default::default()
+        };
+        let profile = profile(Some(2_048));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let bloated = serde_json::json!({
+            "type": "function",
+            "function": {"name": "x", "description": "word ".repeat(3_000)}
+        });
+        let refused = step(&deps, &conversation.id, StepInput::User("hi"), &[bloated]);
+        assert!(matches!(refused, Err(TurnError::Guard(_))), "{refused:?}");
+        assert!(step(&deps, &conversation.id, StepInput::User("hi"), &[a_tool()]).is_ok());
     }
 
     #[test]

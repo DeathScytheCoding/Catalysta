@@ -16,6 +16,7 @@
 //! The architecture is specified in [`docs/MASTER-SPEC.md`](../../docs/MASTER-SPEC.md)
 //! (§3, ARCH-1–5). Keep business logic here; the Tauri adapter only translates.
 
+pub mod agent;
 pub mod command;
 pub mod context;
 pub mod conversation;
@@ -29,6 +30,8 @@ pub mod provider;
 pub mod request_queue;
 pub mod settings;
 pub mod streaming;
+pub mod tools;
+pub mod workspace;
 
 pub use command::Command;
 pub use conversation::{Message, NormalizedResponse};

@@ -77,7 +77,9 @@ fn mock_binary() -> PathBuf {
     } else {
         "release"
     };
-    target.join(profile).join("catalysta-mock.exe")
+    target
+        .join(profile)
+        .join(format!("catalysta-mock{}", std::env::consts::EXE_SUFFIX))
 }
 
 fn spawn_mock(args: &[String]) -> (Mock, String) {

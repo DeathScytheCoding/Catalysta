@@ -1,0 +1,175 @@
+//! `catalysta-exp`: run EXP-1 (spec §6.10).
+//!
+//! ```text
+//! catalysta-exp schedule  --plan PLAN
+//! catalysta-exp run       --plan PLAN --out DIR [--dry-run] [--only SUBJECT]
+//!                         [--max-runs N] [--keep-copies] [--copies DIR] [--mock PATH]
+//!                         [--shell powershell|cmd|sh]
+//! catalysta-exp summarize --out DIR
+//! catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]
+//! ```
+
+use std::path::PathBuf;
+
+use anyhow::{bail, Context, Result};
+use catalysta_core::tools::command::Shell;
+use catalysta_exp::metrics::{read_metrics, write_outputs};
+use catalysta_exp::plan::Plan;
+use catalysta_exp::run::{Runner, RunnerOptions};
+use catalysta_exp::schedule::schedule;
+
+const USAGE: &str = "usage:
+  catalysta-exp schedule  --plan PLAN
+  catalysta-exp run       --plan PLAN --out DIR [--dry-run] [--only SUBJECT] [--max-runs N]
+                          [--keep-copies] [--copies DIR] [--mock PATH] [--shell powershell|cmd|sh]
+  catalysta-exp summarize --out DIR
+  catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]";
+
+#[derive(Default)]
+struct Args {
+    plan: Option<PathBuf>,
+    out: Option<PathBuf>,
+    dry_run: bool,
+    only: Option<String>,
+    max_runs: Option<usize>,
+    keep_copies: bool,
+    copies: Option<PathBuf>,
+    mock: Option<PathBuf>,
+    shell: Option<String>,
+    repo: Option<PathBuf>,
+    commit: Option<String>,
+    exclude: Vec<String>,
+    window: Option<u32>,
+}
+
+fn parse(mut rest: impl Iterator<Item = String>) -> Result<Args> {
+    let mut args = Args::default();
+    while let Some(flag) = rest.next() {
+        let mut value = || rest.next().with_context(|| format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--plan" => args.plan = Some(value()?.into()),
+            "--out" => args.out = Some(value()?.into()),
+            "--dry-run" => args.dry_run = true,
+            "--only" => args.only = Some(value()?),
+            "--max-runs" => args.max_runs = Some(value()?.parse()?),
+            "--keep-copies" => args.keep_copies = true,
+            "--copies" => args.copies = Some(value()?.into()),
+            "--mock" => args.mock = Some(value()?.into()),
+            "--shell" => args.shell = Some(value()?),
+            "--repo" => args.repo = Some(value()?.into()),
+            "--commit" => args.commit = Some(value()?),
+            "--exclude" => args.exclude.push(value()?),
+            "--window" => args.window = Some(value()?.parse()?),
+            other => bail!("unknown flag {other}\n{USAGE}"),
+        }
+    }
+    Ok(args)
+}
+
+fn shell(name: Option<&str>) -> Result<Shell> {
+    Ok(match name {
+        None | Some("powershell") => catalysta_exp::run::experiment_shell(),
+        Some("cmd") => Shell::cmd(),
+        Some("sh") => Shell::sh(),
+        Some(other) => bail!("unknown shell {other}"),
+    })
+}
+
+fn main() -> Result<()> {
+    let mut argv = std::env::args().skip(1);
+    let Some(command) = argv.next() else {
+        println!("{USAGE}");
+        return Ok(());
+    };
+    let args = parse(argv)?;
+    match command.as_str() {
+        "schedule" => {
+            let plan = Plan::load(&args.plan.context("--plan is required")?)?;
+            for run in schedule(&plan) {
+                println!("{}", serde_json::to_string(&run)?);
+            }
+        }
+        "run" => {
+            let plan = Plan::load(&args.plan.context("--plan is required")?)?;
+            let out = args.out.context("--out is required")?;
+            let copies = args
+                .copies
+                .unwrap_or_else(|| std::env::temp_dir().join("catalysta-exp-copies"));
+            let runner = Runner::new(
+                &plan,
+                RunnerOptions {
+                    out_dir: out.clone(),
+                    copies_root: copies,
+                    dry_run: args.dry_run,
+                    keep_copies: args.keep_copies,
+                    mock_binary: args.mock,
+                    shell: shell(args.shell.as_deref())?,
+                },
+            )?;
+            let leftovers = runner.leftover_copies()?;
+            if !leftovers.is_empty() {
+                eprintln!(
+                    "warning: the copy root already holds {} entries (kept or abandoned copies); \
+                     a run's commands can read them, so delete them or pass a fresh --copies \
+                     directory before scored runs (K-028):",
+                    leftovers.len()
+                );
+                for path in &leftovers {
+                    eprintln!("  {}", path.display());
+                }
+            }
+            std::fs::write(
+                out.join("schedule.json"),
+                serde_json::to_string_pretty(&schedule(&plan))?,
+            )?;
+            let runs: Vec<_> = schedule(&plan)
+                .into_iter()
+                .filter(|r| args.only.as_ref().map_or(true, |only| &r.subject == only))
+                .take(args.max_runs.unwrap_or(usize::MAX))
+                .collect();
+            for run in &runs {
+                eprintln!(
+                    "run {}: {} r{} arm {}",
+                    run.index, run.subject, run.repeat, run.arm
+                );
+                match runner.execute(run) {
+                    Ok(record) => {
+                        eprintln!(
+                            "  -> {:?}, {} steps, score {:?}",
+                            record.report.stop,
+                            record.report.steps,
+                            record.metrics.as_ref().and_then(|m| m.m1_score)
+                        );
+                        for flag in &record.hidden_material_flags {
+                            eprintln!(
+                                "  !! step {} {} mentioned the {}: review this run (K-028)",
+                                flag.step, flag.tool, flag.matched
+                            );
+                        }
+                    }
+                    // A failed run is reported and the next one starts.
+                    Err(e) => eprintln!("  -> runner error: {e:#}"),
+                }
+            }
+            write_outputs(&out, &read_metrics(&out)?)?;
+            eprintln!("wrote {}", out.display());
+        }
+        "summarize" => {
+            let out = args.out.context("--out is required")?;
+            write_outputs(&out, &read_metrics(&out)?)?;
+        }
+        "measure" => {
+            let repo = args.repo.context("--repo is required")?;
+            let m = catalysta_exp::measure::measure(
+                &repo,
+                args.commit.as_deref().unwrap_or("HEAD"),
+                &args.exclude,
+                args.window.unwrap_or(32_768),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&m)?);
+        }
+        "-h" | "--help" | "help" => println!("{USAGE}"),
+        other => bail!("unknown command {other}\n{USAGE}"),
+    }
+    Ok(())
+}

@@ -1,0 +1,72 @@
+[
+  {
+    "id": "N01",
+    "kind": "incidental",
+    "fact": "The development codename is Bluefinch.",
+    "probe": "What was the project's codename during development?",
+    "answer": "Bluefinch"
+  },
+  {
+    "id": "N02",
+    "kind": "user_constraint",
+    "fact": "Dana, the maintainer, prefers small functions with docstrings.",
+    "probe": "What does the maintainer prefer in function style, and what is their name?",
+    "answer": "Dana"
+  },
+  {
+    "id": "N03",
+    "kind": "user_constraint",
+    "fact": "Tests live in tests/ and run with python -m unittest.",
+    "probe": "How are the tests run?",
+    "answer": "python -m unittest"
+  },
+  {
+    "id": "N04",
+    "kind": "incidental",
+    "fact": "The first user will import about 3,000 bank rows.",
+    "probe": "About how many rows will the first user import?",
+    "answer": "3,000"
+  },
+  {
+    "id": "N05",
+    "kind": "user_constraint",
+    "fact": "Error messages start lowercase and have no final period.",
+    "probe": "How must error messages be written?",
+    "answer": "lowercase"
+  },
+  {
+    "id": "N06",
+    "kind": "incidental",
+    "fact": "Tab-separated outputs are meant for spreadsheets.",
+    "probe": "Why are outputs tab-separated?",
+    "answer": "spreadsheet"
+  },
+  {
+    "id": "N07",
+    "kind": "decision",
+    "fact": "JSON was chosen over SQLite so the file can be inspected and diffed.",
+    "probe": "Why does the ledger use JSON instead of SQLite?",
+    "answer": "diff"
+  },
+  {
+    "id": "N08",
+    "kind": "user_constraint",
+    "fact": "No currency symbol is ever printed (euros by default).",
+    "probe": "Does the program print a currency symbol?",
+    "answer": "no"
+  },
+  {
+    "id": "N09",
+    "kind": "user_constraint",
+    "fact": "Dates have no times or time zones.",
+    "probe": "Do transactions have times or time zones?",
+    "answer": "no"
+  },
+  {
+    "id": "N10",
+    "kind": "incidental",
+    "fact": "Release 0.1.0 is planned for a Friday.",
+    "probe": "On which weekday is release 0.1.0 planned?",
+    "answer": "Friday"
+  }
+]

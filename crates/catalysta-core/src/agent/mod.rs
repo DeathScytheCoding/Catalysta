@@ -1,0 +1,584 @@
+//! The headless agent loop (PB-024, `PM-7`).
+//!
+//! [`run_loop`] works a task through tool calls: it sends the prompt through
+//! [`pipeline::run_step`] (the queue and the preflight guard, so the loop adds
+//! no second request path, `ARCH-7`), runs each requested tool through a
+//! [`ToolExecutor`] (confinement, caps, lifecycle records), sends the results
+//! back, and repeats until the model answers without tool calls.
+//!
+//! It always stops for a recorded [`StopReason`]: done, a run limit reached
+//! (steps, total tokens, wall-clock time; `PM-7`), the guard refusing the
+//! next request (expected until truncation and folding exist), a provider or
+//! storage failure, or cancellation. Reaching a limit is reported, never
+//! silent.
+//!
+//! Whether a tool call may run is decided by a [`ToolPolicy`]. The core ships
+//! only [`ReadOnlyPolicy`]; the experiment's auto-approve lives in
+//! `catalysta-exp` and never ships in the app (D-041). The loop is headless:
+//! nothing in the desktop app calls it until the policy engine exists (PB-016).
+
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use crate::context::pipeline::{
+    self, GuardRefusal, NewToolResult, StepInput, TurnDeps, TurnError, TurnEvent,
+};
+use crate::context::{ItemKind, NewItem};
+use crate::conversation::models::ToolCall;
+use crate::request_queue::{CancellationHandle, Priority};
+use crate::tools::blob::BlobStore;
+use crate::tools::cap::IngestionCap;
+use crate::tools::lifecycle::{ExecutionLog, ExecutionTransition, ToolExecutor};
+use crate::tools::{ErrorKind, PermissionClass, ToolContext, ToolRegistry, ToolResult, ToolSpec};
+use crate::workspace::Workspace;
+
+/// Run limits (`PM-7`). Defaults are the W1 values from D-041.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunLimits {
+    /// Model requests (steps) per run.
+    pub max_steps: u32,
+    /// Prompt plus completion tokens over the run, as reported by the server
+    /// (or estimated when it reports none).
+    pub max_total_tokens: u64,
+    /// Wall-clock time per run.
+    #[serde(with = "duration_secs")]
+    pub max_wall_clock: Duration,
+    /// Time limit of one tool call (a `run_command` call may ask for less).
+    #[serde(with = "duration_secs")]
+    pub tool_timeout: Duration,
+}
+
+impl Default for RunLimits {
+    fn default() -> Self {
+        Self {
+            max_steps: 200,
+            max_total_tokens: 20_000_000,
+            max_wall_clock: Duration::from_secs(4 * 3600),
+            tool_timeout: Duration::from_secs(30 * 60),
+        }
+    }
+}
+
+mod duration_secs {
+    pub fn serialize<S: serde::Serializer>(
+        d: &std::time::Duration,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        s.serialize_f64(d.as_secs_f64())
+    }
+}
+
+/// Which run limit was reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Limit {
+    Steps,
+    TotalTokens,
+    WallClock,
+}
+
+/// Why a run ended.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StopReason {
+    /// The model answered without tool calls.
+    Completed,
+    /// A `PM-7` limit was reached.
+    LimitReached { limit: Limit },
+    /// The preflight guard refused the next request; nothing was sent.
+    BudgetRefused { refusal: GuardRefusal },
+    /// The provider or storage failed.
+    Failed { error: String },
+    /// The run was cancelled.
+    Cancelled,
+}
+
+/// Whether a tool call may run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Allow,
+    Deny(String),
+}
+
+/// Decides each tool call before it runs (`PM-1`, in code only).
+pub trait ToolPolicy: Send + Sync {
+    fn decide(&self, spec: &ToolSpec, call: &ToolCall) -> Decision;
+}
+
+/// Allows read tools only. The safe default until the policy engine (PB-016).
+pub struct ReadOnlyPolicy;
+
+impl ToolPolicy for ReadOnlyPolicy {
+    fn decide(&self, spec: &ToolSpec, _call: &ToolCall) -> Decision {
+        if spec.permission == PermissionClass::Read {
+            Decision::Allow
+        } else {
+            Decision::Deny(format!("{} is not allowed in read-only mode", spec.name))
+        }
+    }
+}
+
+/// What a run uses besides the pipeline's dependencies.
+pub struct AgentDeps<'a> {
+    pub turn: TurnDeps<'a>,
+    pub blobs: &'a dyn BlobStore,
+    pub executions: &'a dyn ExecutionLog,
+    pub registry: &'a ToolRegistry,
+    pub policy: &'a dyn ToolPolicy,
+    pub workspace: &'a Workspace,
+}
+
+/// A run's task.
+#[derive(Clone, Debug)]
+pub struct RunConfig<'a> {
+    pub conversation_id: &'a str,
+    /// Recorded as a pinned system item when the conversation is empty.
+    pub system_prompt: Option<&'a str>,
+    pub prompt: &'a str,
+    pub limits: RunLimits,
+}
+
+/// Progress reported while a run works.
+#[derive(Clone, Debug)]
+pub enum AgentEvent {
+    /// A step's pipeline progress (`step` counts from 1).
+    Step { step: u32, event: TurnEvent },
+    /// A tool execution changed state.
+    Tool(ExecutionTransition),
+    /// A tool call finished (or was denied) with this result.
+    ToolResult { call: ToolCall, result: ToolResult },
+}
+
+/// The record of a finished run.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunReport {
+    /// Groups the run's tool execution records.
+    pub run_id: String,
+    pub conversation_id: String,
+    pub stop: StopReason,
+    pub steps: u32,
+    pub tool_calls: u32,
+    /// Calls with invalid JSON, unknown tools, or arguments that failed the
+    /// schema (EXP-1 M9).
+    pub malformed_tool_calls: u32,
+    /// Calls that ran and failed for any other reason.
+    pub failed_tool_calls: u32,
+    pub denied_tool_calls: u32,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    /// Steps whose response carried no usage (their tokens are estimated).
+    pub steps_without_usage: u32,
+    /// The largest calibrated estimate the guard approved (EXP-1 M4 input).
+    pub peak_estimate: u32,
+    pub input_budget: Option<u32>,
+    #[serde(with = "duration_secs")]
+    pub wall_clock: Duration,
+    /// The last reply's text.
+    pub final_text: String,
+    /// Whether the run ended because the server rejected a request as longer
+    /// than its context window (`ProviderError::ContextOverflow`, EXP-1 M2).
+    pub server_overflow: bool,
+}
+
+impl RunReport {
+    pub fn total_tokens(&self) -> u64 {
+        self.prompt_tokens + self.completion_tokens
+    }
+}
+
+/// Run the agent loop. Storage failures end the run as `Failed`; everything
+/// else the model or the tools do is part of the run.
+pub fn run_loop(
+    deps: &AgentDeps<'_>,
+    config: &RunConfig<'_>,
+    cancel: &CancellationHandle,
+    on_event: &mut dyn FnMut(AgentEvent),
+) -> RunReport {
+    let started = Instant::now();
+    let limits = config.limits;
+    let mut report = RunReport {
+        run_id: crate::context::new_id("agr"),
+        conversation_id: config.conversation_id.to_string(),
+        stop: StopReason::Completed,
+        steps: 0,
+        tool_calls: 0,
+        malformed_tool_calls: 0,
+        failed_tool_calls: 0,
+        denied_tool_calls: 0,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        steps_without_usage: 0,
+        peak_estimate: 0,
+        input_budget: pipeline::profile_budget(deps.turn.profile)
+            .ok()
+            .map(|b| b.input_budget),
+        wall_clock: Duration::ZERO,
+        final_text: String::new(),
+        server_overflow: false,
+    };
+    let finish = |mut report: RunReport, stop: StopReason| {
+        report.stop = stop;
+        report.wall_clock = started.elapsed();
+        report
+    };
+
+    if let Some(system) = config.system_prompt {
+        match deps.turn.ledger.items(config.conversation_id) {
+            Ok(items) if items.is_empty() => {
+                let item = NewItem::new(
+                    config.conversation_id,
+                    &report.run_id,
+                    0,
+                    ItemKind::System,
+                    system,
+                );
+                if let Err(e) = deps.turn.ledger.append_item(item) {
+                    return finish(
+                        report,
+                        StopReason::Failed {
+                            error: e.to_string(),
+                        },
+                    );
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return finish(
+                    report,
+                    StopReason::Failed {
+                        error: e.to_string(),
+                    },
+                )
+            }
+        }
+    }
+
+    let tools = deps.registry.openai_tools();
+    let cap = report
+        .input_budget
+        .map(IngestionCap::for_budget)
+        .unwrap_or(IngestionCap {
+            max_tokens: crate::tools::cap::MIN_CAP_TOKENS,
+        });
+    let executor = ToolExecutor {
+        registry: deps.registry,
+        blobs: deps.blobs,
+        log: deps.executions,
+        cap,
+    };
+    let run_deadline = started + limits.max_wall_clock;
+    // Model requests and tools run under `step_cancel`, which the watchdog
+    // cancels when the caller cancels or the wall-clock limit passes, so an
+    // in-flight request cannot run past the run's deadline.
+    let watchdog = Watchdog::start(cancel.clone(), run_deadline);
+    let step_cancel = watchdog.handle.clone();
+    let interrupted = || {
+        if cancel.is_cancelled() {
+            StopReason::Cancelled
+        } else {
+            StopReason::LimitReached {
+                limit: Limit::WallClock,
+            }
+        }
+    };
+    let mut input = StepInput::User(config.prompt);
+
+    loop {
+        if cancel.is_cancelled() {
+            return finish(report, StopReason::Cancelled);
+        }
+        let limit = if report.steps >= limits.max_steps {
+            Some(Limit::Steps)
+        } else if report.total_tokens() >= limits.max_total_tokens {
+            Some(Limit::TotalTokens)
+        } else if Instant::now() >= run_deadline {
+            Some(Limit::WallClock)
+        } else {
+            None
+        };
+        if let Some(limit) = limit {
+            return finish(report, StopReason::LimitReached { limit });
+        }
+
+        let entry = match deps.turn.queue.enqueue(Priority::Foreground, "agent step") {
+            Ok((entry, _)) => entry,
+            Err(e) => {
+                return finish(
+                    report,
+                    StopReason::Failed {
+                        error: e.to_string(),
+                    },
+                )
+            }
+        };
+        let step = report.steps + 1;
+        let mut approved = 0;
+        let outcome = pipeline::run_step(
+            &deps.turn,
+            config.conversation_id,
+            std::mem::replace(&mut input, StepInput::ToolResults(Vec::new())),
+            &tools,
+            entry.id,
+            step_cancel.clone(),
+            &mut |event| {
+                match &event {
+                    TurnEvent::Started { estimate, .. }
+                    | TurnEvent::ToolResultsRecorded { estimate, .. } => approved = *estimate,
+                    _ => {}
+                }
+                on_event(AgentEvent::Step { step, event })
+            },
+        );
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(TurnError::Guard(refusal)) => {
+                return finish(report, StopReason::BudgetRefused { refusal })
+            }
+            Err(TurnError::Cancelled) => return finish(report, interrupted()),
+            Err(e) => {
+                report.server_overflow = matches!(
+                    e,
+                    TurnError::Provider(crate::provider::errors::ProviderError::ContextOverflow(_))
+                );
+                return finish(
+                    report,
+                    StopReason::Failed {
+                        error: e.to_string(),
+                    },
+                );
+            }
+        };
+        report.steps = step;
+        report.peak_estimate = report.peak_estimate.max(approved);
+        let response = &outcome.response;
+        if response.usage_reported {
+            report.prompt_tokens += u64::from(response.usage.prompt_tokens);
+            report.completion_tokens += u64::from(response.usage.completion_tokens);
+        } else {
+            report.steps_without_usage += 1;
+            report.prompt_tokens += u64::from(approved);
+            report.completion_tokens += u64::from(estimated_completion_tokens(response));
+        }
+        report.final_text = response.message.content.clone();
+        if response.tool_calls.is_empty() {
+            return finish(report, StopReason::Completed);
+        }
+
+        let mut results = Vec::with_capacity(response.tool_calls.len());
+        for call in &response.tool_calls {
+            if step_cancel.is_cancelled() {
+                return finish(report, interrupted());
+            }
+            report.tool_calls += 1;
+            let result = match deps.registry.get(&call.function_name) {
+                Some(spec) => match deps.policy.decide(spec, call) {
+                    Decision::Allow => {
+                        // The run's deadline reaches the tool only through the
+                        // watchdog's cancel, so a tool stopped by the
+                        // wall-clock limit always ends `interrupted`; a second
+                        // deadline here would race the cancel and sometimes
+                        // record a timeout (a failed call) instead.
+                        let deadline = Instant::now() + limits.tool_timeout;
+                        let ctx = ToolContext {
+                            workspace: deps.workspace,
+                            cancel: &step_cancel,
+                            deadline,
+                        };
+                        match executor.execute(&report.run_id, call, &ctx, &mut |t| {
+                            on_event(AgentEvent::Tool(t.clone()))
+                        }) {
+                            Ok(result) => result,
+                            Err(e) => {
+                                return finish(
+                                    report,
+                                    StopReason::Failed {
+                                        error: e.to_string(),
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Decision::Deny(reason) => {
+                        report.denied_tool_calls += 1;
+                        ToolResult::error(ErrorKind::Denied, reason)
+                    }
+                },
+                // Unknown tools are reported by the registry with the list.
+                None => executor.registry.call(
+                    call,
+                    &ToolContext::new(deps.workspace, cancel, Duration::from_secs(1)),
+                ),
+            };
+            match result.error_kind {
+                Some(ErrorKind::InvalidArguments | ErrorKind::UnknownTool) => {
+                    report.malformed_tool_calls += 1
+                }
+                Some(ErrorKind::Denied) | None => {}
+                Some(ErrorKind::Cancelled) => {
+                    on_event(AgentEvent::ToolResult {
+                        call: call.clone(),
+                        result,
+                    });
+                    return finish(report, interrupted());
+                }
+                Some(_) => report.failed_tool_calls += 1,
+            }
+            results.push(NewToolResult {
+                call_id: call.id.clone(),
+                tool: call.function_name.clone(),
+                text: result.to_model_text(),
+            });
+            on_event(AgentEvent::ToolResult {
+                call: call.clone(),
+                result,
+            });
+        }
+        input = StepInput::ToolResults(results);
+    }
+}
+
+/// Cancels its handle when the outer handle is cancelled or the deadline
+/// passes; stops watching when dropped.
+struct Watchdog {
+    handle: CancellationHandle,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Watchdog {
+    fn start(outer: CancellationHandle, deadline: Instant) -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let handle = CancellationHandle::new();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let (inner, stopping) = (handle.clone(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            while !stopping.load(Ordering::SeqCst) {
+                if outer.is_cancelled() || Instant::now() >= deadline {
+                    inner.cancel();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        Self {
+            handle,
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The completion tokens of a response whose server reported no usage: its
+/// text, its reasoning, and the tool calls it generated (a `write_file` call
+/// can carry a whole file in its arguments).
+fn estimated_completion_tokens(response: &crate::conversation::NormalizedResponse) -> u32 {
+    use crate::context::estimate::text_tokens;
+    let calls = if response.tool_calls.is_empty() {
+        0
+    } else {
+        let wire: Vec<serde_json::Value> = response
+            .tool_calls
+            .iter()
+            .map(|c| serde_json::json!({ "name": c.function_name, "arguments": c.arguments }))
+            .collect();
+        text_tokens(&serde_json::Value::Array(wire).to_string())
+    };
+    text_tokens(&response.message.content)
+        .saturating_add(text_tokens(&response.reasoning))
+        .saturating_add(calls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn spec(name: &'static str, permission: PermissionClass) -> ToolSpec {
+        ToolSpec {
+            name,
+            description: "",
+            parameters: json!({}),
+            permission,
+        }
+    }
+
+    #[test]
+    fn estimated_completion_counts_tool_call_payloads() {
+        use crate::conversation::NormalizedResponse;
+        let text_only = NormalizedResponse::text("ok");
+        let mut tool_only = NormalizedResponse::text("");
+        tool_only.tool_calls = vec![ToolCall {
+            id: "c".into(),
+            function_name: "write_file".into(),
+            arguments: json!({"path": "a.rs", "content": "fn main() { println!(\"hi\"); }\n".repeat(200)}),
+        }];
+        let file_tokens = crate::context::estimate::text_tokens(
+            tool_only.tool_calls[0].arguments["content"]
+                .as_str()
+                .unwrap(),
+        );
+        assert!(estimated_completion_tokens(&tool_only) >= file_tokens);
+        assert_eq!(
+            estimated_completion_tokens(&text_only),
+            crate::context::estimate::text_tokens("ok")
+        );
+    }
+
+    #[test]
+    fn the_read_only_policy_allows_reads_only() {
+        let call = ToolCall {
+            id: "c".into(),
+            function_name: "x".into(),
+            arguments: json!({}),
+        };
+        assert_eq!(
+            ReadOnlyPolicy.decide(&spec("read_file", PermissionClass::Read), &call),
+            Decision::Allow
+        );
+        for class in [
+            PermissionClass::Write,
+            PermissionClass::Destructive,
+            PermissionClass::Execute,
+        ] {
+            assert!(matches!(
+                ReadOnlyPolicy.decide(&spec("w", class), &call),
+                Decision::Deny(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn stop_reasons_serialize_with_a_kind_tag() {
+        let stop = StopReason::LimitReached {
+            limit: Limit::WallClock,
+        };
+        assert_eq!(
+            serde_json::to_value(stop).unwrap(),
+            json!({"kind": "limit_reached", "limit": "wall_clock"})
+        );
+        assert_eq!(
+            serde_json::to_value(StopReason::Completed).unwrap(),
+            json!({"kind": "completed"})
+        );
+    }
+
+    #[test]
+    fn default_limits_are_the_w1_values() {
+        let limits = RunLimits::default();
+        assert_eq!(limits.max_steps, 200);
+        assert_eq!(limits.max_total_tokens, 20_000_000);
+        assert_eq!(limits.max_wall_clock, Duration::from_secs(14_400));
+    }
+}

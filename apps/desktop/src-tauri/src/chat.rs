@@ -156,6 +156,8 @@ pub async fn chat_send(
                     }
                     Err(e) => tracing::error!("failed to serialize {CHAT_EVENT_NAME}: {e}"),
                 },
+                // The chat page offers no tools, so no tool results are sent.
+                TurnEvent::ToolResultsRecorded { .. } => {}
                 TurnEvent::Warning(warning) => emit(
                     &handle,
                     CHAT_WARNING_NAME,

@@ -212,11 +212,15 @@ impl OpenAiCompatibleProvider {
         reasoning_effort: Option<&str>,
         disable_thinking: bool,
     ) -> anyhow::Result<reqwest::RequestBuilder> {
+        let wire: Vec<serde_json::Value> = messages.iter().map(wire_message).collect();
         let mut body = serde_json::json!({
             "model": self.model_id(),
-            "messages": messages,
+            "messages": wire,
             "stream": true,
         });
+        if !options.tools.is_empty() {
+            body["tools"] = serde_json::Value::Array(options.tools.clone());
+        }
         if let Some(max_tokens) = options.max_tokens {
             body["max_tokens"] = serde_json::json!(max_tokens);
         }
@@ -705,6 +709,42 @@ struct FunctionDelta {
     arguments: Option<String>,
 }
 
+/// A message in the OpenAI chat format: tool calls carry their arguments as a
+/// JSON string, and an assistant message that only calls tools has `null`
+/// content.
+fn wire_message(message: &Message) -> serde_json::Value {
+    let mut wire = serde_json::json!({
+        "role": message.role,
+        "content": message.content,
+    });
+    if !message.tool_calls.is_empty() {
+        let calls: Vec<serde_json::Value> = message
+            .tool_calls
+            .iter()
+            .map(|call| {
+                let arguments = match &call.arguments {
+                    // Arguments the model sent as invalid JSON are echoed as sent.
+                    serde_json::Value::String(raw) => raw.clone(),
+                    other => other.to_string(),
+                };
+                serde_json::json!({
+                    "id": call.id,
+                    "type": "function",
+                    "function": { "name": call.function_name, "arguments": arguments },
+                })
+            })
+            .collect();
+        wire["tool_calls"] = serde_json::Value::Array(calls);
+        if message.content.is_empty() {
+            wire["content"] = serde_json::Value::Null;
+        }
+    }
+    if let Some(id) = &message.tool_call_id {
+        wire["tool_call_id"] = serde_json::json!(id);
+    }
+    wire
+}
+
 /// A tool call being assembled from streamed fragments.
 #[derive(Debug, Default, Clone)]
 struct PartialToolCall {
@@ -1186,6 +1226,40 @@ mod tests {
     }
 
     use super::split_think;
+
+    #[test]
+    fn wire_messages_use_the_openai_tool_format() {
+        use crate::conversation::models::ToolCall;
+        let mut assistant = Message::assistant("");
+        assistant.tool_calls = vec![
+            ToolCall {
+                id: "c1".into(),
+                function_name: "read_file".into(),
+                arguments: serde_json::json!({"path": "a"}),
+            },
+            ToolCall {
+                id: "c2".into(),
+                function_name: "x".into(),
+                arguments: serde_json::Value::String("{bad".into()),
+            },
+        ];
+        let wire = wire_message(&assistant);
+        assert_eq!(wire["content"], serde_json::Value::Null);
+        assert_eq!(wire["tool_calls"][0]["type"], "function");
+        assert_eq!(wire["tool_calls"][0]["function"]["name"], "read_file");
+        assert_eq!(
+            wire["tool_calls"][0]["function"]["arguments"],
+            "{\"path\":\"a\"}"
+        );
+        assert_eq!(wire["tool_calls"][1]["function"]["arguments"], "{bad");
+        let tool = wire_message(&Message::tool("c1", "out"));
+        assert_eq!(
+            tool,
+            serde_json::json!({"role": "tool", "content": "out", "tool_call_id": "c1"})
+        );
+        let plain = wire_message(&Message::user("hi"));
+        assert_eq!(plain, serde_json::json!({"role": "user", "content": "hi"}));
+    }
 
     #[test]
     fn split_think_separates_inline_think_block() {
