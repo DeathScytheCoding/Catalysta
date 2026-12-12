@@ -148,12 +148,20 @@ impl<'a> Runner<'a> {
     /// repository, the plan directory, and the output directory.
     fn hidden_material(&self, subject: &Subject, workspace: &Path) -> HiddenMaterial {
         let repo = subject.repo.as_deref().map(|r| self.plan.path(r));
+        let suite_dir = subject
+            .suite
+            .as_ref()
+            .and_then(|s| s.dir.as_deref())
+            .map(|d| self.plan.path(d));
         let mut paths: Vec<(&str, &Path)> = vec![
             ("plan directory", self.plan.base_dir.as_path()),
             ("run output directory", self.options.out_dir.as_path()),
         ];
         if let Some(repo) = &repo {
             paths.push(("source repository", repo.as_path()));
+        }
+        if let Some(suite_dir) = &suite_dir {
+            paths.push(("hidden suite source", suite_dir.as_path()));
         }
         HiddenMaterial::new(&paths, workspace)
     }

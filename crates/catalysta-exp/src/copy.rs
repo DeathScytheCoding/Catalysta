@@ -228,8 +228,20 @@ impl WorkingCopies {
             let mut excluded: Vec<&str> = vec![ALWAYS_EXCLUDED];
             excluded.extend(exclude.iter().map(String::as_str));
             for path in excluded {
+                // `-f`: the index is the temporary one read from `commit`, so
+                // git's check against the source repository's HEAD does not
+                // apply (it refuses a file that changed since `commit`).
                 indexed(
-                    &["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", path],
+                    &[
+                        "rm",
+                        "-r",
+                        "-q",
+                        "-f",
+                        "--cached",
+                        "--ignore-unmatch",
+                        "--",
+                        path,
+                    ],
                     &format!("leave out {path}"),
                 )?;
             }
@@ -268,6 +280,55 @@ pub(crate) mod tests {
         std::fs::write(repo.join("experiments/exp-1/suite.txt"), "HIDDEN\n").unwrap();
         init_snapshot(&repo, "source").unwrap();
         repo
+    }
+
+    #[test]
+    fn an_excluded_file_that_changed_since_the_commit_is_left_out() {
+        let repo = source_repo();
+        std::fs::write(repo.join("notes.txt"), "names E:/source\n").unwrap();
+        std::fs::write(repo.join("out1.txt"), "log\n").unwrap();
+        let commit_all = |message: &str| {
+            let mut add = git(&repo);
+            add.args(["add", "-A"]);
+            run(add, "add").unwrap();
+            let mut commit = git(&repo);
+            commit.args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--no-verify",
+                "-m",
+                message,
+            ]);
+            run(commit, "commit").unwrap();
+        };
+        commit_all("pin");
+        let mut pin = git(&repo);
+        pin.args(["rev-parse", "HEAD"]);
+        let pin = run(pin, "rev-parse").unwrap().trim().to_string();
+        // The file changes after the pinned commit, as PROJECT_CONTEXT.md does.
+        std::fs::write(repo.join("notes.txt"), "changed later\n").unwrap();
+        commit_all("later");
+        let copies = WorkingCopies::new(temp("copies-changed")).unwrap();
+        let copy = copies
+            .create_snapshot(
+                "run-1",
+                &repo,
+                &pin,
+                &["notes.txt".to_string(), "out*.txt".to_string()],
+            )
+            .unwrap();
+        assert!(copy.path().join("src/lib.rs").exists());
+        assert!(!copy.path().join("notes.txt").exists());
+        assert!(
+            !copy.path().join("out1.txt").exists(),
+            "globs are pathspecs"
+        );
     }
 
     #[test]

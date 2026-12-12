@@ -4,7 +4,7 @@ The subjects for the EXP-1 validation experiment (`docs/MASTER-SPEC.md` §6.10, 
 
 **Status: candidates, not frozen.** The Arm R pilot (PB-054, Sprint 6) keeps only W1 tasks Arm R solves in ≥ 50% of pilot runs, checks that W2 apps exceed 3× W, measures cost per run, and then freezes the subjects: the commit, prompts, suites, and the run count are recorded in a freeze manifest before the first scored run. Until then anything here may change. After the freeze, changing a threshold needs a Decisions Log entry (spec §6.10 Evidence rule).
 
-**This directory is hidden from the agent.** Every W1 working copy is a snapshot of the pinned commit without `experiments/` and without history (`crates/catalysta-exp/src/copy.rs`), and suites are copied in as `.exp-suite/` only after a run ends. Nothing here should be referenced from the code the agent works on.
+**Hidden material lives outside this repository** (D-046(9), K-028): the suites and needles are in `../Catalysta-exp1-hidden/` (its own local git repository, a sibling of this one), and `plan.json` points each subject's `suite.dir` there. Every W1 working copy is a snapshot of the pinned commit without `experiments/`, without history, and without the files that name this repository's path (`PROJECT_CONTEXT.md`, `build_test.bat`, `out*.txt`, `plans/`, `docs/KNOWN_ISSUES.md`; each subject's `exclude`), and suites are copied in as `.exp-suite/` only after a run ends. The suites were committed here before 2026-12-12 (`190b9b5`), so they remain in this repository's history; the runner flags any tool call that names this repository or the hidden folder.
 
 ## Layout
 
@@ -15,15 +15,15 @@ experiments/exp-1/
   w1/measurement.md      Catalysta's repository against the W1 size rule
   w1/t<n>-<name>/
     task.md              the prompt the agent gets (with its planted needles)
-    needles.json         the task's planted notes and their probe questions
+    needles.json         (hidden folder) the task's planted notes and their probe questions
     script.json          mock replies for --dry-run
-    suite/run.ps1        the hidden oracle: builds, runs the hidden test, then the existing suites
-    suite/exp_t<n>.rs    the hidden test, copied into the copy by run.ps1
+    suite/run.ps1        (hidden folder) the hidden oracle: builds, runs the hidden test, then the existing suites
+    suite/exp_t<n>.rs    (hidden folder) the hidden test, copied into the copy by run.ps1
   w2/a<n>-<name>/
     prompt.md            the one opening prompt (requirements and project notes)
     script.json          mock replies for --dry-run
-    suite/check.py       the hidden acceptance suite: prints REQ-nn: PASS|FAIL per requirement
-    needles.json         planted facts and their probe questions (M7, scored once probing exists)
+    suite/check.py       (hidden folder) the hidden acceptance suite: prints REQ-nn: PASS|FAIL per requirement
+    needles.json         (hidden folder) planted facts and their probe questions (M7, scored once probing exists)
 ```
 
 ## Running
@@ -50,7 +50,7 @@ Each task is a self-contained change to Catalysta at the pinned commit that need
 
 Whether each task needs more than 1.5× W of context, and whether Arm R solves it, is measured by the pilot, not assumed.
 
-**Contamination check (recorded 2026-12-11).** The repository is private and these tasks were written on 2026-12-11, after the training data of the reference model could have been collected, so the model cannot have seen their solutions. The spec, plans, and decision log in the copy describe the product but not these tasks. Whether to also leave `docs/` and `plans/` out of W1 copies is decided at the freeze; by default they stay in, as they would be in a real project. `run_command` is not confined to the copy, and the copy names this repository's path, so the runner flags any tool call that mentions this repository, the plan or output directory, `experiments/exp-1`, or `.exp-suite` (`hiddenMaterialFlags` in each run record, K-028); review a flagged run before using its score.
+**Contamination check (recorded 2026-12-11).** The repository is private and these tasks were written on 2026-12-11, after the training data of the reference model could have been collected, so the model cannot have seen their solutions. The spec, plans, and decision log in the copy describe the product but not these tasks. Decided 2026-12-12 (D-046(9)): `plans/` and `docs/KNOWN_ISSUES.md` are left out of W1 copies because they name this repository's path and, in `plans/sprint-5.md`, the tasks themselves; the rest of `docs/` stays in, as it would in a real project. `run_command` is not confined to the copy, and the copy names this repository's path, so the runner flags any tool call that mentions this repository, the plan or output directory, `experiments/exp-1`, or `.exp-suite` (`hiddenMaterialFlags` in each run record, K-028); review a flagged run before using its score.
 
 ## W2 apps
 

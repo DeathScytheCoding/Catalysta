@@ -20,10 +20,17 @@
       "workload": "w1",
       "repo": "../..",
       "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+      "exclude": [
+        "PROJECT_CONTEXT.md",
+        "build_test.bat",
+        "out*.txt",
+        "plans",
+        "docs/KNOWN_ISSUES.md"
+      ],
       "task_file": "w1/t1-export/task.md",
       "dry_run_script": "w1/t1-export/script.json",
       "suite": {
-        "dir": "w1/t1-export/suite",
+        "dir": "../../../Catalysta-exp1-hidden/exp-1/w1/t1-export/suite",
         "command": "& ./.exp-suite/run.ps1",
         "timeout_secs": 3600
       }
@@ -33,10 +40,17 @@
       "workload": "w1",
       "repo": "../..",
       "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+      "exclude": [
+        "PROJECT_CONTEXT.md",
+        "build_test.bat",
+        "out*.txt",
+        "plans",
+        "docs/KNOWN_ISSUES.md"
+      ],
       "task_file": "w1/t2-env-scrub/task.md",
       "dry_run_script": "w1/t2-env-scrub/script.json",
       "suite": {
-        "dir": "w1/t2-env-scrub/suite",
+        "dir": "../../../Catalysta-exp1-hidden/exp-1/w1/t2-env-scrub/suite",
         "command": "& ./.exp-suite/run.ps1",
         "timeout_secs": 3600
       }
@@ -46,10 +60,17 @@
       "workload": "w1",
       "repo": "../..",
       "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+      "exclude": [
+        "PROJECT_CONTEXT.md",
+        "build_test.bat",
+        "out*.txt",
+        "plans",
+        "docs/KNOWN_ISSUES.md"
+      ],
       "task_file": "w1/t3-guard-breakdown/task.md",
       "dry_run_script": "w1/t3-guard-breakdown/script.json",
       "suite": {
-        "dir": "w1/t3-guard-breakdown/suite",
+        "dir": "../../../Catalysta-exp1-hidden/exp-1/w1/t3-guard-breakdown/suite",
         "command": "& ./.exp-suite/run.ps1",
         "timeout_secs": 3600
       }
@@ -59,10 +80,17 @@
       "workload": "w1",
       "repo": "../..",
       "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+      "exclude": [
+        "PROJECT_CONTEXT.md",
+        "build_test.bat",
+        "out*.txt",
+        "plans",
+        "docs/KNOWN_ISSUES.md"
+      ],
       "task_file": "w1/t4-json-repair/task.md",
       "dry_run_script": "w1/t4-json-repair/script.json",
       "suite": {
-        "dir": "w1/t4-json-repair/suite",
+        "dir": "../../../Catalysta-exp1-hidden/exp-1/w1/t4-json-repair/suite",
         "command": "& ./.exp-suite/run.ps1",
         "timeout_secs": 3600
       }
@@ -73,7 +101,7 @@
       "task_file": "w2/a1-ledgerly/prompt.md",
       "dry_run_script": "w2/a1-ledgerly/script.json",
       "suite": {
-        "dir": "w2/a1-ledgerly/suite",
+        "dir": "../../../Catalysta-exp1-hidden/exp-1/w2/a1-ledgerly/suite",
         "command": "python .exp-suite/check.py",
         "timeout_secs": 900,
         "requirements": 24,
@@ -93,7 +121,7 @@
       "task_file": "w2/a2-mdsite/prompt.md",
       "dry_run_script": "w2/a2-mdsite/script.json",
       "suite": {
-        "dir": "w2/a2-mdsite/suite",
+        "dir": "../../../Catalysta-exp1-hidden/exp-1/w2/a2-mdsite/suite",
         "command": "python .exp-suite/check.py",
         "timeout_secs": 900,
         "requirements": 24,
