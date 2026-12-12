@@ -29,6 +29,8 @@ use catalysta_core::settings::ProviderProfile;
 /// A spawned mock endpoint that is shut down when dropped.
 struct MockEndpoint {
     child: Child,
+    /// `http://127.0.0.1:<port>`, from the mock's banner.
+    base_url: String,
 }
 
 impl Drop for MockEndpoint {
@@ -78,30 +80,42 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// Launch the mock endpoint on the given port.
-fn spawn_mock(port: u16) -> MockEndpoint {
-    let binary = mock_binary_path();
-    let child = Command::new(&binary)
-        .args(["--host", "127.0.0.1", "--port"])
-        .arg(port.to_string())
+/// Launch the mock endpoint on a port it picks (`--port 0`), with `flags`.
+///
+/// The mock prints `catalysta-mock listening on <url>` once bound, so parallel
+/// tests never share a mock (K-026).
+fn spawn_mock_with_args(flags: &[&str]) -> MockEndpoint {
+    use std::io::BufRead;
+    let mut child = Command::new(mock_binary_path())
+        .args(["--host", "127.0.0.1", "--port", "0"])
+        .args(flags)
+        .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("spawn the mock endpoint binary");
-    MockEndpoint { child }
+    let stdout = child.stdout.take().expect("mock stdout");
+    let mut reader = std::io::BufReader::new(stdout);
+    let mut line = String::new();
+    reader.read_line(&mut line).expect("read the mock banner");
+    // Keep draining: the mock may print more, and a closed pipe would kill it.
+    std::thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()));
+    let base_url = line
+        .trim()
+        .strip_prefix("catalysta-mock listening on ")
+        .unwrap_or_else(|| panic!("unexpected mock banner: {line}"))
+        .trim_end_matches('/')
+        .to_string();
+    MockEndpoint { child, base_url }
 }
 
-/// Launch the mock endpoint with an optional feature flag appended.
-///
-/// The `--fail-models` and `--fail-auth` flags exercise the mock's error paths
-/// against the real provider.
-fn spawn_mock_with_flag(port: u16, flag: &str) -> MockEndpoint {
-    let binary = mock_binary_path();
-    let child = Command::new(&binary)
-        .args(["--host", "127.0.0.1", "--port"])
-        .arg(port.to_string())
-        .arg(flag)
-        .spawn()
-        .expect("spawn the mock endpoint binary");
-    MockEndpoint { child }
+/// Launch the mock endpoint with no flags.
+fn spawn_mock() -> MockEndpoint {
+    spawn_mock_with_args(&[])
+}
+
+/// Launch the mock endpoint with one feature flag (`--fail-models`,
+/// `--fail-auth`, ...), to exercise its error paths against the real provider.
+fn spawn_mock_with_flag(flag: &str) -> MockEndpoint {
+    spawn_mock_with_args(&[flag])
 }
 
 /// Options that ask for streamed usage, as the chat pipeline does.
@@ -124,52 +138,24 @@ fn true_prompt_tokens(text: &str) -> u32 {
     )
 }
 
-/// Launch the mock endpoint with any combination of flags.
-fn spawn_mock_with_args(port: u16, flags: &[&str]) -> MockEndpoint {
-    let binary = mock_binary_path();
-    let child = Command::new(&binary)
-        .args(["--host", "127.0.0.1", "--port"])
-        .arg(port.to_string())
-        .args(flags)
-        .spawn()
-        .expect("spawn the mock endpoint binary");
-    MockEndpoint { child }
-}
-
 /// Launch the mock endpoint with `--fail-models` (503 on `/v1/models`).
-fn spawn_mock_fail_models(port: u16) -> MockEndpoint {
-    spawn_mock_with_flag(port, "--fail-models")
+fn spawn_mock_fail_models() -> MockEndpoint {
+    spawn_mock_with_flag("--fail-models")
 }
 
 /// Launch the mock endpoint with `--stream` (SSE chat completions).
-fn spawn_mock_stream(port: u16) -> MockEndpoint {
-    spawn_mock_with_flag(port, "--stream")
+fn spawn_mock_stream() -> MockEndpoint {
+    spawn_mock_with_flag("--stream")
 }
 
 /// Launch the mock endpoint with `--stream` and `--slow` (delayed tokens).
-fn spawn_mock_stream_slow(port: u16) -> MockEndpoint {
-    let binary = mock_binary_path();
-    let child = Command::new(&binary)
-        .args(["--host", "127.0.0.1", "--port"])
-        .arg(port.to_string())
-        .arg("--stream")
-        .arg("--slow")
-        .spawn()
-        .expect("spawn the streaming mock endpoint binary");
-    MockEndpoint { child }
+fn spawn_mock_stream_slow() -> MockEndpoint {
+    spawn_mock_with_args(&["--stream", "--slow"])
 }
 
 /// Launch the mock endpoint with `--stream` and `--fail-once` (503 then stream).
-fn spawn_mock_stream_fail_once(port: u16) -> MockEndpoint {
-    let binary = mock_binary_path();
-    let child = Command::new(&binary)
-        .args(["--host", "127.0.0.1", "--port"])
-        .arg(port.to_string())
-        .arg("--stream")
-        .arg("--fail-once")
-        .spawn()
-        .expect("spawn the streaming mock endpoint binary");
-    MockEndpoint { child }
+fn spawn_mock_stream_fail_once() -> MockEndpoint {
+    spawn_mock_with_args(&["--stream", "--fail-once"])
 }
 
 /// Poll the mock endpoint's TCP port until it accepts connections (or give up).
@@ -215,9 +201,8 @@ fn from_profile_rejects_profile_without_model_id() {
 
 #[test]
 fn provider_reports_identity_and_discovers_mock_models() {
-    let port = free_port();
-    let _mock = spawn_mock(port);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock();
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -241,9 +226,8 @@ fn provider_reports_identity_and_discovers_mock_models() {
 
 #[test]
 fn connectivity_reports_connected_against_running_mock() {
-    let port = free_port();
-    let _mock = spawn_mock(port);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock();
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -278,9 +262,8 @@ fn connectivity_reports_disconnected_when_mock_not_running() {
 
 #[test]
 fn capability_probe_marks_model_list_as_discovered() {
-    let port = free_port();
-    let _mock = spawn_mock(port);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock();
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -320,9 +303,8 @@ fn fail_models_flag_is_handled_without_panicking() {
     // contract under test is that a failing endpoint is handled gracefully: model
     // discovery returns an empty list (a 503 body carries no valid model data)
     // rather than panicking, matching the unreachable-endpoint contract.
-    let port = free_port();
-    let _mock = spawn_mock_fail_models(port);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_fail_models();
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -353,9 +335,8 @@ fn fail_models_flag_is_handled_without_panicking() {
 fn streamed_chat_reassembles_tokens_in_order_and_parses_usage() {
     // AC-PR-1: a streamed chat round-trips through the provider, reassembling the
     // deterministic token order and recovering the final usage block.
-    let port = free_port();
-    let _mock = spawn_mock_stream(port);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_stream();
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -400,9 +381,8 @@ fn streamed_chat_reassembles_tokens_in_order_and_parses_usage() {
 fn streamed_chat_ignores_sse_comments_and_non_data_fields() {
     // K-017: the mock interleaves `:` comments and `event:`/`id:`/`retry:` fields
     // with the data lines, as real endpoints do. They must not corrupt the stream.
-    let port = free_port();
-    let _mock = spawn_mock_stream(port);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_stream();
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -431,9 +411,8 @@ fn streamed_chat_ignores_sse_comments_and_non_data_fields() {
 fn streamed_chat_is_cancellable_before_completion() {
     // AC-PR-1: cancellation returns sub-second; with `--slow` tokens trickle out
     // and cancelling mid-stream must interrupt the provider quickly.
-    let port = free_port();
-    let _mock = spawn_mock_stream_slow(port);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_stream_slow();
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -467,9 +446,8 @@ fn streamed_chat_is_cancellable_before_completion() {
 fn cancellation_during_retry_after_wait_is_sub_second() {
     // AC-PR-1: the mock fails the first attempt with `Retry-After: 20`. Cancelling
     // while the provider waits that out must still return in under a second.
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--fail-once", "--retry-after", "20"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--fail-once", "--retry-after", "20"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -501,9 +479,8 @@ fn cancellation_during_retry_after_wait_is_sub_second() {
 fn retry_after_beyond_the_cap_surfaces_the_error() {
     // A `Retry-After` longer than the provider will wait is not retried early:
     // the 503 surfaces as a Server error straight away.
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--fail-once", "--retry-after", "120"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--fail-once", "--retry-after", "120"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -522,9 +499,8 @@ fn retry_after_beyond_the_cap_surfaces_the_error() {
 fn streamed_parallel_tool_calls_are_assembled_from_partial_json() {
     // AC-PR-1: tool calls (single/parallel/partial JSON). The mock streams two
     // calls whose argument fragments interleave and cut through JSON tokens.
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--tool-calls"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--tool-calls"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -573,9 +549,8 @@ fn streamed_parallel_tool_calls_are_assembled_from_partial_json() {
 fn auth_failure_surfaces_as_provider_error() {
     // AC-PR-1: a 401 chat completion surfaces as ProviderError::Authentication,
     // not as a streamed success.
-    let port = free_port();
-    let _mock = spawn_mock_with_flag(port, "--fail-auth");
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_flag("--fail-auth");
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -596,9 +571,8 @@ fn fail_then_succeed_retries_and_completes() {
     // AC-PR-1 / S3-05: the retry loop must recover a transient failure. The mock
     // fails the first chat-completion attempt with a retryable 503 and serves the
     // stream on the next attempt. A successful completion proves the loop retried.
-    let port = free_port();
-    let _mock = spawn_mock_stream_fail_once(port);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_stream_fail_once();
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
 
     let profile = connectable_profile("p1", &base_url);
@@ -641,9 +615,8 @@ fn fail_then_succeed_retries_and_completes() {
 
 #[test]
 fn usage_is_reported_only_when_requested() {
-    let port = free_port();
-    let _mock = spawn_mock_stream(port);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_stream();
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
 
@@ -665,9 +638,8 @@ fn usage_is_reported_only_when_requested() {
 #[test]
 fn rejected_stream_options_fall_back_once_and_are_remembered() {
     // PR-10 / K-016: a server that refuses `stream_options` still chats.
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-stream-options"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--reject-stream-options"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
 
@@ -691,9 +663,8 @@ fn rejected_stream_options_fall_back_once_and_are_remembered() {
 
 #[test]
 fn a_request_over_the_window_surfaces_as_context_overflow() {
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--context-window", "64"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--context-window", "64"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
 
@@ -724,9 +695,8 @@ fn a_request_over_the_window_surfaces_as_context_overflow() {
 #[test]
 fn max_tokens_counts_against_the_window() {
     // The mock checks prompt + max_tokens, as servers that reserve output do.
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--context-window", "64"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--context-window", "64"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
     let options = ChatOptions {
@@ -744,12 +714,8 @@ fn max_tokens_counts_against_the_window() {
 
 #[test]
 fn skewed_and_wrong_usage_are_reported_as_configured() {
-    let port = free_port();
-    let _mock = spawn_mock_with_args(
-        port,
-        &["--stream", "--token-skew", "1.5", "--usage-factor", "0.5"],
-    );
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--token-skew", "1.5", "--usage-factor", "0.5"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
     let response = provider
@@ -775,9 +741,8 @@ fn a_reply_longer_than_the_request_timeout_still_completes() {
     // Regression: the request timeout was a total timeout, so any reply that
     // took longer to stream than the timeout was cut off and lost. ~27 lines at
     // 50 ms take well over the 400 ms timeout; each gap is far under it.
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--token-delay-ms", "50"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--token-delay-ms", "50"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let mut profile = connectable_profile("p1", &base_url);
     profile.model.request_timeout_ms = 400;
@@ -800,9 +765,8 @@ fn a_reply_longer_than_the_request_timeout_still_completes() {
 #[test]
 fn a_stalled_stream_still_times_out() {
     // A gap between chunks longer than the request timeout fails the request.
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--token-delay-ms", "1500"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--token-delay-ms", "1500"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let mut profile = connectable_profile("p1", &base_url);
     profile.model.request_timeout_ms = 300;
@@ -818,9 +782,8 @@ fn a_stalled_stream_still_times_out() {
 fn a_slow_start_within_the_response_start_timeout_completes() {
     // A local server reading a long prompt sends nothing for longer than the
     // request timeout; the response start timeout covers that wait (D-038).
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--start-delay-ms", "1200"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--start-delay-ms", "1200"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let mut profile = connectable_profile("p1", &base_url);
     profile.model.request_timeout_ms = 300;
@@ -838,9 +801,8 @@ fn a_slow_start_within_the_response_start_timeout_completes() {
 
 #[test]
 fn a_reply_that_never_starts_hits_the_response_start_timeout() {
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--start-delay-ms", "5000"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--start-delay-ms", "5000"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let mut profile = connectable_profile("p1", &base_url);
     profile.model.request_timeout_ms = 30_000;
@@ -861,9 +823,8 @@ fn a_reply_that_never_starts_hits_the_response_start_timeout() {
 #[test]
 fn rejected_reasoning_effort_falls_back_once_and_is_remembered() {
     // PR-12: a server that refuses `reasoning_effort` still chats.
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-reasoning-effort"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--reject-reasoning-effort"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
     let options = ChatOptions {
@@ -897,9 +858,8 @@ fn rejected_reasoning_effort_falls_back_once_and_is_remembered() {
 fn reasoning_effort_is_sent_only_when_set() {
     // The mock rejects the field whenever it is present, so a request without
     // it (reasoning Off) must not trip the fallback.
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-reasoning-effort"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--reject-reasoning-effort"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
     provider
@@ -916,9 +876,8 @@ fn reasoning_effort_is_sent_only_when_set() {
 #[test]
 fn rejected_thinking_switch_falls_back_once_and_is_remembered() {
     // D-035: a server that refuses `chat_template_kwargs` still chats.
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-chat-template-kwargs"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--reject-chat-template-kwargs"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
     let options = ChatOptions {
@@ -951,9 +910,8 @@ fn rejected_thinking_switch_falls_back_once_and_is_remembered() {
 #[test]
 fn rejected_seed_falls_back_once_and_is_remembered() {
     // K-024: the seed is sent, and a server that refuses it still chats.
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-seed"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--reject-seed"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
     let options = ChatOptions {
@@ -982,9 +940,8 @@ fn rejected_seed_falls_back_once_and_is_remembered() {
 
 #[test]
 fn no_seed_is_sent_when_none_is_set() {
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-seed"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--reject-seed"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
     provider
@@ -1000,9 +957,8 @@ fn no_seed_is_sent_when_none_is_set() {
 
 #[test]
 fn the_thinking_switch_is_sent_only_when_thinking_is_off() {
-    let port = free_port();
-    let _mock = spawn_mock_with_args(port, &["--stream", "--reject-chat-template-kwargs"]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--stream", "--reject-chat-template-kwargs"]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
     let thinking_on = ChatOptions {
@@ -1035,10 +991,9 @@ fn scripted_mock_drives_a_tool_round_trip() {
         ]}"#,
     )
     .unwrap();
-    let port = free_port();
     let script_arg = script.to_string_lossy().into_owned();
-    let _mock = spawn_mock_with_args(port, &["--script", &script_arg]);
-    let base_url = format!("http://127.0.0.1:{port}");
+    let mock = spawn_mock_with_args(&["--script", &script_arg]);
+    let base_url = mock.base_url.clone();
     wait_until_ready(&base_url);
     let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
     let tools = vec![serde_json::json!({
