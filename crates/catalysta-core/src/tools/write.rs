@@ -25,7 +25,9 @@ pub fn write_tools() -> Vec<Box<dyn Tool>> {
     ]
 }
 
-/// Write `bytes` to `path` through a temporary sibling and a rename.
+/// Write `bytes` to `path` through a temporary sibling and a rename. On Unix
+/// an existing file's permissions are copied to the replacement, so an edit
+/// neither drops an executable bit nor widens a restrictive mode.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -39,6 +41,13 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         crate::context::new_id("w")
     ));
     std::fs::write(&temp, bytes)?;
+    #[cfg(unix)]
+    if let Ok(existing) = std::fs::metadata(path) {
+        if let Err(e) = std::fs::set_permissions(&temp, existing.permissions()) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(e);
+        }
+    }
     std::fs::rename(&temp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&temp);
     })
@@ -391,6 +400,36 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "no temporary files left behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_file_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("perms");
+        let script = dir.write("run.sh", "echo a\n");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let secret = dir.write("secret.txt", "a\n");
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(
+            run(
+                &EditFile,
+                &dir,
+                json!({"path": "run.sh", "old_text": "a", "new_text": "b"})
+            )
+            .ok
+        );
+        assert!(
+            run(
+                &WriteFile,
+                &dir,
+                json!({"path": "secret.txt", "content": "b"})
+            )
+            .ok
+        );
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&script), 0o755);
+        assert_eq!(mode(&secret), 0o600);
     }
 
     #[test]
