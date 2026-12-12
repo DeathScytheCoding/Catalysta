@@ -64,7 +64,9 @@ fn mock_binary_path() -> PathBuf {
     } else {
         "release"
     };
-    target_dir.join(profile).join("catalysta-mock.exe")
+    target_dir
+        .join(profile)
+        .join(format!("catalysta-mock{}", std::env::consts::EXE_SUFFIX))
 }
 
 /// Bind a free TCP port and return its number.

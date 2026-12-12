@@ -56,6 +56,41 @@ jobs:
       - name: Run tests
         run: cargo test --workspace
 
+  # The core, the experiment runner, and the mock on Linux, so the Unix-only
+  # code (process groups in run_command, file permissions in the write tools)
+  # is built and tested. The desktop crate is left out: it needs the WebKitGTK
+  # system packages and has no Unix-specific code.
+  rust-linux:
+    name: Rust core (ubuntu-latest, stable)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          components: clippy
+          override: true
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/bin
+          key: rust-cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build
+        run: cargo build -p catalysta-core -p catalysta-exp -p catalysta-mock
+
+      - name: Run clippy (deny warnings)
+        run: cargo clippy -p catalysta-core -p catalysta-exp -p catalysta-mock --all-targets --all-features -- -D warnings
+
+      - name: Run tests
+        run: cargo test -p catalysta-core -p catalysta-exp -p catalysta-mock
+
   frontend:
     name: Frontend (windows-latest, node)
     runs-on: windows-latest
