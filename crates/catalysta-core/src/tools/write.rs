@@ -223,6 +223,29 @@ impl Tool for WriteFile {
 /// `delete_file`: delete one file.
 pub struct DeleteFile;
 
+/// The directory entry `input` names, without following it if it is a link:
+/// the parent is resolved inside the workspace (`PI-6`) and the last
+/// component is joined as is. Resolving the whole path would follow a link to
+/// its target, so deleting a link would delete the file it points to.
+fn entry_path(ctx: &ToolContext<'_>, input: &str) -> Result<std::path::PathBuf, ToolResult> {
+    let given = Path::new(input);
+    let name = match given.components().next_back() {
+        Some(std::path::Component::Normal(name)) => name.to_os_string(),
+        _ => {
+            return Err(ToolResult::error(
+                ErrorKind::InvalidArguments,
+                format!("{input} does not name a file"),
+            ))
+        }
+    };
+    let parent = match given.parent().map(|p| p.to_string_lossy().into_owned()) {
+        Some(p) if !p.is_empty() => p,
+        _ => ".".to_string(),
+    };
+    let parent = ctx.resolve(&parent)?;
+    Ok(parent.join(name))
+}
+
 impl Tool for DeleteFile {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
@@ -242,12 +265,20 @@ impl Tool for DeleteFile {
     }
 
     fn execute(&self, args: &Value, ctx: &ToolContext<'_>) -> ToolResult {
-        let path = match ctx.resolve(args["path"].as_str().unwrap_or_default()) {
+        let input = args["path"].as_str().unwrap_or_default();
+        let path = match entry_path(ctx, input) {
             Ok(p) => p,
             Err(e) => return e,
         };
         let shown = ctx.workspace.relative(&path);
         match std::fs::symlink_metadata(&path) {
+            // A link is removed itself; what it points to is never touched.
+            Ok(meta) if meta.file_type().is_symlink() => {
+                match std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path)) {
+                    Ok(()) => ToolResult::ok(format!("deleted the link {shown}")),
+                    Err(e) => not_found_or_io(e, &shown),
+                }
+            }
             Ok(meta) if meta.is_dir() => ToolResult::error(
                 ErrorKind::InvalidArguments,
                 format!("{shown} is a directory; delete_file deletes files only"),
@@ -450,5 +481,56 @@ mod tests {
             run(&DeleteFile, &dir, json!({"path": "../x"})).error_kind,
             Some(ErrorKind::OutsideWorkspace)
         );
+        for bad in [".", "d/..", "d/."] {
+            assert_eq!(
+                run(&DeleteFile, &dir, json!({"path": bad})).error_kind,
+                Some(ErrorKind::InvalidArguments),
+                "{bad}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn deleting_a_junction_removes_the_link_not_its_target() {
+        let dir = TempDir::new("delete-junction");
+        let outside = TempDir::new("delete-junction-target");
+        outside.write("keep.txt", "keep");
+        let link = dir.path().join("link");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(outside.path())
+            .output()
+            .expect("run mklink");
+        assert!(made.status.success(), "mklink /J failed: {made:?}");
+        // A file reached through the junction is still outside the workspace.
+        assert_eq!(
+            run(&DeleteFile, &dir, json!({"path": "link/keep.txt"})).error_kind,
+            Some(ErrorKind::OutsideWorkspace)
+        );
+        let removed = run(&DeleteFile, &dir, json!({"path": "link"}));
+        assert!(removed.ok, "{removed:?}");
+        assert!(removed.content.contains("deleted the link link"));
+        assert!(std::fs::symlink_metadata(&link).is_err());
+        assert_eq!(read(&outside, "keep.txt"), "keep");
+    }
+
+    #[test]
+    fn deleting_a_symlink_removes_the_link_not_its_target() {
+        let dir = TempDir::new("delete-symlink");
+        dir.write("target.txt", "keep");
+        let link = dir.path().join("link.txt");
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(dir.path().join("target.txt"), &link);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(dir.path().join("target.txt"), &link);
+        if made.is_err() {
+            eprintln!("skipped: cannot create symlinks here ({made:?})");
+            return;
+        }
+        assert!(run(&DeleteFile, &dir, json!({"path": "link.txt"})).ok);
+        assert!(std::fs::symlink_metadata(&link).is_err());
+        assert_eq!(read(&dir, "target.txt"), "keep");
     }
 }
