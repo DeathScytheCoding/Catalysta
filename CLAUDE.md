@@ -3,5 +3,9 @@
 - Run `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` from the root.
 - Add a Decisions Log entry in `docs/DECISIONS.md` for any change that weakens an acceptance threshold.
 - Sprint 5 (PB-015, PB-057, PB-024, PB-043, PB-055) was authorized by the Product Owner on 2026-12-11 (D-041); do not start Sprint 6 work without explicit authorization.
-- Build each feature or fix on its own branch and squash-merge it into the sprint branch; do not push until the Product Owner approves after review.
+- Sprint branching:
+  - Do sprint work on a `sprint/sprint-N` branch cut from `main`.
+  - Build every feature, fix, or other single task of that sprint on its own branch cut from the sprint branch (for example `feat/<name>`, `fix/<name>`, `docs/<name>`).
+  - Bring each task branch back with `git merge --squash` and one commit, then delete the task branch, so every commit on the sprint branch is exactly one task.
+  - Do not push any branch until the Product Owner approves after review.
 - Keep text files LF-ended to match `.gitattributes` and rustfmt's `newline_style`.

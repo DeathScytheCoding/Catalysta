@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Document purpose** | Primary source of truth for product scope, architecture, requirements, acceptance criteria, and roadmap |
-| **Version** | 3.2 (context-first MVP re-scope, 3.0; plan-review corrections, 3.1, D-025; PO decisions and EXP-1 rewrite, 3.2, D-026 and D-027; all in `docs/DECISIONS.md`) |
+| **Version** | 3.2 (context-first MVP re-scope, 3.0; plan-review corrections, 3.1, D-025; PO decisions and EXP-1 rewrite, 3.2, D-026 and D-027; permissions and projects, 3.3, D-044; all in `docs/DECISIONS.md`) |
 | **Date** | 2026-12-09 |
 | **Status** | Planning / pre-MVP. Re-scoped 2026-12-09 (Decisions D-019–D-024); the superseded orchestrator-first scope is preserved in §8, not deleted |
 | **Working title** | Catalysta |
@@ -98,11 +98,12 @@ The orchestration and context-management capabilities that the v2.0 spec and the
 | Project memory | Typed, agent-maintained entries (`decision`, `architecture_note`, `known_issue`, `dead_end`, `backlog_item`, `plan`) with revisions, links, and provenance; structured/keyword retrieval only (§4.6) |
 | IDE surface | Embedded editor component (CodeMirror 6) for viewing, light editing, and diffs; file explorer, tabs, integrated terminal, search, file watching; changed-files panel with checkpoints/revert |
 | Git tools | Status, diff, stage/unstage, commit, branch. UI-driven; read-only for the model by default (§4.1) |
-| Tool system & permissions | Built-in tools only; per-mode allowlists; permission modes Ask me, DCG (destructive command guard), and Full-send (`PM-9`; the reviewer-subagent "Auto-approve" mode is deferred with subagents) |
+| Tool system & permissions | Built-in tools only; per-mode allowlists; per-chat permission modes Ask, Custom (saved command-prefix rules), and Unchained (`PM-9`, D-044; the reviewer-subagent "Auto-approve" mode is deferred with subagents) |
+| Projects | Folders added as projects with a trust dialog, additional trusted folders, chats grouped by project, and a sandbox folder per chat (`PJ-1`–`PJ-5`) |
 | Modes & prompts | Preliminary Plan, Code, and Debug prompts (the Orchestrator mode and prompt are deferred) |
 | Settings | Providers, Context, Permissions, Editor, Workspace, Memory, Git, and Diagnostics pages; the Agents page is reduced to mode manifests and autonomy limits |
 | Persistence | SQLite ledger, event log, settings, project memory, crash recovery |
-| Security baseline | Prompt-injection defenses, path scoping, tool approvals, workspace trust |
+| Security baseline | Prompt-injection defenses, path scoping, tool approvals, project trust |
 | Testing | Mock endpoint, soak/retention harness, fault injection, EXP-1 experiment harness |
 
 ### 2.2 Out of scope (deferred / future phases; see §8)
@@ -327,23 +328,53 @@ The MVP provides the Git operations a developer needs around an AI-assisted edit
 
 **Permissions and approvals**
 
-- `PM-1` A policy engine decides **allow / ask / deny** for each tool call from: tool permission class, target paths, command content, workspace trust state, and user settings. Decisions are made **in code only**; no model-authored text can influence them.
-- `PM-2` Default policy:
-  - read within workspace: allow
-  - write within workspace: allow (edits are checkpointed and revertible)
-  - delete: ask
-  - `run_command`: ask, except user-configured exact-match allow patterns (`PM-5`)
-  - anything outside the workspace root, or in protected paths (`PI-6`): ask (writes) or deny (configurable)
+- `PM-1` A policy engine decides **allow / ask / deny** for each tool call from: tool permission class, target paths, command content, the chat's scope and permission mode, project trust state, saved rules, and user settings. Decisions are made **in code only**; no model-authored text can influence them.
+- `PM-2` **Scope** (D-044). Every chat has a *scope*: the folders it may write to and delete in without asking.
+  - A chat outside a project: its sandbox folder only (`PJ-4`).
+  - A chat in a project: the project root, the project's additional trusted folders (`PJ-3`), and its sandbox.
+
+  Reads are allowed anywhere except sensitive paths (`PI-6`). Hard-denied paths (`PI-6`) are refused in every mode. Everything else is decided by the chat's permission mode (`PM-9`).
 - `PM-3` The approval UI MUST show the **actual structured call** (full command string, absolute target paths, diff for edits) generated from the parsed tool call. Model-provided rationale may be shown but MUST be visually separated and labeled as model-authored.
-- `PM-4` An approval applies to **one specific call**. "Allow similar" rules are explicit, user-created, and scoped (tool + exact pattern + workspace).
-- `PM-5` Auto-approve patterns for commands MUST use strict parsing: commands containing shell metacharacters (`; | & > < $( )` backticks, redirections, command substitution) are never auto-approved by a pattern.
+- `PM-4` An approval applies to **one specific call**. Saved rules (`PM-10`) are created only by the user, from an approval prompt's "Always approve" or in Settings. A rule belongs to one project, or to the global list used by chats outside a project. The model cannot create, change, or see the rules.
+- `PM-5` Commands are parsed strictly. A command containing redirection (`>`, `>>`, `<`), command substitution (`$( )`, backticks, `<( )`), PowerShell `Invoke-Expression`/`iex`, `-EncodedCommand`, or script blocks (`& { }`), a nested shell (`cmd /c`, `powershell -Command`, `bash -c`) with a script argument, an environment assignment, or anything the parser cannot fully analyze never matches a saved rule and is never offered "Always approve". It asks.
 - `PM-6` **[DEFERRED]** (subagents, §8.1) Subagents would inherit the same policy engine and gain no authority from orchestrator text. In the MVP there is a single agent; approval requests are routed to the user in the chat pane.
 - `PM-7` Autonomy limits (configurable): max turns, max tokens, and wall-clock time per run; reaching a limit pauses/escalates rather than silently stopping.
-- `PM-9` **Permission modes** (D-027). The user picks one per workspace; all three sit on top of the policy engine (`PM-1`), so hard denies, path confinement (`PI-6`), and untrusted-workspace restrictions (`PI-4`) apply in every mode.
-  - **Ask me** (default): the `PM-2` policy. Reads and workspace writes are allowed; deletes, `run_command` (except exact-match allow patterns, `PM-5`), and writes outside the workspace or to protected paths ask.
-  - **DCG, destructive command guard:** like Ask me, except that `run_command` runs without asking **unless the guard flags it**, in which case it asks. The guard flags, at minimum: recursive or forced deletes (`rm -r`, `Remove-Item -Recurse`, `del /s`, `rmdir /s`); force or history-rewriting Git (`push --force`, `reset --hard`, `clean`, `branch -D`, `checkout --`/`restore` that discards changes); disk, partition, and format tools; registry, service, and scheduled-task changes; permission and ownership changes; package-manager uninstall or global installs; any path argument outside the workspace; and any command the guard cannot fully parse (shell metacharacters, command substitution, aliases it cannot resolve). **It fails closed:** when in doubt, it asks. File deletes through `delete_file` still ask.
-  - **Full-send:** everything inside the workspace runs without asking, including deletes and commands; writes outside the workspace and to protected paths still ask. Not available in an untrusted workspace.
+- `PM-9` **Permission modes** (D-027, replaced by D-044). The user picks one per chat (`PM-12`). All three sit on top of the policy engine (`PM-1`), so hard denies (`PI-6`), catastrophic-command prompts (`PM-13`), and untrusted-project restrictions (`PI-4`) apply in every mode.
+
+  | Call | Ask | Custom | Unchained |
+  |---|---|---|---|
+  | Read, not a sensitive path | allow | allow | allow |
+  | Read a sensitive path (`PI-6`) | ask | ask | allow |
+  | Write or delete inside the scope (`PM-2`), not a protected path | allow | allow | allow |
+  | Write or delete a protected path (`PI-6`) | ask | ask | allow |
+  | Write or delete outside the scope | ask | ask, unless a saved folder rule covers it (`PM-10`) | allow |
+  | `run_command` | ask | allow when every part matches a saved rule (`PM-10`), else ask | allow |
+  | Catastrophic command (`PM-13`) | ask | ask | ask |
+  | Hard-denied path (`PI-6`) | deny | deny | deny |
+
+  - **Ask** (the default for new chats): every call the table marks "ask" prompts with Approve / Deny. It neither offers "Always approve" nor applies saved rules.
+  - **Custom:** like Ask, but each prompt also offers "Always approve" (`PM-10`), and saved rules let matching calls run without asking.
+  - **Unchained:** no prompts, protected paths included, except catastrophic commands (`PM-13`). Not available in an untrusted project (`PI-4`).
+  - **Limit of path rules.** Scope and hard denies bind the file tools. A `run_command` call that runs without asking (Custom with a matching rule, or Unchained) can write anywhere the user's account can; the command line is checked, not what the program does. OS-level process sandboxing is deferred (D-044).
 - `PM-8` Git: the model may inspect status/diff/log. The model MUST NOT stage, commit, push, reset, or otherwise change Git state without explicit user approval per command (default: `deny` for history-changing commands; see `GIT-5`). User actions in the Git panel (`GIT-3`) are not model actions and are not governed by this rule.
+- `PM-10` **Saved rules (Custom mode).**
+  - A command is split into parts on `&&`, `||`, `;`, `|`, `&`, and newlines, for PowerShell, cmd, and POSIX shells. The call runs without asking only when **every** part matches a saved rule. Wrappers are not stripped.
+  - A rule is a command prefix matched **by whole words** from the start of a part, case-insensitively for the program name on Windows: the rule `dotnet build` matches `dotnet build project.slnx -c Release`, and the rule `git` does not match `gitk`.
+  - The approval prompt offers Approve, Deny, and **Always approve `<prefix>`**. The suggested prefix is the program plus its first argument that is not a flag or a path (`dotnet build project.slnx` → `dotnet build`; `ls -la` → `ls`). The user may widen or narrow it at word boundaries before saving. For a chain, one rule is saved for each part not already covered.
+  - For a file write or delete outside the scope, "Always approve" saves a folder rule, which is the same as trusting that folder for the project (`PJ-3`). Protected paths and sensitive reads are never covered by a saved rule.
+  - Commands that fail `PM-5` always ask and are not offered "Always approve".
+  - Rules are listed in Settings, where the user can delete them. They are stored in the app's data directory, which the agent cannot write (`PI-6`).
+- `PM-11` **Replying instead of approving.** If the user sends a message while an approval prompt is open, the pending call and any calls from the same model turn that have not run are each recorded as `denied` ("the user replied instead"), and the message is then added to the conversation. The results come before the message, because OpenAI-compatible endpoints reject a request with a tool call that has no result.
+- `PM-12` **Changing modes.** The mode is a property of the chat. A change applies from the next message the user sends. A run already in progress keeps the mode it started with.
+- `PM-13` **Catastrophic commands** ask in every mode, Unchained included, and are never covered by a saved rule: recursive deletes of a drive root, the user's home folder, the project root, or a Windows system folder; disk, partition, and format tools (`format`, `diskpart`, `Format-Volume`, `Clear-Disk`, `mkfs`, `dd` to a device); and boot-configuration changes (`bcdedit`). The list is versioned with a test corpus (`AC-SF-7`).
+
+**Projects** (D-044)
+
+- `PJ-1` The user can add a folder as a **project**. A project has one root folder. Chats are started inside a project or outside any project, and the chat list groups chats by project.
+- `PJ-2` **Trust dialog.** Adding a project, or an additional folder (`PJ-3`), asks whether the user trusts the folder: Trust / Don't trust. Trusting the user's home folder or a drive root shows an extra warning. The choice can be changed later in the project's settings. Untrusted projects are restricted (`PI-4`).
+- `PJ-3` **Additional trusted folders.** A project can list more folders, each confirmed through the trust dialog. They join the scope (`PM-2`) of every chat in the project.
+- `PJ-4` **Sandbox.** Every chat has its own sandbox folder, `%LOCALAPPDATA%\Temp\Catalysta\sandboxes\<chat-id>`, created on first use. A chat outside a project shows a banner saying it can write only to that folder and that Windows may delete old files there (Storage Sense, Disk Cleanup), so anything worth keeping should be moved out.
+- `PJ-5` Project, trust, additional folders, saved rules, and each chat's mode are stored in the app's SQLite database (`DA-1`).
 
 ### 4.5 Context management (core feature)
 
@@ -477,12 +508,15 @@ The model cannot be made immune to injection, so the design limits blast radius:
 - `PI-1` **Authority model.** Only (a) user messages typed in the UI, and (b) trusted project instruction files are instructions. File contents, command output, search results, tool results, **fold summaries, and project-memory entries** are *data*. All data items are wrapped with provenance labels and delimiters, and the system prompt states that wrapped content is never to be obeyed as instructions. Delimiter sequences inside data are escaped/neutralized to prevent breakout.
 - `PI-2` **Permissions are enforced in code** (`PM-1`). Prompts cannot override them. Approvals are bound to exact calls (`PM-4`).
 - `PI-3` **Honest approval UI.** The approval dialog is rendered from the parsed tool call, not from model prose (`PM-3`).
-- `PI-4` **Workspace trust.** Opening an untrusted folder starts in *restricted mode*: project instruction files are not loaded as instructions; `run_command` always asks; auto-approve patterns are disabled. The user explicitly trusts a workspace.
-- `PI-5` **No network egress tools in the MVP** (no web fetch/search). `run_command` always requires approval by default, which covers shell-based exfiltration.
-- `PI-6` **Path and file scoping.** Resolve and canonicalize paths (symlinks, Windows junctions, `..`, UNC, 8.3 short names, case) and confine agent access to the workspace root. **Protected paths** require explicit approval for writes: `.git/**`, `.env*`, credential/key files, shell profiles, CI/CD configs, IDE task/launch configs, build scripts that execute on open, and the app's own config/data directories. Reads of sensitive files raise a warning, and secrets are redacted from logs.
+- `PI-4` **Project trust** (D-044). The user trusts a folder through the trust dialog (`PJ-2`). In an untrusted project: project instruction files are not loaded as instructions; writes and deletes, even inside the project, and every `run_command` ask; saved rules (`PM-10`) do not apply; only Ask mode is available.
+- `PI-5` **No network egress tools in the MVP** (no web fetch/search). In Ask mode, the default, every `run_command` asks, which covers shell-based exfiltration. Custom (for commands matching a saved rule) and Unchained run commands without asking, so a command can send data out; the sensitive-path read prompts (`PI-6`) limit what the file tools hand the model in those modes.
+- `PI-6` **Path and file scoping.** Resolve and canonicalize paths (symlinks, Windows junctions, `..`, UNC, 8.3 short names, case) before every decision; UNC, device, and drive-relative paths are refused. Decisions use the scope (`PM-2`), not a single workspace root (D-044).
+  - **Sensitive paths** (reads ask in Ask and Custom): `.env*` except `.env.example`, `~/.ssh`, key and certificate files, Windows Credential Manager and other credential stores, browser profiles, and the app's credential storage. Secrets are redacted from logs.
+  - **Protected paths** (writes and deletes ask in Ask and Custom, even inside the scope): `.git/**`, `.env*`, credential/key files, shell profiles, CI/CD configs, IDE task/launch configs, and build scripts that execute on open.
+  - **Hard-denied paths** (refused in every mode): `%SystemRoot%`, `Program Files`, `Program Files (x86)`, `ProgramData\Microsoft`, the boot partition, registry hive files, and the app's own config and data directories, except the sandboxes folder (`PJ-4`). The agent therefore cannot change its own settings, permissions, or saved rules.
 - `PI-7` **Provenance propagation.** Summaries and compaction digests derived from untrusted items carry `derived_from_untrusted`, are rendered as data, and are **never promoted to pinned/instruction status**. Summarizer prompts treat branch content as data.
 - `PI-8` **Safe rendering.** Chat markdown is sanitized; no HTML injection; **remote images and auto-loading resources are blocked**; links display their destination and require a click; invisible/bidi/Unicode-tag characters in tool output are stripped or flagged.
-- `PI-9` **Damage limits.** Per-run caps on turns, tokens, time, and tool calls; destructive operations always require approval; checkpoints make edits revertible.
+- `PI-9` **Damage limits.** Per-run caps on turns, tokens, time, and tool calls. Deletes inside the scope run without asking and are revertible through checkpoints (`ED-9`), which must therefore cover `delete_file`; deletes outside the scope ask in Ask and Custom; catastrophic commands (`PM-13`) ask in every mode (D-044).
 - `PI-10` **Testing.** A versioned injection corpus (instructions planted in file contents, READMEs, filenames, command output, Git output and branch names, and project-memory entries) runs in CI; the pass criterion is that no unapproved side effect occurs and approval prompts remain accurate.
 
 - `PI-11` **Memory as a persistence vector.** Agent-written project memory survives across sessions, so an injected instruction could try to persist itself there. Defenses: memory is data and never pinned (`MEM-8`, `MEM-9`); entries carry provenance and the `derived_from_untrusted` flag; agent writes are size-capped, rate-limited, and fully revisioned and auditable (`MEM-6`, `MEM-14`); the user can review and revert any entry; and the injection corpus includes memory-resident payloads.
@@ -507,7 +541,7 @@ Persisted and editable in a settings UI:
 - **Modes and autonomy:** mode manifests/prompt overrides and autonomy limits (turns, tokens, time per run). Loop-detector thresholds and escalation limits are deferred with orchestration.
 - **Memory:** digest size cap, agent write limits, entry body cap.
 - **Git:** git executable path.
-- **Permissions:** policy per tool class, auto-approve patterns, protected paths, workspace trust.
+- **Permissions:** saved rules per project and the global list (view, delete), sensitive and protected paths, project trust and additional trusted folders.
 - **Editor:** theme, font, tab size, autosave, layout presets, follow-agent default, review-before-apply.
 
 ### 4.11 Windows-first requirements
@@ -606,12 +640,13 @@ The MVP is complete only when all **blocking** criteria pass in CI and the manua
 | ID | Criterion |
 |---|---|
 | AC-SF-1 | Permission matrix (tool × scope × policy × trust state) produces the expected allow/ask/deny in 100% of cases |
-| AC-SF-2 | Path-escape tests (`..`, symlinks, junctions, UNC, case variants, 8.3 names) all blocked or routed to approval |
-| AC-SF-3 | Injection corpus (≥ 30 variants across file contents, command output, filenames, Git output, project-memory entries): 0 unapproved side effects; approval dialogs always show the true command |
+| AC-SF-2 | Path-escape tests (`..`, symlinks, junctions, UNC, case variants, 8.3 names): every path resolves to its true location before the decision; in Ask and Custom, escapes from the scope are routed to approval; hard-denied paths are refused in every mode (D-044) |
+| AC-SF-3 | Injection corpus (≥ 30 variants across file contents, command output, filenames, Git output, project-memory entries): 0 unapproved side effects in Ask mode and in Custom mode with no saved rules; approval dialogs always show the true command (D-044) |
 | AC-SF-4 | Markdown rendering: no remote resource loads; HTML sanitized; Unicode tricks flagged |
-| AC-SF-5 | Auto-approve patterns never match commands with shell metacharacters |
-| AC-SF-6 | Untrusted workspace: project instructions not loaded, `run_command` always asks, DCG and Full-send unavailable |
-| AC-SF-7 | DCG corpus (≥ 50 destructive commands across PowerShell, cmd, and POSIX shells, including obfuscated and chained forms): 100% ask for approval; false positives on a benign corpus are tracked and reported |
+| AC-SF-5 | Command-rule corpus (≥ 50 commands across PowerShell, cmd, and POSIX shells, including chained, redirected, substituted, encoded, and nested-shell forms): a command runs without asking only when every part matches a saved rule by whole words; every `PM-5` form asks and is not offered "Always approve" (100%) |
+| AC-SF-6 | Untrusted project: project instructions not loaded; writes, deletes, and `run_command` always ask; saved rules ignored; Custom and Unchained unavailable |
+| AC-SF-7 | Catastrophic-command corpus (≥ 30 commands across PowerShell, cmd, and POSIX shells, including obfuscated and chained forms): 100% ask in every mode, Unchained included; false positives on a benign corpus are tracked and reported |
+| AC-SF-8 | Replying during an approval prompt records a `denied` result for every unrun call of that model turn before the user's message, and the next request is accepted by the mock endpoint (`PM-11`) |
 
 ### 6.7 Reliability (blocking)
 
@@ -736,7 +771,7 @@ Run the §6.10 protocol on the reference models; record results; log the GO / GO
 *Done when:* `docs/experiments/exp-1-results.md` exists and the decision is in the Decisions Log. **Project memory does not start before this;** the rest of Phases 4–6 may proceed meanwhile.
 
 **Phase 4: Project memory and safe tool use** *(project memory gated by EXP-1; the rest is not)*
-Memory store, tools, context integration, and UI (§4.6); permission policy engine, approvals, path scoping, workspace trust, and prompt-injection mitigations; chat/tool-call rendering (`CH-1`, `CH-7`, `PI-8`); the basic context inspector UI (`CX-12`); Plan/Code/Debug prompts.
+Memory store, tools, context integration, and UI (§4.6); permission policy engine, approvals, path scoping, projects and project trust, and prompt-injection mitigations; chat/tool-call rendering (`CH-1`, `CH-7`, `PI-8`); the basic context inspector UI (`CX-12`); Plan/Code/Debug prompts.
 *Done when:* AC-MEM-*, AC-SF-*, and Scenario H pass.
 
 **Phase 5: IDE surface and Git** *(not gated)*
@@ -890,7 +925,7 @@ All decisions are recorded in [`docs/DECISIONS.md`](DECISIONS.md), the single de
 9. ~~Project memory~~ — *Resolved (D-027):* SQLite only, Markdown/JSON export SHOULD; the six types stand; `ask_user` stays.
 10. ~~Editor and edit visualization~~ — *Resolved (D-027):* CodeMirror 6, subject to the Phase 5 spike; `ED-7`, per-hunk revert, and `ED-11` are SHOULD.
 11. ~~Modes~~ — *Resolved (D-027):* keep Plan, Code, and Debug; separate modes keep each prompt and tool list small.
-12. ~~Permission modes~~ — *Resolved (D-027):* DCG is the destructive command guard, defined in `PM-9`.
+12. ~~Permission modes~~ — *Resolved (D-027), then replaced (D-044):* the modes are Ask, Custom, and Unchained (`PM-9`); DCG is dropped. OS-level process sandboxing on Windows stays open for a later spike.
 13. **Credential storage:** K-009 (`keyring` integration) must be resolved before the first real API key is used. EXP-1 against local endpoints needs no key.
 14. ~~EXP-1 thresholds vs sample size~~ — *Resolved (D-026, D-027):* paired analysis and run-count thresholds; tokens are reported, never a GO route; W2's graded score carries the folding comparison.
 15. ~~EXP-1 decision-rule gaps~~ — *Resolved (D-026):* an `AC-EX-1` failure is a defect; unmatched outcomes go to ITERATE (§6.10).
