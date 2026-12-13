@@ -279,6 +279,9 @@ pub struct CompactionReport {
     pub completion_tokens: u64,
     /// The summary item's raw token estimate.
     pub summary_tokens: u32,
+    /// Whether a summarizer request was rejected as too long by the server
+    /// (counted as a server overflow, AC-CX-1).
+    pub summarizer_overflow: bool,
 }
 
 /// How full a conversation's context is, for the context meter.
@@ -1179,6 +1182,7 @@ fn compact_now(
         prompt_tokens: 0,
         completion_tokens: 0,
         summary_tokens: 0,
+        summarizer_overflow: false,
     };
     let thinking = thinking_plan(deps.profile);
     let options = ChatOptions {
@@ -1208,6 +1212,13 @@ fn compact_now(
             Err(e) => {
                 if ctx.cancel.is_cancelled() {
                     return Err(TurnError::Cancelled);
+                }
+                if matches!(e, ProviderError::ContextOverflow(_)) {
+                    report.summarizer_overflow = true;
+                    tracing::error!(
+                        target: "catalysta::defect",
+                        "server reported a context overflow for a summarizer request the guard passed: {e}"
+                    );
                 }
                 tracing::warn!("the summarizer request failed ({e}); using the fallback digest");
                 break;

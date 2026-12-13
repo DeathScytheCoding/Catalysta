@@ -442,11 +442,19 @@ fn request_wants_stream(body: &str) -> bool {
 /// contract tests can observe incremental arrival.
 fn stream_chat_completion(mut writer: Box<dyn Write + Send>, args: &Args, body: String) {
     let slow = args.slow;
-    let preamble = "HTTP/1.1 200 OK\r\n\
-        Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n\
-        Cache-Control: no-cache\r\n\
-        Connection: keep-alive\r\n\
-        Content-Type: text/event-stream\r\n\r\n";
+    // The whole body is known before it is streamed, so its length is sent
+    // and the client can reuse the connection for its next request (without
+    // it every reply closed its connection, which exhausted local ports in
+    // long soaks, K-034). Each line is written with a CRLF.
+    let length: usize = body.lines().map(|line| line.len() + 2).sum();
+    let preamble = format!(
+        "HTTP/1.1 200 OK\r\n\
+         Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n\
+         Cache-Control: no-cache\r\n\
+         Connection: keep-alive\r\n\
+         Content-Type: text/event-stream\r\n\
+         Content-Length: {length}\r\n\r\n"
+    );
     if writer.write_all(preamble.as_bytes()).is_err() {
         return;
     }

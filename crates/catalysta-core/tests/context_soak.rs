@@ -15,8 +15,14 @@
 //! (code counts more than prose), and a reasoning level or thinking off. Each
 //! run sends `SOAK_TURNS` (default 300) seeded messages, including large code
 //! pastes. When the guard refuses, the run starts a new conversation, as a
-//! user would; nothing grows the window back, because truncation and folding
-//! arrive in Sprints 6–7.
+//! user would.
+//!
+//! The matrix runs twice: with no context policy (Sprint 4's guard alone) and
+//! with the product policy (S6-12: Tier-1 truncation, the pressure ladder, and
+//! compaction, so most conversations compact instead of restarting; user
+//! messages stay pinned, so a run of large pastes can still be refused). The
+//! second run also reports compactions per 100 turns per tier (AC-CX-2, which
+//! is measured here but not claimed until folding, Sprint 7).
 //!
 //! Pass conditions (AC-CX-1): no request whose true prompt tokens plus `R`
 //! exceed `W` (the mock rejects it as an overflow), no request sent with
@@ -31,20 +37,21 @@
 //! Limits (`docs/KNOWN_ISSUES.md` K-020): a server that under-reports usage by
 //! more than the safety margin, or one that reports no usage and counts more
 //! than (1 + allowance) / (1 − margin) times the app's estimate, can still
-//! overflow until the server-overflow retry (Sprint 6). The soak covers both up
-//! to those bounds: the plain no-usage case (skew 1.05, about 1.3–1.5 times the
+//! overflow; with the product policy the pipeline then shrinks the view and
+//! retries once (S6-09), but the soak counts every such rejection as an
+//! overflow, retried or not. The soak covers both up to those bounds: the plain no-usage case (skew 1.05, about 1.3–1.5 times the
 //! app's estimate) sits at the second, and two cases past it pass with the
 //! allowance raised as the settings warning advises.
 
-use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
 
 use catalysta_core::context::budget::ReasoningLevel;
 use catalysta_core::context::pipeline::{
-    self, run_turn, TurnDeps, TurnError, TurnEvent, TurnWarning,
+    self, run_turn, run_turn_in_slot_with, wait_for_slot, TurnDeps, TurnError, TurnEvent,
+    TurnWarning,
 };
+use catalysta_core::context::policy::ContextPolicy;
 use catalysta_core::context::{ItemKind, LedgerStore, MemoryLedgerStore};
 use catalysta_core::provider::errors::ProviderError;
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
@@ -82,8 +89,10 @@ fn mock_binary() -> PathBuf {
         .join(format!("catalysta-mock{}", std::env::consts::EXE_SUFFIX))
 }
 
+/// Start the mock on a free port. The two soaks take turns (see
+/// [`ONE_SOAK_AT_A_TIME`]), so no other test in this binary races for it.
 fn spawn_mock(args: &[String]) -> (Mock, String) {
-    let port = TcpListener::bind("127.0.0.1:0")
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
@@ -103,10 +112,10 @@ fn spawn_mock(args: &[String]) -> (Mock, String) {
             .expect("spawn the mock (run `cargo build --workspace` first, K-019)"),
     );
     for _ in 0..100 {
-        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
             return (mock, format!("http://127.0.0.1:{port}"));
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
     panic!("mock did not start");
 }
@@ -303,6 +312,13 @@ struct Tally {
     refused: u32,
     conversations: u32,
     overflows: Vec<String>,
+    /// Requests the server rejected as too long and the pipeline retried
+    /// after shrinking (each is still an overflow for AC-CX-1).
+    retried_overflows: u32,
+    /// Full compactions (AC-CX-2), and summarizer requests rejected as too
+    /// long (overflows).
+    compactions: u32,
+    summarizer_overflows: u32,
     /// Silent-truncation warnings; the mock never truncates, so each one is
     /// the app's fault (AC-CX-1).
     truncation_warnings: Vec<String>,
@@ -326,7 +342,12 @@ fn soak_seeds() -> u64 {
         .unwrap_or(1)
 }
 
-fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
+fn run(
+    window: u32,
+    seed: u64,
+    endpoint: &Endpoint,
+    policy: Option<&ContextPolicy>,
+) -> Option<Tally> {
     let mut profile = ProviderProfile::with_id(format!("soak-{window}-{seed}"));
     profile.base_url = "unused".into();
     profile.model.model_id = "soak".into();
@@ -361,7 +382,7 @@ fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
         }
         Usage::Missing => args.push("--no-usage".into()),
     }
-    let (_mock, base_url) = spawn_mock(&args);
+    let (mut mock, base_url) = spawn_mock(&args);
     profile.base_url = base_url;
     let provider = OpenAiCompatibleProvider::new(profile.clone());
 
@@ -385,22 +406,43 @@ fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
         // the same message once.
         for attempt in 0..2 {
             let (entry, _) = queue.enqueue(Priority::Foreground, "soak").unwrap();
-            match run_turn(
-                &deps,
-                &conversation,
-                &text,
-                entry.id,
-                entry.cancel,
-                &mut |event| {
-                    if let TurnEvent::Warning(warning @ TurnWarning::SuspectedTruncation { .. }) =
-                        event
-                    {
-                        tally.truncation_warnings.push(warning.message());
-                    }
-                },
-            ) {
+            let mut on_event = |event| match event {
+                TurnEvent::Warning(warning @ TurnWarning::SuspectedTruncation { .. }) => {
+                    tally.truncation_warnings.push(warning.message())
+                }
+                TurnEvent::Warning(TurnWarning::ServerOverflowRetried { .. }) => {
+                    tally.retried_overflows += 1
+                }
+                _ => {}
+            };
+            let result = match policy {
+                None => run_turn(
+                    &deps,
+                    &conversation,
+                    &text,
+                    entry.id,
+                    entry.cancel,
+                    &mut on_event,
+                ),
+                Some(policy) => wait_for_slot(&queue, entry.id, &entry.cancel).and_then(|slot| {
+                    run_turn_in_slot_with(
+                        &deps,
+                        slot,
+                        &conversation,
+                        &text,
+                        policy.step_options(&[]),
+                        entry.cancel,
+                        &mut on_event,
+                    )
+                }),
+            };
+            match result {
                 Ok(outcome) => {
                     tally.sent += 1;
+                    if let Some(c) = &outcome.compaction {
+                        tally.compactions += 1;
+                        tally.summarizer_overflows += u32::from(c.summarizer_overflow);
+                    }
                     // The usage report records what the guard compared.
                     let report = outcome
                         .items
@@ -442,22 +484,33 @@ fn run(window: u32, seed: u64, endpoint: &Endpoint) -> Option<Tally> {
                     tally.overflows.push(message);
                     break;
                 }
-                Err(other) => panic!("unexpected turn error: {other}"),
+                Err(other) => panic!(
+                    "unexpected turn error: {other} (mock exited: {:?})",
+                    mock.0.try_wait()
+                ),
             }
         }
     }
     Some(tally)
 }
 
-#[test]
-fn zero_requests_overflow_the_true_window() {
+/// The soaks take turns: each starts its mocks on a pre-chosen free port, so
+/// two running at once could race for one (K-026's pattern).
+static ONE_SOAK_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn soak(policy: Option<&ContextPolicy>) {
+    let _turn = ONE_SOAK_AT_A_TIME
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut ran = 0;
+    // Per tier: (compactions, turns sent), for AC-CX-2.
+    let mut compactions: std::collections::BTreeMap<u32, (u32, u32)> = Default::default();
     let mut failures = Vec::new();
     for &window in TIERS {
         for round in 0..soak_seeds() {
             for (index, endpoint) in ENDPOINTS.iter().enumerate() {
                 let seed = index as u64 + round * ENDPOINTS.len() as u64;
-                let Some(tally) = run(window, seed, endpoint) else {
+                let Some(tally) = run(window, seed, endpoint, policy) else {
                     eprintln!(
                         "{window} / {}: profile refused (reserve too large)",
                         endpoint.name
@@ -472,9 +525,16 @@ fn zero_requests_overflow_the_true_window() {
                 tally.sent,
                 tally.refused,
                 tally.conversations,
-                tally.overflows.len(),
+                tally.overflows.len() + tally.retried_overflows as usize + tally.summarizer_overflows as usize,
                 tally.truncation_warnings.len()
             );
+                if policy.is_some() {
+                    eprintln!("    {} compactions", tally.compactions);
+                    *compactions.entry(window).or_insert((0, 0)) = {
+                        let (c, t) = compactions.get(&window).copied().unwrap_or((0, 0));
+                        (c + tally.compactions, t + tally.sent)
+                    };
+                }
                 assert!(tally.sent > 0);
                 if !tally.errors.is_empty() {
                     let mut errors = tally.errors.clone();
@@ -489,10 +549,16 @@ fn zero_requests_overflow_the_true_window() {
                         ));
                     }
                 }
-                if !tally.overflows.is_empty() {
+                if !tally.overflows.is_empty()
+                    || tally.retried_overflows > 0
+                    || tally.summarizer_overflows > 0
+                {
                     failures.push(format!(
-                        "{window} / {}: {:?}",
-                        endpoint.name, tally.overflows
+                        "{window} / {}: overflows {:?}, {} retried, {} summarizer",
+                        endpoint.name,
+                        tally.overflows,
+                        tally.retried_overflows,
+                        tally.summarizer_overflows
                     ));
                 }
                 if !tally.truncation_warnings.is_empty() {
@@ -510,5 +576,21 @@ fn zero_requests_overflow_the_true_window() {
         ran >= expected,
         "only {ran} of {expected} runs were possible"
     );
+    for (window, (c, turns)) in &compactions {
+        eprintln!(
+            "AC-CX-2 (measured, not claimed): {window}-token window, {:.2} compactions per 100 turns ({c} in {turns})",
+            f64::from(*c) * 100.0 / f64::from((*turns).max(1))
+        );
+    }
     assert!(failures.is_empty(), "failures: {failures:#?}");
+}
+
+#[test]
+fn zero_requests_overflow_the_true_window() {
+    soak(None);
+}
+
+#[test]
+fn zero_requests_overflow_with_the_product_policy() {
+    soak(Some(&ContextPolicy::product()));
 }

@@ -71,6 +71,10 @@ pub struct OpenAiCompatibleProvider {
     thinking_option_rejected: std::sync::atomic::AtomicBool,
     /// Set once the endpoint rejects `seed`; later requests omit it (K-024).
     seed_option_rejected: std::sync::atomic::AtomicBool,
+    /// The streaming client, built once so connections are reused across
+    /// requests (a new client per request opened a new connection each time,
+    /// which exhausted local ports in long runs, K-034).
+    streaming: std::sync::OnceLock<Client>,
     runtime: Runtime,
 }
 
@@ -87,6 +91,7 @@ impl OpenAiCompatibleProvider {
             reasoning_option_rejected: std::sync::atomic::AtomicBool::new(false),
             thinking_option_rejected: std::sync::atomic::AtomicBool::new(false),
             seed_option_rejected: std::sync::atomic::AtomicBool::new(false),
+            streaming: std::sync::OnceLock::new(),
             runtime,
         }
     }
@@ -163,10 +168,15 @@ impl OpenAiCompatibleProvider {
     /// wait for the next chunk with the request timeout, so a stalled server
     /// still fails (D-033, D-038).
     fn streaming_client(&self) -> anyhow::Result<Client> {
-        Client::builder()
+        if let Some(client) = self.streaming.get() {
+            return Ok(client.clone());
+        }
+        let client = Client::builder()
             .connect_timeout(self.timeout())
             .build()
-            .map_err(|e| anyhow::anyhow!("failed to build HTTP client: {e}"))
+            .map_err(|e| anyhow::anyhow!("failed to build HTTP client: {e}"))?;
+        // Another thread may have built one first; either works.
+        Ok(self.streaming.get_or_init(|| client).clone())
     }
 
     /// Normalize the base URL: strip a trailing slash so `/v1` is appended cleanly.
