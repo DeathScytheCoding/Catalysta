@@ -160,6 +160,8 @@ pub async fn chat_send(
                 TurnEvent::ToolResultsRecorded { .. } => {}
                 // Chat runs no truncation until S6-10 wires the product policy.
                 TurnEvent::ContextOperations(_) => {}
+                // The chat's compaction marker arrives with S6-10.
+                TurnEvent::Compacted { .. } => {}
                 TurnEvent::Warning(warning) => emit(
                     &handle,
                     CHAT_WARNING_NAME,

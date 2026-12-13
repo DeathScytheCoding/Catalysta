@@ -21,12 +21,13 @@ use serde::Serialize;
 
 use super::budget::{self, Budget, BudgetError};
 use super::calibration::{Calibration, CalibrationStore, UsageObservation};
+use super::compaction::{self, CompactionSettings};
 use super::pressure::{self, LadderSettings, Level};
 use super::store::{next_turn, LedgerStore};
 use super::truncation::{self, TruncationSettings};
 use super::view;
 use super::{estimate, new_id, ContextOperation, ItemKind, LedgerItem, NewItem, OperationKind};
-use crate::conversation::NormalizedResponse;
+use crate::conversation::{Message, NormalizedResponse};
 use crate::provider::errors::ProviderError;
 use crate::provider::traits::{ChatOptions, Provider};
 use crate::request_queue::{CancellationHandle, QueueEntryId, RequestQueue};
@@ -52,6 +53,10 @@ pub struct StepOptions<'a> {
     /// uses the current level's settings, and levels 1–2 run before the guard
     /// refuses. `None` for no ladder (EXP-1 Arms R, A, D).
     pub ladder: Option<&'a LadderSettings>,
+    /// Last-resort compaction (`CX-7`) when the request is still over the
+    /// level-3 threshold or the guard would refuse; `None` for none (EXP-1
+    /// Arms R and D).
+    pub compaction: Option<&'a CompactionSettings>,
 }
 
 /// What a turn needs.
@@ -103,6 +108,11 @@ pub enum TurnEvent {
     Warning(TurnWarning),
     /// Context operations recorded after the reply (Tier-1 truncation).
     ContextOperations(Vec<ContextOperation>),
+    /// The view was compacted before the request (`CX-7`): a notable event.
+    Compacted {
+        summary: LedgerItem,
+        report: CompactionReport,
+    },
 }
 
 /// A non-fatal finding about the endpoint.
@@ -231,6 +241,27 @@ pub struct TurnOutcome {
     pub items: Vec<LedgerItem>,
     /// The conversation's context usage after the turn.
     pub usage: ContextUsage,
+    /// The compaction this step ran before its request, if any (`CX-7`).
+    pub compaction: Option<CompactionReport>,
+}
+
+/// What a compaction did (EXP-1 M5 and M3; first-pass validity for AC-EX-6).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionReport {
+    /// Items replaced by the summary.
+    pub replaced: usize,
+    /// Whether the deterministic fallback digest was used.
+    pub fallback: bool,
+    /// Summarizer requests made (0 when the transcript could not fit).
+    pub attempts: u32,
+    /// Whether the first summarizer reply passed validation.
+    pub first_pass_valid: bool,
+    /// Tokens the summarizer requests used.
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    /// The summary item's raw token estimate.
+    pub summary_tokens: u32,
 }
 
 /// How full a conversation's context is, for the context meter.
@@ -520,7 +551,7 @@ pub fn run_step_in_slot(
         .calibration
         .load_calibration(&calibration_key(deps.profile))
         .map_err(storage)?;
-    let items = deps.ledger.items(conversation_id).map_err(storage)?;
+    let mut items = deps.ledger.items(conversation_id).map_err(storage)?;
     let mut operations = deps.ledger.operations(conversation_id).map_err(storage)?;
     let none_held = HashSet::new();
     let held = options.held.unwrap_or(&none_held);
@@ -593,6 +624,42 @@ pub fn run_step_in_slot(
                 if guarded.is_ok() {
                     break;
                 }
+            }
+        }
+    }
+    let mut compaction_report = None;
+    if let Some(settings) = options.compaction {
+        let over = match &guarded {
+            Err(_) => true,
+            Ok((_, est)) => {
+                pressure::utilization(*est, budget.input_budget) * 100.0
+                    > f64::from(settings.trigger_percent)
+            }
+        };
+        if over {
+            let ctx = CompactionContext {
+                deps,
+                conversation_id,
+                run_id: &run_id,
+                turn,
+                budget: &budget,
+                calibration: &calibration,
+                margin,
+                new_tokens,
+                cancel: &cancel,
+            };
+            if let Some(report) = compact_now(&ctx, &items, &operations, settings, on_event)? {
+                items = deps.ledger.items(conversation_id).map_err(storage)?;
+                operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+                guarded = preflight(
+                    &items,
+                    &operations,
+                    new_tokens,
+                    &calibration,
+                    margin,
+                    &budget,
+                );
+                compaction_report = Some(report);
             }
         }
     }
@@ -796,7 +863,229 @@ pub fn run_step_in_slot(
         response,
         items: appended,
         usage,
+        compaction: compaction_report,
     })
+}
+
+/// What a compaction needs from its step.
+struct CompactionContext<'a, 'd> {
+    deps: &'a TurnDeps<'d>,
+    conversation_id: &'a str,
+    run_id: &'a str,
+    turn: u32,
+    budget: &'a Budget,
+    calibration: &'a Calibration,
+    margin: u32,
+    new_tokens: u32,
+    cancel: &'a CancellationHandle,
+}
+
+/// The calibrated estimate of a summarizer request.
+fn summarizer_estimate(ctx: &CompactionContext<'_, '_>, messages: &[Message]) -> u32 {
+    let raw = estimate::request_tokens(messages.iter().map(|m| estimate::item_tokens(&m.content)));
+    ctx.calibration.apply(raw, ctx.margin)
+}
+
+/// Compact the oldest part of the view (`CX-7`). Returns `None`, with
+/// nothing committed, when there is nothing to compact or the result would
+/// still not fit: the caller then refuses (or sends, if the request already
+/// fit). Summarizer failures fall back to the deterministic digest (`AC-CX-9`).
+fn compact_now(
+    ctx: &CompactionContext<'_, '_>,
+    items: &[LedgerItem],
+    operations: &[ContextOperation],
+    settings: &CompactionSettings,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<Option<CompactionReport>, TurnError> {
+    let deps = ctx.deps;
+    let current = view::compute(items, operations);
+    let replaced = compaction::select(items, &current, settings.keep_steps);
+    if replaced.is_empty() {
+        return Ok(None);
+    }
+    let modified = compaction::modified_files(items, &replaced);
+    let cap = (u64::from(ctx.budget.input_budget) * u64::from(settings.summary_cap_percent) / 100)
+        .max(64) as u32;
+
+    // The summarizer request is fresh and minimal, and the guard applies to
+    // it too (`CX-13`): shrink each item until the transcript fits.
+    let mut item_cap = 1_500u32;
+    let mut messages = loop {
+        let messages = vec![
+            Message::system(compaction::SUMMARIZER_PROMPT),
+            Message::user(compaction::transcript(items, &current, &replaced, item_cap)),
+        ];
+        if summarizer_estimate(ctx, &messages) <= ctx.budget.input_budget || item_cap <= 100 {
+            break messages;
+        }
+        item_cap /= 2;
+    };
+    let mut report = CompactionReport {
+        replaced: replaced.len(),
+        fallback: true,
+        attempts: 0,
+        first_pass_valid: false,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        summary_tokens: 0,
+    };
+    let thinking = thinking_plan(deps.profile);
+    let options = ChatOptions {
+        max_tokens: Some(ctx.budget.reserve),
+        include_usage: true,
+        reasoning_effort: thinking.reasoning_effort.map(str::to_string),
+        disable_thinking: thinking.disable_thinking,
+        tools: Vec::new(),
+        seed: None,
+    };
+    let mut digest = None;
+    for attempt in 0..2 {
+        if summarizer_estimate(ctx, &messages) > ctx.budget.input_budget {
+            tracing::warn!(
+                "the summarizer request does not fit the budget; using the fallback digest"
+            );
+            break;
+        }
+        report.attempts += 1;
+        let reply = match deps.provider.chat_with_options(
+            messages.clone(),
+            &options,
+            Some(ctx.cancel.clone()),
+            &mut |_| Ok(()),
+        ) {
+            Ok(reply) => reply,
+            Err(e) => {
+                if ctx.cancel.is_cancelled() {
+                    return Err(TurnError::Cancelled);
+                }
+                tracing::warn!("the summarizer request failed ({e}); using the fallback digest");
+                break;
+            }
+        };
+        if reply.usage_reported {
+            report.prompt_tokens += u64::from(reply.usage.prompt_tokens);
+            report.completion_tokens += u64::from(reply.usage.completion_tokens);
+        } else {
+            report.prompt_tokens += u64::from(summarizer_estimate(ctx, &messages));
+            report.completion_tokens += u64::from(estimate::text_tokens(&reply.message.content));
+        }
+        match compaction::validate(&reply.message.content, &modified, cap) {
+            Ok(valid) => {
+                report.first_pass_valid = attempt == 0;
+                digest = Some(valid);
+                break;
+            }
+            Err(problem) => {
+                tracing::info!(
+                    "summary failed validation ({problem}); attempt {}",
+                    attempt + 1
+                );
+                messages.push(Message::assistant(reply.message.content.clone()));
+                messages.push(Message::user(format!(
+                    "That digest is invalid: {problem}. Reply with the corrected JSON object only."
+                )));
+            }
+        }
+    }
+    report.fallback = digest.is_none();
+    let digest = compaction::fit(
+        digest.unwrap_or_else(|| compaction::fallback(items, &replaced)),
+        cap,
+    );
+    let handles = format!(
+        "{} … {}",
+        super::handle_for(&replaced[0]),
+        super::handle_for(replaced.last().expect("non-empty"))
+    );
+    let text = compaction::render(&digest, &handles, replaced.len());
+    let mut summary = NewItem::new(
+        ctx.conversation_id,
+        ctx.run_id,
+        ctx.turn,
+        ItemKind::Summary,
+        text,
+    );
+    summary.refs = replaced.clone();
+    report.summary_tokens = summary.token_estimate;
+    let operation = super::NewOperation::new(
+        OperationKind::Compact,
+        replaced.clone(),
+        "the request was over budget after levels 0-2",
+        compaction::DECIDER,
+    );
+
+    // Commit only a compaction that makes the request fit (`CX-7`, `CX-11`).
+    let mut trial_items = items.to_vec();
+    trial_items.push(LedgerItem {
+        id: new_id("itm"),
+        seq: items.last().map_or(1, |i| i.seq + 1),
+        conversation_id: ctx.conversation_id.to_string(),
+        run_id: ctx.run_id.to_string(),
+        turn: ctx.turn,
+        kind: ItemKind::Summary,
+        content: summary.content.clone(),
+        token_estimate: summary.token_estimate,
+        provenance: summary.provenance,
+        refs: replaced.clone(),
+        branch_id: None,
+        content_hash: super::content_hash(ItemKind::Summary, &summary.content),
+        created_at: 0,
+    });
+    let mut trial_ops = operations.to_vec();
+    trial_ops.push(ContextOperation {
+        id: new_id("op"),
+        seq: operations.last().map_or(1, |o| o.seq + 1),
+        conversation_id: ctx.conversation_id.to_string(),
+        kind: OperationKind::Compact,
+        item_ids: replaced.clone(),
+        reason: String::new(),
+        decided_by: compaction::DECIDER.into(),
+        created_at: 0,
+    });
+    let fits = preflight(
+        &trial_items,
+        &trial_ops,
+        ctx.new_tokens,
+        ctx.calibration,
+        ctx.margin,
+        ctx.budget,
+    )
+    .is_ok();
+
+    // The summarizer's usage is recorded whatever happens next (M3).
+    if report.attempts > 0 {
+        deps.ledger
+            .append_item(NewItem::new(
+                ctx.conversation_id,
+                ctx.run_id,
+                ctx.turn,
+                ItemKind::UsageReport,
+                serde_json::json!({
+                    "purpose": "compaction",
+                    "reported": true,
+                    "prompt_tokens": report.prompt_tokens,
+                    "completion_tokens": report.completion_tokens,
+                    "fallback": report.fallback,
+                    "attempts": report.attempts,
+                    "committed": fits,
+                })
+                .to_string(),
+            ))
+            .map_err(storage)?;
+    }
+    if !fits {
+        tracing::warn!("compaction would not bring the request within budget; nothing committed");
+        return Ok(None);
+    }
+    let (summary, _) = deps
+        .ledger
+        .append_compaction(summary, operation)
+        .map_err(storage)?;
+    on_event(TurnEvent::Compacted {
+        summary,
+        report: report.clone(),
+    });
+    Ok(Some(report))
 }
 
 /// Raw token estimate of a message, for callers that check before enqueuing.
@@ -1170,6 +1459,349 @@ mod tests {
         .unwrap();
         assert!(report["pressure_level"].is_null());
         assert!(report["utilization"].as_f64().unwrap() > 0.0);
+    }
+
+    /// Plays back replies (or failures) in order and records what it is sent.
+    #[derive(Debug, Default)]
+    struct Sequence {
+        replies: Mutex<Vec<Result<NormalizedResponse, ProviderError>>>,
+        sent: Mutex<Vec<Vec<Message>>>,
+    }
+
+    impl Sequence {
+        fn new(replies: Vec<Result<&str, ProviderError>>) -> Self {
+            Self {
+                replies: Mutex::new(
+                    replies
+                        .into_iter()
+                        .map(|r| {
+                            r.map(|text| {
+                                let mut response = NormalizedResponse::text(text);
+                                response.usage_reported = true;
+                                response.usage.prompt_tokens = 100;
+                                response.usage.completion_tokens = 20;
+                                response
+                            })
+                        })
+                        .collect(),
+                ),
+                sent: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Provider for Sequence {
+        fn id(&self) -> &str {
+            "sequence"
+        }
+        fn display_name(&self) -> &str {
+            "Sequence"
+        }
+        fn check_connectivity(&self) -> crate::provider::openai::ProviderConnectivity {
+            crate::provider::openai::ProviderConnectivity::Connected {
+                message: String::new(),
+            }
+        }
+        fn discover_models(&self) -> Vec<crate::provider::openai::ModelInfo> {
+            Vec::new()
+        }
+        fn probe_capabilities(&self) -> crate::provider::capabilities::ModelCapabilities {
+            Default::default()
+        }
+        fn chat(
+            &self,
+            messages: Vec<Message>,
+            _cancel: Option<CancellationHandle>,
+            _on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
+        ) -> Result<NormalizedResponse, ProviderError> {
+            self.sent.lock().unwrap().push(messages);
+            let mut replies = self.replies.lock().unwrap();
+            assert!(!replies.is_empty(), "an unexpected request was sent");
+            replies.remove(0)
+        }
+    }
+
+    /// Eight steps; the first four write and read files with big results.
+    fn long_history(ledger: &MemoryLedgerStore) -> String {
+        let c = ledger.create_conversation("compaction").unwrap();
+        let add = |run: &str, kind: ItemKind, text: &str, refs: &[&str]| {
+            let mut item = NewItem::new(&c.id, run, 1, kind, text);
+            item.refs = refs.iter().map(|r| r.to_string()).collect();
+            ledger.append_item(item).unwrap();
+        };
+        add("r0", ItemKind::System, "be careful", &[]);
+        add("r0", ItemKind::UserMessage, "refactor the parser", &[]);
+        let big = "fn body() { let x = 1; }\n".repeat(120);
+        for step in 1..=8 {
+            let run = format!("r{step}");
+            let id = format!("c{step}");
+            let (name, args) = if step == 2 {
+                (
+                    "write_file",
+                    serde_json::json!({"path": "src/new.rs", "content": "x"}),
+                )
+            } else {
+                (
+                    "read_file",
+                    serde_json::json!({"path": format!("src/f{step}.rs")}),
+                )
+            };
+            let call = serde_json::to_string(&vec![crate::conversation::models::ToolCall {
+                id: id.clone(),
+                function_name: name.into(),
+                arguments: args,
+            }])
+            .unwrap();
+            add(
+                &run,
+                ItemKind::AssistantMessage,
+                &format!("step {step}"),
+                &[],
+            );
+            add(&run, ItemKind::ToolCall, &call, &[&id]);
+            let next = format!("r{}", step + 1);
+            let result = if name == "write_file" {
+                "wrote src/new.rs".to_string()
+            } else {
+                big.clone()
+            };
+            add(&next, ItemKind::ToolResult, &result, &[&id, name]);
+        }
+        c.id
+    }
+
+    /// A window whose budget refuses the whole history but admits it with
+    /// the old steps replaced by a summary within the cap.
+    fn compaction_window() -> u32 {
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let items = ledger.items(&conv).unwrap();
+        let ops = ledger.operations(&conv).unwrap();
+        let replaced = compaction::select(&items, &view::compute(&items, &ops), 4);
+        let new_tokens = estimate::item_tokens("ok");
+        let calibration = Calibration::default();
+        for window in (1_000..40_000).step_by(100) {
+            let budget = profile_budget(&profile(Some(window))).unwrap();
+            let cap = budget.input_budget * 15 / 100;
+            let mut trial = items.clone();
+            let mut summary = trial[0].clone();
+            summary.id = "itm_summary".into();
+            summary.kind = ItemKind::Summary;
+            summary.token_estimate = cap;
+            summary.refs = replaced.clone();
+            trial.push(summary);
+            let compact = super::super::ContextOperation {
+                id: "op".into(),
+                seq: 1,
+                conversation_id: conv.clone(),
+                kind: OperationKind::Compact,
+                item_ids: replaced.clone(),
+                reason: String::new(),
+                decided_by: String::new(),
+                created_at: 0,
+            };
+            let full = preflight(&items, &[], new_tokens, &calibration, 0, &budget);
+            let cut = preflight(
+                &trial,
+                std::slice::from_ref(&compact),
+                new_tokens,
+                &calibration,
+                0,
+                &budget,
+            );
+            if full.is_err() && cut.is_ok() {
+                return window;
+            }
+        }
+        panic!("no window separates the views");
+    }
+
+    fn compaction_step(
+        provider: &Sequence,
+        window: u32,
+        result_text: &str,
+    ) -> (
+        MemoryLedgerStore,
+        String,
+        Result<TurnOutcome, TurnError>,
+        Vec<TurnEvent>,
+    ) {
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let queue = RequestQueue::default();
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider,
+            profile: &profile,
+        };
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        let settings = CompactionSettings::default();
+        let mut events = Vec::new();
+        let result = run_step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c8".into(),
+                tool: "read_file".into(),
+                text: result_text.into(),
+            }]),
+            StepOptions {
+                compaction: Some(&settings),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |e| events.push(e),
+        );
+        (ledger, conv, result, events)
+    }
+
+    fn valid_digest() -> String {
+        serde_json::json!({
+            "task": "refactor the parser", "decisions": [], "files_read": ["src/f1.rs"],
+            "files_modified": ["src/new.rs"], "commands": [], "errors": [],
+            "open_issues": [], "facts": [{"fact": "f1 read", "label": "confirmed"}]
+        })
+        .to_string()
+    }
+
+    fn assert_hashes_kept(ledger: &MemoryLedgerStore, conv: &str) {
+        for item in ledger.items(conv).unwrap() {
+            assert_eq!(
+                item.content_hash,
+                super::super::content_hash(item.kind, &item.content)
+            );
+        }
+    }
+
+    #[test]
+    fn a_valid_summary_is_committed_and_the_request_sent() {
+        let window = compaction_window();
+        let provider = Sequence::new(vec![Ok(&valid_digest()), Ok("done")]);
+        let (ledger, conv, result, events) = compaction_step(&provider, window, "ok");
+        let outcome = result.expect("compacted, then sent");
+        let report = outcome.compaction.expect("a compaction");
+        assert!(!report.fallback && report.first_pass_valid && report.attempts == 1);
+        assert_eq!((report.prompt_tokens, report.completion_tokens), (100, 20));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Compacted { .. })));
+        let ops = ledger.operations(&conv).unwrap();
+        let compact = ops
+            .iter()
+            .find(|o| o.kind == OperationKind::Compact)
+            .unwrap();
+        assert_eq!(compact.decided_by, compaction::DECIDER);
+        let items = ledger.items(&conv).unwrap();
+        let summary = items.iter().find(|i| i.kind == ItemKind::Summary).unwrap();
+        assert_eq!(summary.refs, compact.item_ids);
+        assert_eq!(summary.provenance, super::super::Provenance::Untrusted);
+        assert!(summary.content.contains("Files modified:\n- src/new.rs"));
+        // The main request carries the summary as a user message after the
+        // pinned prompt, and no pair is split.
+        let sent = provider.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        let main = &sent[1];
+        assert!(
+            main[2].content.starts_with("[Context summary:"),
+            "{:?}",
+            main[2]
+        );
+        assert_hashes_kept(&ledger, &conv);
+        let usage: Vec<serde_json::Value> = items
+            .iter()
+            .filter(|i| i.kind == ItemKind::UsageReport)
+            .map(|i| serde_json::from_str(&i.content).unwrap())
+            .collect();
+        assert!(usage
+            .iter()
+            .any(|u| u["purpose"] == "compaction" && u["committed"] == true));
+    }
+
+    #[test]
+    fn a_failing_summarizer_falls_back_and_the_session_continues() {
+        let window = compaction_window();
+        let provider = Sequence::new(vec![Err(ProviderError::Server("down".into())), Ok("done")]);
+        let (ledger, conv, result, _) = compaction_step(&provider, window, "ok");
+        let report = result.expect("sent").compaction.unwrap();
+        assert!(report.fallback);
+        let summary = ledger
+            .items(&conv)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.kind == ItemKind::Summary)
+            .unwrap();
+        assert!(
+            summary.content.contains("src/new.rs"),
+            "the fallback lists changed files"
+        );
+    }
+
+    #[test]
+    fn an_invalid_digest_is_retried_once_then_replaced_by_the_fallback() {
+        let window = compaction_window();
+        let missing_file = valid_digest().replace("src/new.rs", "src/other.rs");
+        let provider = Sequence::new(vec![Ok("not json"), Ok(&missing_file), Ok("done")]);
+        let (_, _, result, _) = compaction_step(&provider, window, "ok");
+        let report = result.expect("sent").compaction.unwrap();
+        assert!(report.fallback && report.attempts == 2 && !report.first_pass_valid);
+        let sent = provider.sent.lock().unwrap();
+        assert!(sent[1]
+            .last()
+            .unwrap()
+            .content
+            .starts_with("That digest is invalid"));
+    }
+
+    #[test]
+    fn a_second_attempt_can_pass() {
+        let window = compaction_window();
+        let provider = Sequence::new(vec![Ok("oops"), Ok(&valid_digest()), Ok("done")]);
+        let (_, _, result, _) = compaction_step(&provider, window, "ok");
+        let report = result.expect("sent").compaction.unwrap();
+        assert!(!report.fallback && report.attempts == 2 && !report.first_pass_valid);
+    }
+
+    #[test]
+    fn a_compaction_that_still_does_not_fit_commits_nothing_and_refuses() {
+        let window = compaction_window();
+        // New input far larger than the budget: nothing can make it fit.
+        let huge = "x ".repeat(60_000);
+        let provider = Sequence::new(vec![Ok(&valid_digest())]);
+        let (ledger, conv, result, events) = compaction_step(&provider, window, &huge);
+        assert!(matches!(result, Err(TurnError::Guard(_))), "{result:?}");
+        let ops = ledger.operations(&conv).unwrap();
+        assert!(
+            ops.iter().all(|o| o.kind != OperationKind::Compact),
+            "rolled back"
+        );
+        assert!(ledger
+            .items(&conv)
+            .unwrap()
+            .iter()
+            .all(|i| i.kind != ItemKind::Summary));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Compacted { .. })));
+        // Only the summarizer request went out; the over-limit one never did.
+        assert_eq!(provider.sent.lock().unwrap().len(), 1);
+        assert_hashes_kept(&ledger, &conv);
+    }
+
+    #[test]
+    fn nothing_is_compacted_below_the_threshold() {
+        let provider = Sequence::new(vec![Ok("done")]);
+        let (ledger, conv, result, _) = compaction_step(&provider, 200_000, "ok");
+        assert!(result.unwrap().compaction.is_none());
+        assert!(ledger
+            .operations(&conv)
+            .unwrap()
+            .iter()
+            .all(|o| o.kind != OperationKind::Compact));
     }
 
     #[test]

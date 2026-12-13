@@ -155,6 +155,8 @@ pub struct RunConfig<'a> {
     pub context_tools: bool,
     /// The pressure ladder (`CX-6`), used with `truncation`; `None` for none.
     pub ladder: Option<crate::context::pressure::LadderSettings>,
+    /// Last-resort compaction (`CX-7`); `None` for none.
+    pub compaction: Option<crate::context::compaction::CompactionSettings>,
 }
 
 /// Progress reported while a run works.
@@ -200,6 +202,11 @@ pub struct RunReport {
     pub empty_replies: u32,
     /// Successful `context_recall` calls (EXP-1 M8).
     pub recalls: u32,
+    /// Full compactions (EXP-1 M5), those that used the fallback digest, and
+    /// those whose first summary passed validation (AC-EX-6).
+    pub compactions: u32,
+    pub compaction_fallbacks: u32,
+    pub compaction_first_pass_valid: u32,
     /// `read_file` calls on a path whose earlier read was truncated (M8).
     pub rereads_of_elided: u32,
     /// Whether the run ended because the server rejected a request as longer
@@ -244,6 +251,9 @@ pub fn run_loop(
         server_overflow: false,
         empty_replies: 0,
         recalls: 0,
+        compactions: 0,
+        compaction_fallbacks: 0,
+        compaction_first_pass_valid: 0,
         rereads_of_elided: 0,
     };
     let finish = |mut report: RunReport, stop: StopReason| {
@@ -375,6 +385,7 @@ pub fn run_loop(
                 truncation: config.truncation.as_ref(),
                 held: Some(&held),
                 ladder: config.ladder.as_ref(),
+                compaction: config.compaction.as_ref(),
             },
             entry.id,
             step_cancel.clone(),
@@ -408,6 +419,14 @@ pub fn run_loop(
         };
         report.steps = step;
         report.peak_estimate = report.peak_estimate.max(approved);
+        if let Some(c) = &outcome.compaction {
+            report.compactions += 1;
+            report.compaction_fallbacks += u32::from(c.fallback);
+            report.compaction_first_pass_valid += u32::from(c.first_pass_valid);
+            // Summarizer tokens count toward the run's total (M3).
+            report.prompt_tokens += c.prompt_tokens;
+            report.completion_tokens += c.completion_tokens;
+        }
         let response = &outcome.response;
         if response.usage_reported {
             report.prompt_tokens += u64::from(response.usage.prompt_tokens);
@@ -886,6 +905,7 @@ mod tests {
             truncation: None,
             context_tools: false,
             ladder: None,
+            compaction: None,
         };
         let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |_| {});
         let _ = std::fs::remove_dir_all(&dir);
@@ -1067,6 +1087,7 @@ mod tests {
             truncation: Some(settings),
             context_tools: true,
             ladder: None,
+            compaction: None,
         };
         // The step at which each item was first truncated.
         let mut truncated_at: std::collections::HashMap<String, u32> = Default::default();

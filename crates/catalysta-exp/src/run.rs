@@ -301,6 +301,7 @@ impl<'a> Runner<'a> {
             truncation: None,
             context_tools: false,
             ladder: None,
+            compaction: None,
         };
 
         let started_at_ms = catalysta_core::event::Event::now_ms();

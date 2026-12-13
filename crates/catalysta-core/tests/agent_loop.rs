@@ -203,6 +203,7 @@ fn run_full(
         truncation,
         context_tools: false,
         ladder: None,
+        compaction: None,
     };
     let mut events = Vec::new();
     let report = run_loop(&deps, &config, &cancel, &mut |e| events.push(e));
