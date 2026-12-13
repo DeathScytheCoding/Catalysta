@@ -149,14 +149,9 @@ pub struct RunConfig<'a> {
     pub limits: RunLimits,
     /// A sampling seed sent with every request (EXP-1 block seed, K-024).
     pub seed: Option<u64>,
-    /// Tier-1 truncation after each step (`CX-5`), or `None` for none.
-    pub truncation: Option<crate::context::truncation::TruncationSettings>,
-    /// Offer `context_release` and `context_recall` (PB-058; EXP-1 Arms B and C).
-    pub context_tools: bool,
-    /// The pressure ladder (`CX-6`), used with `truncation`; `None` for none.
-    pub ladder: Option<crate::context::pressure::LadderSettings>,
-    /// Last-resort compaction (`CX-7`); `None` for none.
-    pub compaction: Option<crate::context::compaction::CompactionSettings>,
+    /// The context machinery the run uses (truncation, ladder, compaction,
+    /// context tools; the sliding window for EXP-1 Arm D).
+    pub policy: crate::context::policy::ContextPolicy,
 }
 
 /// Progress reported while a run works.
@@ -294,10 +289,11 @@ pub fn run_loop(
     }
 
     let mut tools = deps.registry.openai_tools();
-    if config.context_tools {
+    if config.policy.context_tools {
         tools.extend(context_tools::tool_definitions());
     }
     let hold_steps = config
+        .policy
         .truncation
         .map(|t| t.recall_hold_steps)
         .unwrap_or(crate::context::truncation::TruncationSettings::default().recall_hold_steps);
@@ -382,10 +378,11 @@ pub fn run_loop(
             pipeline::StepOptions {
                 tools: &tools,
                 seed: config.seed,
-                truncation: config.truncation.as_ref(),
+                truncation: config.policy.truncation.as_ref(),
                 held: Some(&held),
-                ladder: config.ladder.as_ref(),
-                compaction: config.compaction.as_ref(),
+                ladder: config.policy.ladder.as_ref(),
+                compaction: config.policy.compaction.as_ref(),
+                sliding_window: config.policy.sliding_window.as_ref(),
             },
             entry.id,
             step_cancel.clone(),
@@ -494,7 +491,7 @@ pub fn run_loop(
             {
                 report.rereads_of_elided += 1;
             }
-            let context_tool = config.context_tools
+            let context_tool = config.policy.context_tools
                 && matches!(name, context_tools::RELEASE | context_tools::RECALL);
             let result = if context_tool {
                 run_context_tool(deps, config.conversation_id, call, cap)
@@ -902,10 +899,7 @@ mod tests {
                 tool_timeout: Duration::from_secs(10),
             },
             seed: None,
-            truncation: None,
-            context_tools: false,
-            ladder: None,
-            compaction: None,
+            policy: crate::context::policy::ContextPolicy::none(),
         };
         let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |_| {});
         let _ = std::fs::remove_dir_all(&dir);
@@ -1084,10 +1078,11 @@ mod tests {
                 tool_timeout: Duration::from_secs(10),
             },
             seed: None,
-            truncation: Some(settings),
-            context_tools: true,
-            ladder: None,
-            compaction: None,
+            policy: crate::context::policy::ContextPolicy {
+                truncation: Some(settings),
+                context_tools: true,
+                ..crate::context::policy::ContextPolicy::none()
+            },
         };
         // The step at which each item was first truncated.
         let mut truncated_at: std::collections::HashMap<String, u32> = Default::default();

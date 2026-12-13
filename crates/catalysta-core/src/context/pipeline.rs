@@ -22,6 +22,7 @@ use serde::Serialize;
 use super::budget::{self, Budget, BudgetError};
 use super::calibration::{Calibration, CalibrationStore, UsageObservation};
 use super::compaction::{self, CompactionSettings};
+use super::policy::{SlidingWindowSettings, SLIDING_WINDOW_DECIDER};
 use super::pressure::{self, LadderSettings, Level};
 use super::store::{next_turn, LedgerStore};
 use super::truncation::{self, TruncationSettings};
@@ -57,6 +58,9 @@ pub struct StepOptions<'a> {
     /// level-3 threshold or the guard would refuse; `None` for none (EXP-1
     /// Arms R and D).
     pub compaction: Option<&'a CompactionSettings>,
+    /// The experiment-only sliding window (EXP-1 Arm D); see
+    /// [`super::policy::SlidingWindowSettings`].
+    pub sliding_window: Option<&'a SlidingWindowSettings>,
 }
 
 /// What a turn needs.
@@ -960,6 +964,76 @@ fn relieve(
                 if guarded.is_ok() {
                     break;
                 }
+            }
+        }
+    }
+    if let Some(window) = r.options.sliding_window {
+        let over = force
+            || match &guarded {
+                Err(_) => true,
+                Ok((_, est)) => {
+                    pressure::utilization(*est, budget.input_budget) * 100.0
+                        > f64::from(window.trigger_percent)
+                }
+            };
+        if over {
+            let current = view::compute(&items, &operations);
+            let steps = items
+                .iter()
+                .map(|i| i.run_id.as_str())
+                .collect::<HashSet<_>>()
+                .len() as u32;
+            // Keep as many recent steps as possible, at least one.
+            let mut chosen: Option<Vec<String>> = None;
+            for keep in (1..steps).rev() {
+                let ids = compaction::select(&items, &current, keep);
+                if ids.is_empty() {
+                    continue;
+                }
+                let mut trial = operations.clone();
+                trial.push(ContextOperation {
+                    id: new_id("op"),
+                    seq: operations.last().map_or(1, |o| o.seq + 1),
+                    conversation_id: r.conversation_id.to_string(),
+                    kind: OperationKind::Drop,
+                    item_ids: ids.clone(),
+                    reason: String::new(),
+                    decided_by: SLIDING_WINDOW_DECIDER.into(),
+                    created_at: 0,
+                });
+                let fits = matches!(
+                    preflight(&items, &trial, new_tokens, &r.calibration, r.margin, budget),
+                    Ok((_, est)) if pressure::utilization(est, budget.input_budget) * 100.0
+                        <= f64::from(window.target_percent)
+                );
+                chosen = Some(ids);
+                if fits {
+                    break;
+                }
+            }
+            if let Some(ids) = chosen {
+                let recorded = deps
+                    .ledger
+                    .append_operations(
+                        r.conversation_id,
+                        &[super::NewOperation::new(
+                            OperationKind::Drop,
+                            ids,
+                            "sliding window: oldest steps dropped",
+                            SLIDING_WINDOW_DECIDER,
+                        )],
+                    )
+                    .map_err(storage)?;
+                on_event(TurnEvent::ContextOperations(recorded));
+                operations = deps.ledger.operations(r.conversation_id).map_err(storage)?;
+                guarded = preflight(
+                    &items,
+                    &operations,
+                    new_tokens,
+                    &r.calibration,
+                    r.margin,
+                    budget,
+                );
             }
         }
     }
@@ -2233,6 +2307,76 @@ mod tests {
             );
         }
         assert!(!main.iter().any(|m| m.content.starts_with("answer 1:")));
+    }
+
+    #[test]
+    fn the_sliding_window_drops_the_oldest_steps_without_a_summary() {
+        let window = compaction_window();
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let queue = RequestQueue::default();
+        let provider = Sequence::new(vec![Ok("done")]);
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let settings = SlidingWindowSettings::default();
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        let mut events = Vec::new();
+        let outcome = run_step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c8".into(),
+                tool: "read_file".into(),
+                text: "ok".into(),
+            }]),
+            StepOptions {
+                sliding_window: Some(&settings),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |e| events.push(e),
+        )
+        .expect("the oldest steps were dropped and the request sent");
+        assert!(outcome.compaction.is_none());
+        let items = ledger.items(&conv).unwrap();
+        assert!(
+            items.iter().all(|i| i.kind != ItemKind::Summary),
+            "no summary"
+        );
+        let ops = ledger.operations(&conv).unwrap();
+        let drop = ops
+            .iter()
+            .find(|o| o.decided_by == SLIDING_WINDOW_DECIDER)
+            .expect("a sliding-window drop");
+        assert_eq!(drop.kind, OperationKind::Drop);
+        // Pinned items stay; the request is at or below the target.
+        let sent = provider.sent.lock().unwrap();
+        assert!(sent[0].iter().any(|m| m.content == "refactor the parser"));
+        assert!(sent[0].iter().any(|m| m.content == "be careful"));
+        let report: serde_json::Value = serde_json::from_str(
+            &outcome
+                .items
+                .iter()
+                .find(|i| i.kind == ItemKind::UsageReport)
+                .unwrap()
+                .content,
+        )
+        .unwrap();
+        assert!(
+            report["utilization"].as_f64().unwrap() <= 0.70 + 1e-9,
+            "{report}"
+        );
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::ContextOperations(_))));
     }
 
     #[test]

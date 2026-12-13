@@ -200,10 +200,10 @@ fn run_full(
         prompt: "Do the task.",
         limits,
         seed: None,
-        truncation,
-        context_tools: false,
-        ladder: None,
-        compaction: None,
+        policy: catalysta_core::context::policy::ContextPolicy {
+            truncation,
+            ..catalysta_core::context::policy::ContextPolicy::none()
+        },
     };
     let mut events = Vec::new();
     let report = run_loop(&deps, &config, &cancel, &mut |e| events.push(e));

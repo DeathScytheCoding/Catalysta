@@ -23,7 +23,35 @@ pub struct ContextPolicy {
     pub compaction: Option<CompactionSettings>,
     /// Offer `context_release` and `context_recall` to an agent (PB-058).
     pub context_tools: bool,
+    /// **Experiment-only** (EXP-1 Arm D, D-046(3)): drop the oldest steps,
+    /// with no summary, when a request is over budget. [`Self::product`]
+    /// never sets it, and the desktop app uses only `product`.
+    pub sliding_window: Option<SlidingWindowSettings>,
 }
+
+/// The sliding-window baseline (EXP-1 Arm D): what a conventional agent does
+/// when it simply forgets its oldest turns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlidingWindowSettings {
+    /// Act when a request would exceed this share of the input budget, or
+    /// the guard would refuse it.
+    pub trigger_percent: u32,
+    /// Drop the oldest whole steps until the request is at or below this.
+    pub target_percent: u32,
+}
+
+impl Default for SlidingWindowSettings {
+    fn default() -> Self {
+        Self {
+            trigger_percent: 85,
+            target_percent: 70,
+        }
+    }
+}
+
+/// Who decided a sliding-window drop, as recorded.
+pub const SLIDING_WINDOW_DECIDER: &str = "harness:sliding-window";
 
 impl ContextPolicy {
     /// Everything on, with the default settings: the product's policy.
@@ -33,6 +61,7 @@ impl ContextPolicy {
             ladder: Some(LadderSettings::default()),
             compaction: Some(CompactionSettings::default()),
             context_tools: true,
+            sliding_window: None,
         }
     }
 
@@ -48,6 +77,7 @@ impl ContextPolicy {
             truncation: self.truncation.as_ref(),
             ladder: self.ladder.as_ref(),
             compaction: self.compaction.as_ref(),
+            sliding_window: self.sliding_window.as_ref(),
             ..StepOptions::default()
         }
     }
@@ -74,5 +104,14 @@ mod tests {
                 && options.ladder.is_none()
                 && options.compaction.is_none()
         );
+    }
+
+    #[test]
+    fn the_product_never_uses_the_sliding_window() {
+        assert_eq!(ContextPolicy::product().sliding_window, None);
+        assert!(ContextPolicy::product()
+            .step_options(&[])
+            .sliding_window
+            .is_none());
     }
 }
