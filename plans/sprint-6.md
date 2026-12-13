@@ -191,7 +191,7 @@ The PO chose harder subjects: t4 dropped; t5-server-timings and t6-move-copy add
 
 **Run budget.** The PO can give the scored runs about 10 hours of model time, not the 40–50 hours the full design (90 runs) would take at pilot speed. A reduced design needs a Decisions Log entry before the first scored run (§6.10 Cost). The PO clarified that the budget is **about 10 hours per night, over several nights**.
 
-**S6-Q13 (proposal, for the PO's decision at the freeze):**
+**S6-Q13 (approved by the PO 2026-12-13, D-049):**
 
 | Item | Full design (§6.10) | Proposed |
 |---|---|---|
