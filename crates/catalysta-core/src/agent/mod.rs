@@ -153,6 +153,8 @@ pub struct RunConfig<'a> {
     pub truncation: Option<crate::context::truncation::TruncationSettings>,
     /// Offer `context_release` and `context_recall` (PB-058; EXP-1 Arms B and C).
     pub context_tools: bool,
+    /// The pressure ladder (`CX-6`), used with `truncation`; `None` for none.
+    pub ladder: Option<crate::context::pressure::LadderSettings>,
 }
 
 /// Progress reported while a run works.
@@ -372,6 +374,7 @@ pub fn run_loop(
                 seed: config.seed,
                 truncation: config.truncation.as_ref(),
                 held: Some(&held),
+                ladder: config.ladder.as_ref(),
             },
             entry.id,
             step_cancel.clone(),
@@ -882,6 +885,7 @@ mod tests {
             seed: None,
             truncation: None,
             context_tools: false,
+            ladder: None,
         };
         let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |_| {});
         let _ = std::fs::remove_dir_all(&dir);
@@ -1062,6 +1066,7 @@ mod tests {
             seed: None,
             truncation: Some(settings),
             context_tools: true,
+            ladder: None,
         };
         // The step at which each item was first truncated.
         let mut truncated_at: std::collections::HashMap<String, u32> = Default::default();

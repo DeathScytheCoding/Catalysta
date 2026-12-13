@@ -300,6 +300,7 @@ impl<'a> Runner<'a> {
             seed: Some(run.block_seed),
             truncation: None,
             context_tools: false,
+            ladder: None,
         };
 
         let started_at_ms = catalysta_core::event::Event::now_ms();

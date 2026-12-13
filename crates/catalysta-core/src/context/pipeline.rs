@@ -21,6 +21,7 @@ use serde::Serialize;
 
 use super::budget::{self, Budget, BudgetError};
 use super::calibration::{Calibration, CalibrationStore, UsageObservation};
+use super::pressure::{self, LadderSettings, Level};
 use super::store::{next_turn, LedgerStore};
 use super::truncation::{self, TruncationSettings};
 use super::view;
@@ -47,6 +48,10 @@ pub struct StepOptions<'a> {
     pub truncation: Option<&'a TruncationSettings>,
     /// Items a recall protects from truncation (`CX-5c`).
     pub held: Option<&'a HashSet<String>>,
+    /// The pressure ladder (`CX-6`): with `truncation`, the step-end batch
+    /// uses the current level's settings, and levels 1–2 run before the guard
+    /// refuses. `None` for no ladder (EXP-1 Arms R, A, D).
+    pub ladder: Option<&'a LadderSettings>,
 }
 
 /// What a turn needs.
@@ -516,7 +521,9 @@ pub fn run_step_in_slot(
         .load_calibration(&calibration_key(deps.profile))
         .map_err(storage)?;
     let items = deps.ledger.items(conversation_id).map_err(storage)?;
-    let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+    let mut operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+    let none_held = HashSet::new();
+    let held = options.held.unwrap_or(&none_held);
 
     let run_id = new_id("run");
     let (turn, new_items) = match &input {
@@ -548,15 +555,48 @@ pub fn run_step_in_slot(
         .iter()
         .map(|item| item.token_estimate)
         .fold(estimate::tools_tokens(tools), u32::saturating_add);
-    let (raw_estimate, estimate) = preflight(
+    let margin = deps.profile.model.uncalibrated_margin_percent;
+    let mut guarded = preflight(
         &items,
         &operations,
         new_tokens,
         &calibration,
-        deps.profile.model.uncalibrated_margin_percent,
+        margin,
         &budget,
-    )
-    .map_err(|refusal| {
+    );
+    if guarded.is_err() {
+        // Levels 1 and 2 before refusing (`CX-6`, `CX-8`).
+        if let (Some(base), Some(_)) = (options.truncation, options.ladder) {
+            for level in [Level::L1, Level::L2] {
+                let batch = truncation::plan(
+                    &items,
+                    &view::compute(&items, &operations),
+                    &pressure::adjusted(base, level),
+                    held,
+                );
+                if !batch.is_empty() {
+                    let recorded = deps
+                        .ledger
+                        .append_operations(conversation_id, &batch)
+                        .map_err(storage)?;
+                    on_event(TurnEvent::ContextOperations(recorded));
+                    operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+                }
+                guarded = preflight(
+                    &items,
+                    &operations,
+                    new_tokens,
+                    &calibration,
+                    margin,
+                    &budget,
+                );
+                if guarded.is_ok() {
+                    break;
+                }
+            }
+        }
+    }
+    let (raw_estimate, estimate) = guarded.map_err(|refusal| {
         tracing::info!(
             estimate = refusal.estimate,
             input_budget = refusal.input_budget,
@@ -564,6 +604,9 @@ pub fn run_step_in_slot(
         );
         TurnError::Guard(refusal)
     })?;
+    let sent_level = options
+        .ladder
+        .map(|l| l.level(pressure::utilization(estimate, budget.input_budget)));
 
     let mut appended = Vec::with_capacity(new_items.len());
     for item in new_items {
@@ -686,6 +729,8 @@ pub fn run_step_in_slot(
             "total_tokens": response.usage.total_tokens,
             "raw_estimate": raw_estimate,
             "estimate": estimate,
+            "utilization": (pressure::utilization(estimate, budget.input_budget) * 10_000.0).round() / 10_000.0,
+            "pressure_level": sent_level.map(Level::number),
         })
         .to_string(),
         Vec::new(),
@@ -703,17 +748,24 @@ pub fn run_step_in_slot(
             .map_err(storage)?;
     }
 
-    if let Some(settings) = options.truncation {
-        // One batch at the step's end (`CX-10`).
+    if let Some(base) = options.truncation {
+        // One batch at the step's end (`CX-10`), at the current level.
         let items = deps.ledger.items(conversation_id).map_err(storage)?;
         let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
-        let none = HashSet::new();
-        let batch = truncation::plan(
-            &items,
-            &view::compute(&items, &operations),
-            settings,
-            options.held.unwrap_or(&none),
-        );
+        let current = view::compute(&items, &operations);
+        let settings = match options.ladder {
+            Some(ladder) => {
+                let raw = view::raw_estimate(&view::sent_items(&current))
+                    .saturating_add(estimate::tools_tokens(tools));
+                let level = ladder.level(pressure::utilization(
+                    calibration.apply(raw, margin),
+                    budget.input_budget,
+                ));
+                pressure::adjusted(base, level)
+            }
+            None => *base,
+        };
+        let batch = truncation::plan(&items, &current, &settings, held);
         if !batch.is_empty() {
             let recorded = deps
                 .ledger
@@ -904,6 +956,220 @@ mod tests {
 
     fn a_tool() -> serde_json::Value {
         serde_json::json!({"type": "function", "function": {"name": "read_file", "parameters": {}}})
+    }
+
+    /// A conversation whose step 2 read `a.rs` (big) and whose step 3 edited
+    /// it, so the read is superseded but inside a 3-step recency window.
+    fn superseded_history(ledger: &MemoryLedgerStore) -> String {
+        let c = ledger.create_conversation("ladder").unwrap();
+        let add = |run: &str, kind: ItemKind, text: &str, refs: &[&str]| {
+            let mut item = NewItem::new(&c.id, run, 1, kind, text);
+            item.refs = refs.iter().map(|r| r.to_string()).collect();
+            ledger.append_item(item).unwrap();
+        };
+        let call = |id: &str, name: &str| {
+            serde_json::to_string(&vec![crate::conversation::models::ToolCall {
+                id: id.into(),
+                function_name: name.into(),
+                arguments: serde_json::json!({"path": "a.rs"}),
+            }])
+            .unwrap()
+        };
+        add("r0", ItemKind::System, "be careful", &[]);
+        add("r0", ItemKind::UserMessage, "fix a.rs", &[]);
+        add("r1", ItemKind::AssistantMessage, "", &[]);
+        add("r1", ItemKind::ToolCall, &call("c1", "read_file"), &["c1"]);
+        add(
+            "r2",
+            ItemKind::ToolResult,
+            &"fn body() { let x = 1; }\n".repeat(400),
+            &["c1", "read_file"],
+        );
+        add("r2", ItemKind::AssistantMessage, "", &[]);
+        add("r2", ItemKind::ToolCall, &call("c2", "edit_file"), &["c2"]);
+        add("r3", ItemKind::ToolResult, "ok", &["c2", "edit_file"]);
+        add("r3", ItemKind::AssistantMessage, "", &[]);
+        add("r3", ItemKind::ToolCall, &call("c3", "list_dir"), &["c3"]);
+        c.id
+    }
+
+    fn ladder_step(
+        deps: &TurnDeps<'_>,
+        conversation: &str,
+        ladder: Option<&LadderSettings>,
+    ) -> (Result<TurnOutcome, TurnError>, Vec<TurnEvent>) {
+        let (entry, _) = deps.queue.enqueue(Priority::Foreground, "t").unwrap();
+        let settings = TruncationSettings::default();
+        let mut events = Vec::new();
+        let result = run_step(
+            deps,
+            conversation,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c3".into(),
+                tool: "list_dir".into(),
+                text: "a.rs".into(),
+            }]),
+            StepOptions {
+                truncation: Some(&settings),
+                ladder,
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |e| events.push(e),
+        );
+        (result, events)
+    }
+
+    /// The smallest window whose budget refuses the full view but admits
+    /// the view with the superseded read truncated.
+    fn tight_window() -> u32 {
+        let ledger = MemoryLedgerStore::default();
+        let conv = superseded_history(&ledger);
+        let items = ledger.items(&conv).unwrap();
+        let read = items
+            .iter()
+            .find(|i| i.kind == ItemKind::ToolResult)
+            .unwrap();
+        let truncate = super::super::ContextOperation {
+            id: "op".into(),
+            seq: 1,
+            conversation_id: conv.clone(),
+            kind: OperationKind::Truncate,
+            item_ids: vec![read.id.clone()],
+            reason: "r".into(),
+            decided_by: "t".into(),
+            created_at: 0,
+        };
+        let calibration = Calibration::default();
+        let new_tokens = estimate::item_tokens("a.rs");
+        for window in (1_000..20_000).step_by(50) {
+            let budget = profile_budget(&profile(Some(window))).unwrap();
+            let full = preflight(&items, &[], new_tokens, &calibration, 0, &budget);
+            let cut = preflight(
+                &items,
+                std::slice::from_ref(&truncate),
+                new_tokens,
+                &calibration,
+                0,
+                &budget,
+            );
+            if full.is_err() && cut.is_ok() {
+                return window;
+            }
+        }
+        panic!("no window separates the two views");
+    }
+
+    #[test]
+    fn levels_one_and_two_run_before_the_guard_refuses() {
+        let window = tight_window();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(40),
+            ..Default::default()
+        };
+        let queue = RequestQueue::default();
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+
+        // Without the ladder the guard refuses.
+        let ledger = MemoryLedgerStore::default();
+        let conv = superseded_history(&ledger);
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let (result, _) = ladder_step(&deps, &conv, None);
+        assert!(matches!(result, Err(TurnError::Guard(_))), "{result:?}");
+
+        // With it, level 2 shrinks the recency window, the superseded read is
+        // truncated, and the request is sent with its stub.
+        let ledger = MemoryLedgerStore::default();
+        let conv = superseded_history(&ledger);
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let ladder = LadderSettings::default();
+        let (result, events) = ladder_step(&deps, &conv, Some(&ladder));
+        let outcome = result.expect("relieved before refusing");
+        let read = ledger
+            .items(&conv)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.kind == ItemKind::ToolResult)
+            .unwrap();
+        let ops = ledger.operations(&conv).unwrap();
+        assert!(ops.iter().any(|o| o.kind == OperationKind::Truncate
+            && o.item_ids.contains(&read.id)
+            && o.decided_by == truncation::decider::SUPERSEDED));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::ContextOperations(_))));
+        let sent = provider.sent.lock().unwrap();
+        let tool_messages: Vec<&Message> = sent[0]
+            .0
+            .iter()
+            .filter(|m| m.tool_call_id.as_deref() == Some("c1"))
+            .collect();
+        assert!(
+            tool_messages[0]
+                .content
+                .starts_with("[elided: read_file, a.rs"),
+            "{}",
+            tool_messages[0].content
+        );
+        let report: serde_json::Value = serde_json::from_str(
+            &outcome
+                .items
+                .iter()
+                .find(|i| i.kind == ItemKind::UsageReport)
+                .unwrap()
+                .content,
+        )
+        .unwrap();
+        assert!(report["utilization"].as_f64().unwrap() > 0.0);
+        assert!(report["pressure_level"].as_u64().is_some());
+    }
+
+    #[test]
+    fn without_a_ladder_the_usage_report_has_no_level() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(40),
+            ..Default::default()
+        };
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let (result, _) = send(&deps, &conversation.id, "hi");
+        let outcome = result.unwrap();
+        let report: serde_json::Value = serde_json::from_str(
+            &outcome
+                .items
+                .iter()
+                .find(|i| i.kind == ItemKind::UsageReport)
+                .unwrap()
+                .content,
+        )
+        .unwrap();
+        assert!(report["pressure_level"].is_null());
+        assert!(report["utilization"].as_f64().unwrap() > 0.0);
     }
 
     #[test]

@@ -202,6 +202,7 @@ fn run_full(
         seed: None,
         truncation,
         context_tools: false,
+        ladder: None,
     };
     let mut events = Vec::new();
     let report = run_loop(&deps, &config, &cancel, &mut |e| events.push(e));
