@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catalysta design concepts (PB-061)</title>
+<style>
+/* Review page only: deliberately plain so it does not favour any concept. */
+body { margin: 0; padding: 32px 24px 64px; background: #f4f4f4; color: #222; font: 15px/1.55 system-ui, 'Segoe UI', sans-serif; }
+main { max-width: 980px; margin: 0 auto; }
+h1 { margin: 0 0 4px; font-size: 24px; }
+.lede { margin: 0 0 28px; color: #555; max-width: 70ch; }
+ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+li { display: grid; grid-template-columns: 170px 1fr; gap: 6px 20px; padding: 18px 20px; background: #fff; border: 1px solid #ddd; border-radius: 8px; }
+h2 { grid-column: 1; margin: 0; font-size: 18px; }
+.sw { grid-column: 1; display: flex; gap: 3px; }
+.sw i { width: 22px; height: 22px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+.about { grid-column: 2; grid-row: 1 / span 3; }
+.about p { margin: 0 0 6px; max-width: 72ch; }
+.about .meta { color: #555; font-size: 13.5px; }
+.links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.links a { padding: 3px 10px; border: 1px solid #ccc; border-radius: 5px; color: #1a4fb5; text-decoration: none; font-size: 13.5px; }
+.links a:hover { border-color: #1a4fb5; }
+.links a:focus-visible { outline: 2px solid #1a4fb5; outline-offset: 1px; }
+.note { margin-top: 28px; color: #555; font-size: 13.5px; max-width: 72ch; }
+@media (max-width: 640px) { li { grid-template-columns: 1fr; } .about { grid-column: 1; grid-row: auto; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Catalysta design concepts</h1>
+  <p class="lede">Five whole-app directions for PB-061 (D-051). Each shows the same three screens with the same content: Chat with a streamed reply, thinking, and the context meter; Provider settings; and the workspace with room for the IDE panes of Sprints 10 and 11. Each has a light and a dark theme. Use the bar at the bottom of a concept to switch theme and to see it at the window's minimum size, 800 × 600.</p>
+  <ol id="list"></ol>
+  <p class="note">These are mockups. Nothing is wired to the core, and the fonts load from Google Fonts here only for review; the app would bundle the chosen fonts so it stays local-first. Details are in <code>README.md</code> beside this page.</p>
+</main>
+<script>
+const concepts = [
+  { file: '1-strata.html', name: 'Strata', theme: 'dark', sw: ['#1d2024', '#24282d', '#e5e3dd', '#d6a54f', '#6f8ea9', '#7f9670'],
+    text: 'Mineral and quiet, dark first. The context window is a column of sediment that runs the full height of the chat: layers settle from the bottom, compaction presses old layers thin, and the reply reserve is open space at the top.',
+    meta: 'Archivo, using its width axis for titles, with JetBrains Mono for code. Icon rail with labels. Providers is a list beside an editor.' },
+  { file: '2-tidewater.html', name: 'Tidewater', theme: 'light', sw: ['#e9f1ef', '#f8fbfa', '#13363b', '#23655c', '#cfe6e0', '#c98a00'],
+    text: 'Calm and plain-spoken, light first. A centred reading column; the model settings read as one sentence; the meter is the tide line on top of the composer, and it says the state in words.',
+    meta: 'Atkinson Hyperlegible Next and Mono, chosen for legibility. Labelled rail that narrows to icons. Providers is one calm column.' },
+  { file: '3-patchbay.html', name: 'Patchbay', theme: 'dark', sw: ['#262421', '#302e2a', '#ece6d8', '#ffb23a', '#69d27a', '#ff5a47'],
+    text: 'A studio rack for a model: dense and precise. An LED channel strip beside the conversation meters each kind of context (system, pinned, summaries, conversation, tool output), with a master meter that turns amber and red at the pressure levels.',
+    meta: 'Barlow and Barlow Semi Condensed, with IBM Plex Mono. Compact icon rail with tooltips. Providers is a rack of panels.' },
+  { file: '4-fold.html', name: 'Fold', theme: 'light', sw: ['#e7e8ee', '#fbfbf8', '#1d285a', '#0f766a', '#f2d14b', '#6c78ad'],
+    text: 'Catalysta folds finished work instead of throwing it away, and this concept draws that literally: sheets of paper on a desk, compaction as a pleat in the conversation, and a paper-strip meter whose summarized part is folded.',
+    meta: 'Recursive for everything; its mono axis sets the code. Folder-tab rail. Providers are folder tabs over one sheet.' },
+  { file: '5-cobalt.html', name: 'Cobalt', theme: 'light', sw: ['#eef0fc', '#ffffff', '#0e1240', '#2b3de0', '#12a66f', '#d98a00'],
+    text: 'Confident and friendly: a solid cobalt rail, round shapes, and one signature control. The meter is a ring around the Send and Cancel button, so how full the window is sits where you act, and its colour follows the pressure level.',
+    meta: 'Unbounded for titles, Schibsted Grotesk for text, Martian Mono for code. Bold filled rail. Providers are profile tiles above an editor panel.' },
+];
+document.getElementById('list').innerHTML = concepts.map((c, i) => `
+  <li>
+    <h2>${i + 1}. ${c.name}</h2>
+    <div class="sw" aria-hidden="true">${c.sw.map((x) => `<i style="background:${x}"></i>`).join('')}</div>
+    <div class="about">
+      <p>${c.text}</p>
+      <p class="meta">${c.meta}</p>
+      <div class="links">
+        ${['chat', 'settings', 'workspace'].map((s) => `<a href="${c.file}#screen=${s}&theme=${c.theme}&size=fill">${{ chat: 'Chat', settings: 'Providers', workspace: 'Workspace' }[s]}</a>`).join('')}
+        <a href="${c.file}#screen=chat&theme=${c.theme === 'dark' ? 'light' : 'dark'}&size=fill">Chat, ${c.theme === 'dark' ? 'light' : 'dark'} theme</a>
+        <a href="${c.file}#screen=chat&theme=${c.theme}&size=min">Chat at 800 × 600</a>
+      </div>
+    </div>
+  </li>`).join('');
+</script>
+</body>
+</html>

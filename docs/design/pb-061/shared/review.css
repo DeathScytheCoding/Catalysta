@@ -1,0 +1,86 @@
+/* Review chrome shared by the PB-061 concept mockups. Deliberately plain and
+ * neutral so it is not mistaken for part of any concept. */
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  overflow: hidden;
+}
+
+.frame {
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.frame--sized {
+  margin: 24px auto 0;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 96px);
+  outline: 1px solid rgba(128, 128, 128, 0.6);
+  box-shadow: 0 0 0 100vmax rgba(110, 110, 110, 0.35);
+}
+
+.review {
+  position: fixed;
+  z-index: 1000;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 6px 5px 12px;
+  border-radius: 8px;
+  background: #3b3b3b;
+  color: #f2f2f2;
+  font: 12px/1.2 system-ui, 'Segoe UI', sans-serif;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+  opacity: 0.55;
+  transition: opacity 120ms;
+}
+
+.review:hover,
+.review:focus-within {
+  opacity: 1;
+}
+
+.review__back {
+  color: inherit;
+}
+
+.review__group {
+  display: inline-flex;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.review button {
+  border: 0;
+  padding: 5px 9px;
+  background: #555;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.review button[aria-pressed='true'] {
+  background: #f2f2f2;
+  color: #222;
+}
+
+.review button:focus-visible,
+.review a:focus-visible {
+  outline: 2px solid #8ab4ff;
+  outline-offset: 1px;
+}
+
+/* Every concept hides screens with [hidden]; make sure no concept's display
+ * rule overrides it. */
+[hidden] {
+  display: none !important;
+}
