@@ -28,9 +28,8 @@ body {
 .review {
   position: fixed;
   z-index: 1000;
-  left: 50%;
-  bottom: 12px;
-  transform: translateX(-50%);
+  right: 12px;
+  top: 12px;
   display: flex;
   align-items: center;
   gap: 10px;

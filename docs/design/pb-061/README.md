@@ -9,9 +9,9 @@ shell, and shared controls, and moves Chat and Provider settings onto them.
 
 The PO picked **Tidewater** (D-053), with two changes now in its mockup:
 
-- Send and Cancel are icon-only buttons inside the message box, in one place:
-  an up arrow when idle (disabled while the box is empty) and a stop square
-  while a reply streams.
+- Send and Cancel are bare icons inside the message box, with no button
+  shape behind them, in one place: an up arrow when idle (dimmed while the box
+  is empty) and a stop square while a reply streams.
 - The message box grows with its text up to 40% of the chat's height and only
   then scrolls. Enter sends; Shift+Enter adds a line.
 
@@ -33,7 +33,7 @@ Each concept page has:
 
 - its own navigation rail, which switches between **Chat**, **Providers**, and
   **Workspace**;
-- a grey review bar at the bottom (not part of any design) to switch **Light**
+- a grey review bar in the top-right corner (not part of any design) to switch **Light**
   and **Dark** and to show the concept at **1280 × 800** (the default window)
   or **800 × 600** (the window's minimum).
 
