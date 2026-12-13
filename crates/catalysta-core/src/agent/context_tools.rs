@@ -118,6 +118,12 @@ pub fn release(ledger: &dyn LedgerStore, conversation_id: &str, args: &Value) ->
         };
         match current.iter().find(|v| v.item.id == id) {
             None => problems.push(format!("{handle} names no item in this conversation")),
+            // A large user message releases only the part after its pinned
+            // head (`CX-9`); other pinned items cannot be released.
+            Some(v) if v.state == ItemState::Pinned && view::has_attachment(&v.item) => {
+                tokens = tokens.saturating_add(v.item.token_estimate);
+                ids.push(id);
+            }
             Some(v) if v.state == ItemState::Pinned => {
                 problems.push(format!("{handle} is pinned and cannot be released"))
             }
@@ -323,5 +329,36 @@ mod tests {
             &json!({"handle": "ctx_1", "x": 1})
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_large_user_message_can_be_released_but_a_small_one_cannot() {
+        let ledger = MemoryLedgerStore::default();
+        let c = ledger.create_conversation("c").unwrap();
+        let big = ledger
+            .append_item(NewItem::new(
+                &c.id,
+                "r0",
+                1,
+                ItemKind::UserMessage,
+                "word ".repeat(3_000),
+            ))
+            .unwrap();
+        let small = ledger
+            .append_item(NewItem::new(&c.id, "r1", 2, ItemKind::UserMessage, "short"))
+            .unwrap();
+        let r = release(
+            &ledger,
+            &c.id,
+            &json!({"handles": [handle_for(&big.id), handle_for(&small.id)], "reason": "pasted log no longer needed"}),
+        );
+        assert_eq!(r.error_kind, None, "{}", r.content);
+        assert!(
+            r.content.contains("pinned"),
+            "the small one is refused: {}",
+            r.content
+        );
+        let ops = ledger.operations(&c.id).unwrap();
+        assert_eq!(ops[0].item_ids, vec![big.id.clone()]);
     }
 }

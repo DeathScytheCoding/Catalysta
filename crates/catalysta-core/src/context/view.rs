@@ -70,8 +70,55 @@ fn default_state(kind: ItemKind) -> ItemState {
     }
 }
 
+/// User messages keep at most this many tokens pinned (`CX-9`); the rest of a
+/// larger one is an attachment that can be truncated and recalled (D-050).
+pub const USER_PIN_CAP_TOKENS: u32 = 2_000;
+
+/// Whether `item` is a user message larger than the pinned cap, so its
+/// attachment (everything after the head) may be truncated.
+pub fn has_attachment(item: &LedgerItem) -> bool {
+    item.kind == ItemKind::UserMessage && item.token_estimate > USER_PIN_CAP_TOKENS + 100
+}
+
+/// The first `USER_PIN_CAP_TOKENS` tokens of a user message (the pinned head),
+/// cut at a char boundary by binary search on the estimator.
+pub fn pinned_head(content: &str) -> &str {
+    if estimate::text_tokens(content) <= USER_PIN_CAP_TOKENS {
+        return content;
+    }
+    let (mut low, mut high) = (0usize, content.len());
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        let mut at = mid;
+        while !content.is_char_boundary(at) {
+            at -= 1;
+        }
+        if estimate::text_tokens(&content[..at]) <= USER_PIN_CAP_TOKENS {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    let mut at = low;
+    while !content.is_char_boundary(at) {
+        at -= 1;
+    }
+    &content[..at]
+}
+
 fn next_state(kind: OperationKind, item: &LedgerItem, state: ItemState) -> ItemState {
     match (kind, state) {
+        // A large user message's attachment may be truncated; its head stays
+        // pinned (`CX-9`). Restoring makes the whole message pinned again.
+        (OperationKind::Truncate, ItemState::Pinned) if has_attachment(item) => {
+            ItemState::Truncated
+        }
+        (OperationKind::Restore, ItemState::Truncated) if item.kind == ItemKind::UserMessage => {
+            ItemState::Pinned
+        }
+        // The head of a truncated user message is still pinned: nothing but a
+        // restore changes it.
+        (_, ItemState::Truncated) if item.kind == ItemKind::UserMessage => ItemState::Truncated,
         (_, ItemState::Pinned) => ItemState::Pinned,
         (OperationKind::Pin, state) => {
             if matches!(item.kind, ItemKind::UserMessage | ItemKind::System) {
@@ -202,6 +249,16 @@ pub fn stub(item: &LedgerItem, calls: &HashMap<String, ToolCall>) -> String {
     let tokens = thousands(item.token_estimate);
     match item.kind {
         ItemKind::ToolCall => elided_calls(item, &handle),
+        ItemKind::UserMessage => {
+            let head = pinned_head(&item.content);
+            let rest = item
+                .token_estimate
+                .saturating_sub(estimate::item_tokens(head));
+            format!(
+                "{head}\n[elided: the rest of this message, {} tokens, handle={handle}; use context_recall]",
+                thousands(rest)
+            )
+        }
         ItemKind::ToolResult => {
             let call = item.refs.first().and_then(|id| calls.get(id));
             let tool = item
@@ -790,5 +847,48 @@ mod tests {
         assert_eq!(thousands(999), "999");
         assert_eq!(thousands(4812), "4,812");
         assert_eq!(thousands(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn a_large_user_message_keeps_its_head_pinned_and_its_attachment_truncatable() {
+        let paste = "word ".repeat(3_500);
+        let big = item(1, ItemKind::UserMessage, &paste);
+        let small = item(1, ItemKind::UserMessage, "a short question");
+        assert!(has_attachment(&big) && !has_attachment(&small));
+        let items = vec![big.clone(), small.clone()];
+        let truncate = op(OperationKind::Truncate, &[&big, &small]);
+        let view = compute(&items, std::slice::from_ref(&truncate));
+        assert_eq!(view[0].state, ItemState::Truncated);
+        assert_eq!(
+            view[1].state,
+            ItemState::Pinned,
+            "small messages stay whole"
+        );
+        let sent = sent_items(&view);
+        let head = pinned_head(&paste);
+        assert!(estimate::text_tokens(head) <= USER_PIN_CAP_TOKENS);
+        assert!(head.len() < paste.len());
+        assert!(sent[0].content.starts_with(head));
+        assert!(sent[0]
+            .content
+            .contains(&format!("handle={}", handle_for(&big.id))));
+        assert!(sent[0].token_estimate < big.token_estimate);
+        // Nothing but a restore changes it, and a restore pins it again.
+        for kind in [
+            OperationKind::Drop,
+            OperationKind::Compact,
+            OperationKind::Reduce,
+        ] {
+            let v = compute(&items, &[truncate.clone(), op(kind, &[&big])]);
+            assert_eq!(v[0].state, ItemState::Truncated, "{kind:?}");
+        }
+        let v = compute(
+            &items,
+            &[truncate.clone(), op(OperationKind::Restore, &[&big])],
+        );
+        assert_eq!(v[0].state, ItemState::Pinned);
+        assert_eq!(sent_items(&v)[0].content, paste);
+        // The ledger item itself never changes.
+        assert_eq!(view[0].item.content, paste);
     }
 }

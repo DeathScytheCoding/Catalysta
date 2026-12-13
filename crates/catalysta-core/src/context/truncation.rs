@@ -21,6 +21,7 @@
 //! | (e) reasoning | reasoning | the step completed | drop (done in [`super::pipeline`] since Sprint 4) |
 //! | (f) retry noise | a failed tool result | a later success of the same tool on the same target | truncate |
 //! | (g) command output | a `run_command` result of `reduce_min_tokens`+ | outside the recency window | reduce (exit code, error lines, tail) |
+//! | (h) pasted attachment | a user message over `USER_PIN_CAP_TOKENS` (`CX-9`) | not referenced for `stale_steps` steps | truncate the part after its pinned head (D-050) |
 
 use std::collections::{HashMap, HashSet};
 
@@ -71,6 +72,7 @@ pub mod decider {
     pub const STALE: &str = "harness:CX-5d-stale";
     pub const RETRY: &str = "harness:CX-5f-retry";
     pub const COMMAND: &str = "harness:CX-5g-command";
+    pub const ATTACHMENT: &str = "harness:CX-9-attachment";
 }
 
 /// Tools whose call rewrites or removes the file at `path`.
@@ -360,6 +362,26 @@ pub fn plan(
         decider::STALE,
         "large and not referenced recently",
         stale,
+        &mut chosen,
+    );
+
+    // (h) The attachment of a large user message (`CX-9`): its pinned head
+    // stays; the rest goes once the message is old and unreferenced.
+    let attachments: Vec<&LedgerItem> = items
+        .iter()
+        .filter(|i| super::view::has_attachment(i))
+        .filter(|i| state.get(i.id.as_str()) == Some(&ItemState::Pinned))
+        .filter(|i| !recent(step(i)) && !held.contains(&i.id))
+        .filter(|i| {
+            let keys = vec![handle_for(&i.id)];
+            last_step.saturating_sub(last_referenced(i, &keys)) >= settings.stale_steps as usize
+        })
+        .collect();
+    take(
+        OperationKind::Truncate,
+        decider::ATTACHMENT,
+        "large user message: the part after its pinned head",
+        attachments,
         &mut chosen,
     );
 
@@ -750,5 +772,45 @@ mod tests {
         assert!(is_failure("exit code 2\nboom"));
         assert!(!is_failure("exit code 0\nfine"));
         assert!(!is_failure("file text"));
+    }
+
+    #[test]
+    fn an_old_unreferenced_paste_loses_its_attachment_but_not_its_head() {
+        let mut s = Session::new();
+        let paste = "token ".repeat(3_000);
+        // A second user message carrying a large paste, then idle steps.
+        s.run += 1;
+        let big = s.push(ItemKind::UserMessage, &paste, vec![]);
+        s.push(ItemKind::UserMessage, "small follow-up", vec![]);
+        s.idle(4);
+        let ops = s.plan(&TruncationSettings::default(), &[]);
+        assert!(
+            truncated_by(&ops, decider::ATTACHMENT).is_empty(),
+            "too recent to go"
+        );
+        s.idle(6);
+        let ops = s.plan(&TruncationSettings::default(), &[]);
+        assert_eq!(
+            truncated_by(&ops, decider::ATTACHMENT),
+            vec![big.id.clone()]
+        );
+        let all: Vec<String> = ops.iter().flat_map(|o| o.item_ids.clone()).collect();
+        assert!(
+            !all.contains(&s.items[1].id),
+            "the original small prompt stays"
+        );
+        // Once truncated, it is not named again.
+        let truncate = ContextOperation {
+            id: "op".into(),
+            seq: 1,
+            conversation_id: "c".into(),
+            kind: OperationKind::Truncate,
+            item_ids: vec![big.id.clone()],
+            reason: "r".into(),
+            decided_by: "t".into(),
+            created_at: 0,
+        };
+        let again = s.plan(&TruncationSettings::default(), &[truncate]);
+        assert!(truncated_by(&again, decider::ATTACHMENT).is_empty());
     }
 }
