@@ -129,6 +129,9 @@ pub enum TurnWarning {
     ThinkingOptionRejected,
     /// Reported prompt tokens are far below the estimate (`PR-11`).
     SuspectedTruncation { reported: u32, estimated: u32 },
+    /// The server rejected a request the guard had passed as too long; the
+    /// view was shrunk and the request sent once more (`CX-8`, K-020).
+    ServerOverflowRetried { limit: Option<u32> },
 }
 
 impl TurnWarning {
@@ -158,6 +161,16 @@ impl TurnWarning {
                  (for example LM Studio's context length or llama.cpp's --ctx-size) and disable \
                  context shifting."
             ),
+            TurnWarning::ServerOverflowRetried { limit } => match limit {
+                Some(limit) => format!(
+                    "The model server rejected a request as longer than its {limit}-token context, \
+                     although Catalysta estimated it would fit. Catalysta shrank the context and \
+                     sent it again. Check that the profile's context window matches the server."
+                ),
+                None => "The model server rejected a request as too long, although Catalysta \
+                    estimated it would fit. Catalysta shrank the context and sent it again."
+                    .to_string(),
+            },
         }
     }
 }
@@ -595,74 +608,24 @@ pub fn run_step_in_slot(
         margin,
         &budget,
     );
-    if guarded.is_err() {
-        // Levels 1 and 2 before refusing (`CX-6`, `CX-8`).
-        if let (Some(base), Some(_)) = (options.truncation, options.ladder) {
-            for level in [Level::L1, Level::L2] {
-                let batch = truncation::plan(
-                    &items,
-                    &view::compute(&items, &operations),
-                    &pressure::adjusted(base, level),
-                    held,
-                );
-                if !batch.is_empty() {
-                    let recorded = deps
-                        .ledger
-                        .append_operations(conversation_id, &batch)
-                        .map_err(storage)?;
-                    on_event(TurnEvent::ContextOperations(recorded));
-                    operations = deps.ledger.operations(conversation_id).map_err(storage)?;
-                }
-                guarded = preflight(
-                    &items,
-                    &operations,
-                    new_tokens,
-                    &calibration,
-                    margin,
-                    &budget,
-                );
-                if guarded.is_ok() {
-                    break;
-                }
-            }
-        }
-    }
-    let mut compaction_report = None;
-    if let Some(settings) = options.compaction {
-        let over = match &guarded {
-            Err(_) => true,
-            Ok((_, est)) => {
-                pressure::utilization(*est, budget.input_budget) * 100.0
-                    > f64::from(settings.trigger_percent)
-            }
-        };
-        if over {
-            let ctx = CompactionContext {
-                deps,
-                conversation_id,
-                run_id: &run_id,
-                turn,
-                budget: &budget,
-                calibration: &calibration,
-                margin,
-                new_tokens,
-                cancel: &cancel,
-            };
-            if let Some(report) = compact_now(&ctx, &items, &operations, settings, on_event)? {
-                items = deps.ledger.items(conversation_id).map_err(storage)?;
-                operations = deps.ledger.operations(conversation_id).map_err(storage)?;
-                guarded = preflight(
-                    &items,
-                    &operations,
-                    new_tokens,
-                    &calibration,
-                    margin,
-                    &budget,
-                );
-                compaction_report = Some(report);
-            }
-        }
-    }
+    let relief = Relief {
+        deps,
+        conversation_id,
+        run_id: &run_id,
+        turn,
+        options: &options,
+        held,
+        calibration: calibration.clone(),
+        margin,
+        cancel: &cancel,
+    };
+    // The request loop below reloads the items, so only the operations
+    // and the guard's result are kept here.
+    let (_, relieved_ops, relieved, mut compaction_report) = relieve(
+        &relief, items, operations, new_tokens, &budget, guarded, false, on_event,
+    )?;
+    operations = relieved_ops;
+    guarded = relieved;
     let (raw_estimate, estimate) = guarded.map_err(|refusal| {
         tracing::info!(
             estimate = refusal.estimate,
@@ -692,64 +655,104 @@ pub fn run_step_in_slot(
         }),
     }
 
-    let items = deps.ledger.items(conversation_id).map_err(storage)?;
-    let view = view::compute(&items, &operations);
-    let messages = view::to_messages(&view::sent_items(&view));
-    let thinking = thinking_plan(deps.profile);
-    let chat_options = ChatOptions {
-        max_tokens: Some(budget.reserve),
-        include_usage: !calibration.usage_option_rejected,
-        reasoning_effort: thinking
-            .reasoning_effort
-            .filter(|_| !calibration.reasoning_option_rejected)
-            .map(str::to_string),
-        disable_thinking: thinking.disable_thinking && !calibration.thinking_option_rejected,
-        tools: tools.to_vec(),
-        seed: options.seed,
-    };
-    let result = deps.provider.chat_with_options(
-        messages,
-        &chat_options,
-        Some(cancel.clone()),
-        &mut |delta| {
-            on_event(TurnEvent::Delta(delta));
-            Ok(())
-        },
-    );
+    let mut overflow_retried = false;
+    let mut response = loop {
+        items = deps.ledger.items(conversation_id).map_err(storage)?;
+        let view = view::compute(&items, &operations);
+        let messages = view::to_messages(&view::sent_items(&view));
+        let thinking = thinking_plan(deps.profile);
+        let chat_options = ChatOptions {
+            max_tokens: Some(budget.reserve),
+            include_usage: !calibration.usage_option_rejected,
+            reasoning_effort: thinking
+                .reasoning_effort
+                .filter(|_| !calibration.reasoning_option_rejected)
+                .map(str::to_string),
+            disable_thinking: thinking.disable_thinking && !calibration.thinking_option_rejected,
+            tools: tools.to_vec(),
+            seed: options.seed,
+        };
+        let result = deps.provider.chat_with_options(
+            messages,
+            &chat_options,
+            Some(cancel.clone()),
+            &mut |delta| {
+                on_event(TurnEvent::Delta(delta));
+                Ok(())
+            },
+        );
 
-    if deps.provider.usage_option_rejected() && !calibration.usage_option_rejected {
-        calibration.usage_option_rejected = true;
-        on_event(TurnEvent::Warning(TurnWarning::UsageOptionRejected));
-    }
-    if deps.provider.reasoning_option_rejected() && !calibration.reasoning_option_rejected {
-        calibration.reasoning_option_rejected = true;
-        on_event(TurnEvent::Warning(TurnWarning::ReasoningOptionRejected));
-    }
-    if deps.provider.thinking_option_rejected() && !calibration.thinking_option_rejected {
-        calibration.thinking_option_rejected = true;
-        on_event(TurnEvent::Warning(TurnWarning::ThinkingOptionRejected));
-    }
+        if deps.provider.usage_option_rejected() && !calibration.usage_option_rejected {
+            calibration.usage_option_rejected = true;
+            on_event(TurnEvent::Warning(TurnWarning::UsageOptionRejected));
+        }
+        if deps.provider.reasoning_option_rejected() && !calibration.reasoning_option_rejected {
+            calibration.reasoning_option_rejected = true;
+            on_event(TurnEvent::Warning(TurnWarning::ReasoningOptionRejected));
+        }
+        if deps.provider.thinking_option_rejected() && !calibration.thinking_option_rejected {
+            calibration.thinking_option_rejected = true;
+            on_event(TurnEvent::Warning(TurnWarning::ThinkingOptionRejected));
+        }
 
-    let mut response = match result {
-        Ok(response) => response,
-        Err(e) => {
-            // Usage-option state may have changed even on failure.
-            let _ = deps
-                .calibration
-                .save_calibration(&calibration_key(deps.profile), &calibration);
-            if cancel.is_cancelled() {
-                return Err(TurnError::Cancelled);
-            }
-            if let ProviderError::ContextOverflow(message) = &e {
-                // The guard should make this impossible: record it as a defect.
+        match result {
+            Ok(response) => break response,
+            Err(ProviderError::ContextOverflow(message))
+                if !overflow_retried && !cancel.is_cancelled() =>
+            {
                 tracing::error!(
                     target: "catalysta::defect",
                     estimate,
                     input_budget = budget.input_budget,
                     "server reported a context overflow after the guard passed: {message}"
                 );
+                overflow_retried = true;
+                let limit = overflow_limit(&message);
+                let target = overflow_target(limit, &budget, estimate);
+                let operations_now = deps.ledger.operations(conversation_id).map_err(storage)?;
+                let check = preflight(&items, &operations_now, 0, &calibration, margin, &target);
+                let (_, relieved_ops, relieved, report) = relieve(
+                    &relief,
+                    items.clone(),
+                    operations_now,
+                    0,
+                    &target,
+                    check,
+                    true,
+                    on_event,
+                )?;
+                operations = relieved_ops;
+                if report.is_some() {
+                    compaction_report = report;
+                }
+                if relieved.is_err() {
+                    tracing::warn!("the view could not be shrunk below the server's limit");
+                    return Err(TurnError::Provider(ProviderError::ContextOverflow(message)));
+                }
+                on_event(TurnEvent::Warning(TurnWarning::ServerOverflowRetried {
+                    limit,
+                }));
+                continue;
             }
-            return Err(TurnError::Provider(e));
+            Err(e) => {
+                // Usage-option state may have changed even on failure.
+                let _ = deps
+                    .calibration
+                    .save_calibration(&calibration_key(deps.profile), &calibration);
+                if cancel.is_cancelled() {
+                    return Err(TurnError::Cancelled);
+                }
+                if let ProviderError::ContextOverflow(message) = &e {
+                    // The guard should make this impossible: record it as a defect.
+                    tracing::error!(
+                        target: "catalysta::defect",
+                        estimate,
+                        input_budget = budget.input_budget,
+                        "server reported a context overflow after the guard passed: {message}"
+                    );
+                }
+                return Err(TurnError::Provider(e));
+            }
         }
     };
 
@@ -865,6 +868,158 @@ pub fn run_step_in_slot(
         usage,
         compaction: compaction_report,
     })
+}
+
+/// What the relief steps need from their step.
+struct Relief<'a, 'd> {
+    deps: &'a TurnDeps<'d>,
+    conversation_id: &'a str,
+    run_id: &'a str,
+    turn: u32,
+    options: &'a StepOptions<'a>,
+    held: &'a HashSet<String>,
+    calibration: Calibration,
+    margin: u32,
+    cancel: &'a CancellationHandle,
+}
+
+/// What relief leaves: items, operations, the guard's result, and the
+/// compaction report if one ran.
+type Relieved = (
+    Vec<LedgerItem>,
+    Vec<ContextOperation>,
+    Result<(u32, u32), GuardRefusal>,
+    Option<CompactionReport>,
+);
+
+/// Bring a request within `budget` if it is not (`CX-6`, `CX-7`, `CX-8`):
+/// levels 1 and 2 of the ladder, then compaction above its threshold or on a
+/// refusal. `force` treats the request as over budget (after a server
+/// overflow). Returns the items, operations, and guard result afterwards,
+/// and the compaction report if one ran.
+#[allow(clippy::too_many_arguments)]
+fn relieve(
+    r: &Relief<'_, '_>,
+    items: Vec<LedgerItem>,
+    mut operations: Vec<ContextOperation>,
+    new_tokens: u32,
+    budget: &Budget,
+    mut guarded: Result<(u32, u32), GuardRefusal>,
+    force: bool,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<Relieved, TurnError> {
+    let deps = r.deps;
+    let mut items = items;
+    if guarded.is_err() || force {
+        if let (Some(base), Some(_)) = (r.options.truncation, r.options.ladder) {
+            for level in [Level::L1, Level::L2] {
+                let batch = truncation::plan(
+                    &items,
+                    &view::compute(&items, &operations),
+                    &pressure::adjusted(base, level),
+                    r.held,
+                );
+                if !batch.is_empty() {
+                    let recorded = deps
+                        .ledger
+                        .append_operations(r.conversation_id, &batch)
+                        .map_err(storage)?;
+                    on_event(TurnEvent::ContextOperations(recorded));
+                    operations = deps.ledger.operations(r.conversation_id).map_err(storage)?;
+                }
+                guarded = preflight(
+                    &items,
+                    &operations,
+                    new_tokens,
+                    &r.calibration,
+                    r.margin,
+                    budget,
+                );
+                if guarded.is_ok() {
+                    break;
+                }
+            }
+        }
+    }
+    let mut report = None;
+    if let Some(settings) = r.options.compaction {
+        let over = match &guarded {
+            Err(_) => true,
+            Ok((_, est)) => {
+                pressure::utilization(*est, budget.input_budget) * 100.0
+                    > f64::from(settings.trigger_percent)
+            }
+        };
+        if over {
+            let ctx = CompactionContext {
+                deps,
+                conversation_id: r.conversation_id,
+                run_id: r.run_id,
+                turn: r.turn,
+                budget,
+                calibration: &r.calibration,
+                margin: r.margin,
+                new_tokens,
+                cancel: r.cancel,
+            };
+            if let Some(done) = compact_now(&ctx, &items, &operations, settings, on_event)? {
+                items = deps.ledger.items(r.conversation_id).map_err(storage)?;
+                operations = deps.ledger.operations(r.conversation_id).map_err(storage)?;
+                guarded = preflight(
+                    &items,
+                    &operations,
+                    new_tokens,
+                    &r.calibration,
+                    r.margin,
+                    budget,
+                );
+                report = Some(done);
+            }
+        }
+    }
+    Ok((items, operations, guarded, report))
+}
+
+/// The context limit a server's overflow error reports, if it names one
+/// (OpenAI, vLLM, and llama.cpp wordings).
+pub fn overflow_limit(message: &str) -> Option<u32> {
+    let lower = message.to_lowercase();
+    let number_after = |marker: &str| -> Option<u32> {
+        let at = lower.find(marker)? + marker.len();
+        let digits: String = lower[at..]
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        digits.parse().ok().filter(|n| *n > 0)
+    };
+    number_after("maximum context length is")
+        .or_else(|| number_after("context size ("))
+        .or_else(|| number_after("n_ctx"))
+        .or_else(|| number_after("context window of"))
+        .or_else(|| number_after("context length of"))
+}
+
+/// The budget to shrink to after a server overflow: the reported limit's
+/// budget when known, and never more than 90% of the rejected request's
+/// estimate (75% when no limit is known), so the retry always sends less.
+pub fn overflow_target(limit: Option<u32>, budget: &Budget, rejected_estimate: u32) -> Budget {
+    let mut target = *budget;
+    let from_limit = limit.map(|window| {
+        let usable = window.saturating_sub(budget.reserve);
+        (f64::from(usable) * (1.0 - budget.margin)).floor() as u32
+    });
+    let ceiling = match from_limit {
+        Some(_) => (u64::from(rejected_estimate) * 9 / 10) as u32,
+        None => (u64::from(rejected_estimate) * 3 / 4) as u32,
+    };
+    target.input_budget = from_limit
+        .map_or(ceiling, |b| b.min(ceiling))
+        .min(budget.input_budget);
+    if let Some(window) = limit {
+        target.window = target.window.min(window);
+    }
+    target
 }
 
 /// What a compaction needs from its step.
@@ -1802,6 +1957,173 @@ mod tests {
             .unwrap()
             .iter()
             .all(|o| o.kind != OperationKind::Compact));
+    }
+
+    #[test]
+    fn overflow_limits_are_read_from_common_server_wordings() {
+        assert_eq!(overflow_limit("This model's maximum context length is 8192 tokens. However, you requested 9000 tokens."), Some(8192));
+        assert_eq!(overflow_limit("request (9000 tokens) exceeds the available context size (4096 tokens), try increasing it"), Some(4096));
+        assert_eq!(
+            overflow_limit("prompt is too long: n_ctx = 2048, n_tokens = 3000"),
+            Some(2048)
+        );
+        assert_eq!(
+            overflow_limit("exceeds the context window of 32768 tokens"),
+            Some(32768)
+        );
+        assert_eq!(overflow_limit("the prompt is too long"), None);
+    }
+
+    #[test]
+    fn the_overflow_target_is_always_below_the_rejected_request() {
+        let budget = profile_budget(&profile(Some(32_768))).unwrap();
+        let no_limit = overflow_target(None, &budget, 20_000);
+        assert_eq!(no_limit.input_budget, 15_000);
+        let with_limit = overflow_target(Some(16_384), &budget, 20_000);
+        let expected = ((16_384 - budget.reserve) as f64 * (1.0 - budget.margin)).floor() as u32;
+        assert_eq!(with_limit.input_budget, expected.min(18_000));
+        assert_eq!(with_limit.window, 16_384);
+        // A limit above the rejected request still shrinks it by 10%.
+        let loose = overflow_target(Some(1_000_000), &budget, 10_000);
+        assert_eq!(loose.input_budget, 9_000);
+    }
+
+    fn overflow_step(
+        provider: &Sequence,
+        window: u32,
+        compaction_on: bool,
+    ) -> (
+        MemoryLedgerStore,
+        String,
+        Result<TurnOutcome, TurnError>,
+        Vec<TurnEvent>,
+    ) {
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let queue = RequestQueue::default();
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider,
+            profile: &profile,
+        };
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        let settings = CompactionSettings::default();
+        let mut events = Vec::new();
+        let result = run_step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c8".into(),
+                tool: "read_file".into(),
+                text: "ok".into(),
+            }]),
+            StepOptions {
+                compaction: compaction_on.then_some(&settings),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |e| events.push(e),
+        );
+        (ledger, conv, result, events)
+    }
+
+    fn overflow_error(limit: u32) -> ProviderError {
+        ProviderError::ContextOverflow(format!(
+            "This model's maximum context length is {limit} tokens. However, you requested more."
+        ))
+    }
+
+    #[test]
+    fn a_server_overflow_shrinks_the_view_and_retries_once() {
+        // The profile's window is three times the server's real one, so the
+        // guard passes; the server's limit forces a compaction on retry.
+        let limit = compaction_window();
+        let provider = Sequence::new(vec![
+            Err(overflow_error(limit)),
+            Ok(&valid_digest()),
+            Ok("done"),
+        ]);
+        let (ledger, conv, result, events) = overflow_step(&provider, limit * 3, true);
+        let outcome = result.expect("retried after shrinking");
+        assert!(outcome.compaction.is_some());
+        assert!(events.iter().any(|e| matches!(
+            e,
+            TurnEvent::Warning(TurnWarning::ServerOverflowRetried { limit: Some(l) }) if *l == limit
+        )));
+        let sent = provider.sent.lock().unwrap();
+        assert_eq!(sent.len(), 3, "request, summarizer, retry");
+        let size = |m: &[Message]| m.iter().map(|x| x.content.len()).sum::<usize>();
+        assert!(
+            size(&sent[2]) < size(&sent[0]) / 2,
+            "the retry is much smaller"
+        );
+        assert!(ledger
+            .items(&conv)
+            .unwrap()
+            .iter()
+            .any(|i| i.kind == ItemKind::Summary));
+        // The input was recorded once, not again for the retry.
+        let results = ledger
+            .items(&conv)
+            .unwrap()
+            .into_iter()
+            .filter(|i| i.kind == ItemKind::ToolResult && i.content == "ok")
+            .count();
+        assert_eq!(results, 1);
+    }
+
+    #[test]
+    fn a_second_overflow_is_surfaced() {
+        let limit = compaction_window();
+        let provider = Sequence::new(vec![
+            Err(overflow_error(limit)),
+            Ok(&valid_digest()),
+            Err(overflow_error(limit)),
+        ]);
+        let (_, _, result, _) = overflow_step(&provider, limit * 3, true);
+        assert!(
+            matches!(
+                result,
+                Err(TurnError::Provider(ProviderError::ContextOverflow(_)))
+            ),
+            "{result:?}"
+        );
+        assert_eq!(provider.sent.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn without_relief_an_overflow_is_not_retried() {
+        let limit = compaction_window();
+        let provider = Sequence::new(vec![Err(overflow_error(limit))]);
+        let (_, _, result, _) = overflow_step(&provider, limit * 3, false);
+        assert!(matches!(
+            result,
+            Err(TurnError::Provider(ProviderError::ContextOverflow(_)))
+        ));
+        assert_eq!(provider.sent.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_overflow_without_a_limit_still_shrinks() {
+        let limit = compaction_window();
+        let provider = Sequence::new(vec![
+            Err(ProviderError::ContextOverflow(
+                "the prompt is too long".into(),
+            )),
+            Ok(&valid_digest()),
+            Ok("done"),
+        ]);
+        let (_, _, result, events) = overflow_step(&provider, limit * 3, true);
+        assert!(result.is_ok(), "{result:?}");
+        assert!(events.iter().any(|e| matches!(
+            e,
+            TurnEvent::Warning(TurnWarning::ServerOverflowRetried { limit: None })
+        )));
     }
 
     #[test]
