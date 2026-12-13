@@ -131,6 +131,7 @@ The backlog is ordered by a combination of product value, architectural dependen
 | 20 | PB-022 | Implement pressure ladder, budgeting and context assembly, and last-resort compaction with rollback. *Re-scoped (was 8; 13 before the rescope):* the inspector UI is split out to PB-052. *Moved earlier (was S7):* Arm A needs compaction. *Re-estimated 2026-12-12 (D-046, 5 → 8):* gains the server-overflow retry deferred from PB-012 (D-029) and the chat's compaction marker | P0 | 8 | Backlog | S6 | CX-6–7; CX-11; OCM §9 |
 | 21 | PB-054 | **New.** EXP-1 pilot: Arm R runs to keep only W1 tasks the model can solve, check W2 apps exceed 3× W, measure wall-clock cost per run, and freeze the subjects and run count | P0 | 3 | Backlog | S6 | §6.10; Q-004; R-009 |
 | 21a | PB-059 | **New (D-046).** EXP-1 Arms A, B, and D in the harness: per-conversation `ContextPolicy`, the experiment-only sliding window, M5 and M8 measured, mock dry run of R, A, B, D, and a live 32k smoke | P0 | 3 | Backlog | S6 | §6.10 |
+| 21b | PB-060 | **New (D-050).** `CX-9` per-message cap: a user message over 2,000 tokens keeps its first 2,000 tokens pinned and the rest becomes a truncatable, recallable attachment (rule (h), `context_release`) | P0 | 2 | Backlog | S6 | CX-9; K-033 |
 | 22 | PB-055 | **New (D-027).** Author the EXP-1 subjects: measure Catalysta's repository against the W1 size rule and pick W1 tasks; write ≥ 2 W2 app prompts (≥ 20 numbered requirements each) with hidden acceptance suites, stored under `experiments/exp-1/` and excluded from working copies (D-041) | P0 | 5 | Done | S5 | §6.10 |
 | 23 | PB-021 | Implement branch lifecycle, harness segmentation, validated structured summaries, folding, and reversible recall. *Re-scoped:* no Manager review and no subagent/escalation branch sources | P0 | 13 | Backlog | S7 | CX-3–4e; OCM §6.2, §9.4, §11 |
 | 24 | PB-044 | **New.** Run EXP-1 on the reference models, analyze against `AC-EX-*`, write `docs/experiments/exp-1-results.md`, and log the gate decision | P0 | 5 | Backlog | S7 | §6.10; D-022 |
@@ -261,7 +262,7 @@ Sprint length (Q-001) is nominally 2 weeks, but Sprints 1–3 each finished in a
 |---|---|---|---:|---|
 | 4 | **Context core I:** the ledger and preflight guard exist before any further request path is added; chat state moves into the core; credentials stored safely | PB-011, PB-012, PB-042 | 29 | **Done 2026-12-11** (PR 5, [`plans/sprint-4.md`](../plans/sprint-4.md)) |
 | 5 | **Tool loop and harness:** registry, built-in tools, headless loop with output caps; EXP-1 runner with Arm R; EXP-1 subjects authored | PB-015, PB-024, PB-043, PB-055 | 34 | **Done 2026-12-11** (PR 6, [`plans/sprint-5.md`](../plans/sprint-5.md)). PB-015 split into PB-015 (8) + PB-057 (5). Path confinement lands here (D-026); the loop stays headless until PB-016 |
-| 6 | **Truncation, compaction, pilot** | PB-020, PB-058, PB-022, PB-059, PB-054 | 25 | **Authorized 2026-12-12 (D-045); in progress** ([`plans/sprint-6.md`](../plans/sprint-6.md)). D-046: PB-020 13 → 8 plus PB-058 (3), PB-022 5 → 8, new PB-059 (Arms A, B, D; 3). Arms A, B, and D become runnable; the pilot runs on the model server in parallel |
+| 6 | **Truncation, compaction, pilot** | PB-020, PB-058, PB-022, PB-059, PB-060, PB-054 | 27 | **Authorized 2026-12-12 (D-045); in progress** ([`plans/sprint-6.md`](../plans/sprint-6.md)). D-046: PB-020 13 → 8 plus PB-058 (3), PB-022 5 → 8, new PB-059 (Arms A, B, D; 3). Arms A, B, and D become runnable; the pilot runs on the model server in parallel |
 | 7 | **Folding and the experiment** | PB-021, PB-044 | 18 | Arm C runnable; scored runs are compute-bound. Exit: EXP-1 result and gate decision recorded |
 | 8 | Project memory, policy engine, safe chat rendering | PB-035, PB-045, PB-016, PB-053 | 34 | PB-035/PB-045 wait for the gate; PB-016/PB-053 do not. At the observed maximum velocity |
 | 9 | IDE I: editor spike, explorer, terminal, memory panel, context inspector | PB-046, PB-017, PB-018, PB-052 | 29 | PB-046 waits for the gate; the rest do not |
@@ -270,7 +271,7 @@ Sprint length (Q-001) is nominally 2 weeks, but Sprints 1–3 each finished in a
 | 12 | Verification | PB-030, PB-031, PB-032 | 29 | Not gated |
 | 13 | Release hardening | PB-033 | 13 | Not gated; context scope follows the EXP-1 decision |
 
-Total 263 provisional points over 10 sprints (259 before D-046; 254 before PB-055, D-027). Under GO-TRUNCATION-FIRST, PB-021 shrinks and polish items are trimmed; under NO-GO, project memory is not built and context work stops at the safety guarantees. Ungated items may be pulled forward into Sprint 7 while the scored runs execute (D-026).
+Total 265 provisional points over 10 sprints (263 before D-050; 259 before D-046; 254 before PB-055, D-027). Under GO-TRUNCATION-FIRST, PB-021 shrinks and polish items are trimmed; under NO-GO, project memory is not built and context work stops at the safety guarantees. Ungated items may be pulled forward into Sprint 7 while the scored runs execute (D-026).
 
 ## 6. Sprint 1 — Foundation slice
 
