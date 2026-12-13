@@ -21,9 +21,24 @@ $jobs = @(
 
 if ($Batch) {
     # The background part: run each job to the end, in order.
+    # Each runner writes its stderr straight to its log file through
+    # Start-Process. Do not use `2> $job.Log` here: Windows PowerShell 5.1
+    # stops reading a native command's redirected stderr under
+    # $ErrorActionPreference = 'Stop', the pipe fills, and the runner blocks
+    # on its next progress line for good (K-035).
     foreach ($job in $jobs) {
         $plan = Join-Path $PSScriptRoot $job.Plan
-        & $job.Exe run --plan $plan --out $job.Out --copies $copies 2> $job.Log
+        $runArgs = "run --plan `"$plan`" --out `"$($job.Out)`" --copies `"$copies`""
+        $stdout = [System.IO.Path]::ChangeExtension($job.Log, '.out.log')
+        try {
+            $proc = Start-Process -FilePath $job.Exe -ArgumentList $runArgs -WorkingDirectory $repo `
+                -RedirectStandardError $job.Log -RedirectStandardOutput $stdout `
+                -WindowStyle Hidden -PassThru -Wait
+            Add-Content -Path $stdout -Value "exit code $($proc.ExitCode)"
+        } catch {
+            # Go on to the next job; one failed job must not lose the night.
+            Add-Content -Path $stdout -Value "failed to run: $_"
+        }
     }
     exit 0
 }
