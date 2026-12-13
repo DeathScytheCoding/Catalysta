@@ -349,6 +349,17 @@ mod tests {
         std::fs::remove_dir(&link).unwrap();
     }
 
+    /// Skip a test this machine cannot run, unless
+    /// `CATALYSTA_REQUIRE_CONFINEMENT_TESTS` is set (CI sets it, so a
+    /// runner that cannot create symlinks or 8.3 names fails instead of
+    /// passing without testing anything; K-025).
+    fn skip(reason: &str) {
+        if std::env::var_os("CATALYSTA_REQUIRE_CONFINEMENT_TESTS").is_some() {
+            panic!("required test cannot run here: {reason}");
+        }
+        eprintln!("skipped: {reason}");
+    }
+
     #[test]
     fn a_symlink_to_outside_is_refused() {
         let (root, out, ws) = setup();
@@ -359,7 +370,7 @@ mod tests {
         let made = std::os::unix::fs::symlink(out.path().join("secret.txt"), &link);
         if made.is_err() {
             // Creating symlinks on Windows needs Developer Mode or admin rights.
-            eprintln!("skipped: cannot create symlinks here ({made:?})");
+            skip(&format!("cannot create symlinks here ({made:?})"));
             return;
         }
         assert!(is_outside(ws.resolve("link.txt")));
@@ -382,7 +393,7 @@ mod tests {
         };
         let inside = ws.display_root().join("a long directory name");
         let Some(inside_short) = short(&inside) else {
-            eprintln!("skipped: 8.3 names are disabled on this volume");
+            skip("8.3 names are disabled on this volume");
             return;
         };
         let resolved = ws.resolve(&format!("{inside_short}\\file.txt")).unwrap();
