@@ -287,6 +287,8 @@ describe('Chat', () => {
     fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'cancel me' } });
     fireEvent.submit(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(sendChatMock).toHaveBeenCalledTimes(1));
+    // Until the reply starts, the line under it says so (D-053).
+    expect(screen.getByText('Waiting for the reply…')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(cancelChatMock).toHaveBeenCalledWith(7));
@@ -297,7 +299,7 @@ describe('Chat', () => {
     });
 
     await waitFor(() => expect(screen.getByText('User cancelled.')).toBeInTheDocument());
-    expect(document.querySelector('.chat__cursor')).toBeNull();
+    expect(document.querySelector('.chat__live')).toBeNull();
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
   });
 
@@ -310,9 +312,27 @@ describe('Chat', () => {
 
   it('shows the core estimate against the input budget', async () => {
     render(<Chat />);
-    await waitFor(() => expect(screen.getByText(/~120 of 1000 input tokens/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/~120 of 1,000 input tokens/)).toBeInTheDocument());
     expect(getContextUsageMock).toHaveBeenCalledWith('p1', 'c1');
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '12');
+    // The meter says the state in words (D-053).
+    expect(screen.getByText('Room for about 880 more tokens')).toBeInTheDocument();
+    expect(screen.getByText('Plenty of room')).toBeInTheDocument();
+  });
+
+  it('sends with Enter, adds a line with Shift+Enter, and keeps Send off while empty', async () => {
+    render(<Chat />);
+    await waitFor(() => expect(screen.getByLabelText('provider profile')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+
+    const box = screen.getByLabelText('chat message');
+    fireEvent.change(box, { target: { value: 'two\nlines' } });
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(sendChatMock).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(sendChatMock).toHaveBeenCalledWith('p1', 'c1', 'two\nlines'));
   });
 
   it('returns a refused message to the input box', async () => {

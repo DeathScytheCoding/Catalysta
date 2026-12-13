@@ -293,7 +293,7 @@ function ProfileListView({
             <span className="profile-item__model">{profile.model.modelId || 'no model'}</span>
           </div>
           <div className="profile-item__actions">
-            <label className="checkbox">
+            <label className="checkbox" title="Use for new chats">
               <input
                 type="radio"
                 name="selected-provider"
@@ -303,10 +303,18 @@ function ProfileListView({
                 }}
               />
             </label>
-            <button type="button" onClick={() => onEdit(profile)}>
+            <button
+              type="button"
+              className="button button--quiet button--small"
+              onClick={() => onEdit(profile)}
+            >
               Edit
             </button>
-            <button type="button" onClick={() => void onDelete(profile.id)}>
+            <button
+              type="button"
+              className="button button--quiet button--small"
+              onClick={() => void onDelete(profile.id)}
+            >
               Delete
             </button>
           </div>
@@ -551,144 +559,160 @@ function ProfileEditor({
             shown again.
           </span>
           {hasKey && (
-            <button type="button" className="button" onClick={() => void onRemoveKey()}>
+            <button
+              type="button"
+              className="button button--small field__action"
+              onClick={() => void onRemoveKey()}
+            >
               Remove stored key
             </button>
           )}
         </div>
       </section>
 
-      <div className="field">
-        <label htmlFor="profile-timeout">Request timeout (ms)</label>
-        <input
-          id="profile-timeout"
-          type="number"
-          min={0}
-          value={profile.model.requestTimeoutMs}
-          aria-label="request timeout milliseconds"
-          onChange={(e) => {
-            const raw = Number(e.target.value);
-            onUpdateModel({ requestTimeoutMs: Number.isNaN(raw) ? 0 : raw });
-          }}
-        />
-        <span className="field__hint">
-          For chat, the longest wait for the next part of a reply once it has started. A reply can
-          take as long as it needs while it keeps streaming.
-        </span>
-      </div>
-
-      <div className="field">
-        <label htmlFor="profile-start-timeout">Response start timeout (seconds)</label>
-        <input
-          id="profile-start-timeout"
-          type="number"
-          min={0}
-          value={Math.round(profile.model.responseStartTimeoutMs / 1000)}
-          aria-label="response start timeout seconds"
-          onChange={(e) => {
-            const raw = Number(e.target.value);
-            onUpdateModel({
-              responseStartTimeoutMs: Number.isNaN(raw) ? 0 : Math.max(0, raw) * 1000,
-            });
-          }}
-        />
-        <span className="field__hint">
-          For chat, the longest wait for a reply to start. A local server may take minutes to read a
-          long conversation before it writes anything. 0 waits without a limit.
-        </span>
-      </div>
-
-      <div className="field">
-        <label htmlFor="profile-context-window">Context window (tokens, optional)</label>
-        <input
-          id="profile-context-window"
-          type="number"
-          min={0}
-          value={profile.model.contextWindow ?? ''}
-          aria-label="context window in tokens"
-          onChange={(e) => {
-            const raw = e.target.value;
-            onUpdateModel({
-              contextWindow: raw === '' ? null : Number(raw),
-              contextWindowSource: 'user_configured' as CapabilitySource,
-            });
-          }}
-        />
-      </div>
-
-      <div className="field">
-        <label htmlFor="profile-max-tokens">Max output tokens (optional)</label>
-        <input
-          id="profile-max-tokens"
-          type="number"
-          min={0}
-          value={profile.model.maxOutputTokens ?? ''}
-          aria-label="max output tokens"
-          onChange={(e) => {
-            const raw = e.target.value;
-            onUpdateModel({ maxOutputTokens: raw === '' ? null : Number(raw) });
-          }}
-        />
-      </div>
-
-      <PercentSlider
-        id="profile-safety-margin"
-        label="Context safety margin before compaction"
-        value={profile.model.safetyMarginPercent ?? DEFAULT_SAFETY_MARGIN_PERCENT}
-        onChange={(value) => onUpdateModel({ safetyMarginPercent: value })}
-        hint={
-          <>
-            Share of the context window, after the reply reserve, kept free as a buffer. A request
-            that would cut into it is not sent; once compaction arrives, the conversation is shrunk
-            instead. Default {DEFAULT_SAFETY_MARGIN_PERCENT}%.
-          </>
-        }
-      />
-
-      <PercentSlider
-        id="profile-uncalibrated-margin"
-        label="Token estimate allowance before calibration"
-        value={profile.model.uncalibratedMarginPercent ?? DEFAULT_UNCALIBRATED_MARGIN_PERCENT}
-        onChange={(value) => onUpdateModel({ uncalibratedMarginPercent: value })}
-        hint={
-          <>
-            Catalysta counts tokens with its own tokenizer, which can differ from the model
-            server&apos;s. Until the server reports how many tokens a request used, estimates are
-            raised by this much. Once usage is reported, Catalysta calibrates to the server and this
-            no longer applies. Default {DEFAULT_UNCALIBRATED_MARGIN_PERCENT}%.
-          </>
-        }
-      />
-
-      {warnings.length > 0 && (
-        <ul className="status status--warning" aria-label="budget warnings">
-          {warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
-          ))}
-        </ul>
-      )}
-
-      <div className="field field--capabilities">
-        <span>Discovered capabilities</span>
-        <div className="capabilities">
-          {capabilities.map((cap) => (
-            <CapabilityToggle
-              key={cap.key}
-              label={cap.label}
-              checked={profile.capabilities[cap.key]}
-              onChange={(checked) => onUpdateCapabilities(setCapability(cap.key, checked))}
+      <section className="section" aria-label="limits">
+        <h3 className="section__title">Limits</h3>
+        <div className="field-row">
+          <div className="field">
+            <label htmlFor="profile-timeout">Request timeout (ms)</label>
+            <input
+              id="profile-timeout"
+              type="number"
+              min={0}
+              value={profile.model.requestTimeoutMs}
+              aria-label="request timeout milliseconds"
+              onChange={(e) => {
+                const raw = Number(e.target.value);
+                onUpdateModel({ requestTimeoutMs: Number.isNaN(raw) ? 0 : raw });
+              }}
             />
-          ))}
-        </div>
-      </div>
+            <span className="field__hint">
+              For chat, the longest wait for the next part of a reply once it has started. A reply
+              can take as long as it needs while it keeps streaming.
+            </span>
+          </div>
 
-      <ThinkingCapabilities
-        capabilities={profile.capabilities}
-        onUpdateCapabilities={onUpdateCapabilities}
-      />
+          <div className="field">
+            <label htmlFor="profile-start-timeout">Response start timeout (seconds)</label>
+            <input
+              id="profile-start-timeout"
+              type="number"
+              min={0}
+              value={Math.round(profile.model.responseStartTimeoutMs / 1000)}
+              aria-label="response start timeout seconds"
+              onChange={(e) => {
+                const raw = Number(e.target.value);
+                onUpdateModel({
+                  responseStartTimeoutMs: Number.isNaN(raw) ? 0 : Math.max(0, raw) * 1000,
+                });
+              }}
+            />
+            <span className="field__hint">
+              For chat, the longest wait for a reply to start. A local server may take minutes to
+              read a long conversation before it writes anything. 0 waits without a limit.
+            </span>
+          </div>
+        </div>
+        <div className="field-row">
+          <div className="field">
+            <label htmlFor="profile-context-window">Context window (tokens, optional)</label>
+            <input
+              id="profile-context-window"
+              type="number"
+              min={0}
+              value={profile.model.contextWindow ?? ''}
+              aria-label="context window in tokens"
+              onChange={(e) => {
+                const raw = e.target.value;
+                onUpdateModel({
+                  contextWindow: raw === '' ? null : Number(raw),
+                  contextWindowSource: 'user_configured' as CapabilitySource,
+                });
+              }}
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="profile-max-tokens">Max output tokens (optional)</label>
+            <input
+              id="profile-max-tokens"
+              type="number"
+              min={0}
+              value={profile.model.maxOutputTokens ?? ''}
+              aria-label="max output tokens"
+              onChange={(e) => {
+                const raw = e.target.value;
+                onUpdateModel({ maxOutputTokens: raw === '' ? null : Number(raw) });
+              }}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="section" aria-label="context budget">
+        <h3 className="section__title">Context budget</h3>
+        <PercentSlider
+          id="profile-safety-margin"
+          label="Context safety margin before compaction"
+          value={profile.model.safetyMarginPercent ?? DEFAULT_SAFETY_MARGIN_PERCENT}
+          onChange={(value) => onUpdateModel({ safetyMarginPercent: value })}
+          hint={
+            <>
+              Share of the context window, after the reply reserve, kept free as a buffer. A request
+              that would cut into it is not sent; once compaction arrives, the conversation is
+              shrunk instead. Default {DEFAULT_SAFETY_MARGIN_PERCENT}%.
+            </>
+          }
+        />
+
+        <PercentSlider
+          id="profile-uncalibrated-margin"
+          label="Token estimate allowance before calibration"
+          value={profile.model.uncalibratedMarginPercent ?? DEFAULT_UNCALIBRATED_MARGIN_PERCENT}
+          onChange={(value) => onUpdateModel({ uncalibratedMarginPercent: value })}
+          hint={
+            <>
+              Catalysta counts tokens with its own tokenizer, which can differ from the model
+              server&apos;s. Until the server reports how many tokens a request used, estimates are
+              raised by this much. Once usage is reported, Catalysta calibrates to the server and
+              this no longer applies. Default {DEFAULT_UNCALIBRATED_MARGIN_PERCENT}%.
+            </>
+          }
+        />
+
+        {warnings.length > 0 && (
+          <ul className="status status--warning" aria-label="budget warnings">
+            {warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="section" aria-label="capabilities">
+        <h3 className="section__title">Capabilities</h3>
+        <div className="field field--capabilities">
+          <span>Discovered capabilities</span>
+          <div className="capabilities">
+            {capabilities.map((cap) => (
+              <CapabilityToggle
+                key={cap.key}
+                label={cap.label}
+                checked={profile.capabilities[cap.key]}
+                onChange={(checked) => onUpdateCapabilities(setCapability(cap.key, checked))}
+              />
+            ))}
+          </div>
+        </div>
+
+        <ThinkingCapabilities
+          capabilities={profile.capabilities}
+          onUpdateCapabilities={onUpdateCapabilities}
+        />
+      </section>
 
       <div className="profile-editor__actions">
-        <button type="submit" disabled={saving}>
+        <button type="submit" className="button button--primary" disabled={saving}>
           {saving ? 'Saving…' : 'Save'}
         </button>
         <button type="button" className="button" onClick={onCancel} disabled={saving}>

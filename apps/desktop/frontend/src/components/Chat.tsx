@@ -1,4 +1,6 @@
-// Chat panel for the Catalysta sprint-3 demo.
+// Chat panel: holds the conversation's state and wires the core's chat events.
+// The view is split into the components under `./chat` (PB-061): controls,
+// message list, context meter, and composer.
 //
 // Pure view layer: it only talks to the Rust core through the chat command/
 // event boundary defined in `apps/desktop/src-tauri/src/chat.rs`. All streaming,
@@ -29,9 +31,7 @@
 // once the in-flight turn stops. The UI therefore still lets the user submit a
 // new message while streaming (the queued box is a UI affordance), and only the
 // terminal events are gated to the entry id that produced them.
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { type Event, listen } from '@tauri-apps/api/event';
 import './Chat.css';
 import {
@@ -52,185 +52,18 @@ import {
   loadAppSettings,
   messagesFromItems,
   type ProviderProfile,
-  REASONING_LEVELS,
-  type ReasoningLevel,
   resumeChat,
   saveProfile,
   sendChat,
 } from '../settings';
+import ChatControls from './chat/ChatControls';
+import Composer from './chat/Composer';
+import { ContextTide, TideLine } from './chat/ContextTide';
+import MessageList from './chat/MessageList';
 
 export type Profile = ProviderProfile;
 
 type ChatStatus = 'idle' | 'streaming' | 'error' | 'cancelled';
-
-function formatContext(context: ContextUsage, usage: ChatUsage | null): string {
-  const budget =
-    context.inputBudget !== null
-      ? `~${context.estimate} of ${context.inputBudget} input tokens`
-      : `~${context.estimate} tokens · no context window set`;
-  const last = usage
-    ? ` · last reply: in ${usage.prompt_tokens} / out ${usage.completion_tokens}`
-    : '';
-  return `${budget}${last}`;
-}
-
-/**
- * Markdown for chat replies, rendered safely (PI-8, minimal form).
- *
- * Raw HTML is dropped, images never load (remote resources are blocked), and
- * links are shown as text with their destination instead of being clickable, so
- * a reply cannot navigate the app or fetch anything. The full safe-rendering
- * work (Unicode-trick flagging, opening links on click) is PB-053.
- */
-function SafeMarkdown({ text }: { text: string }): JSX.Element {
-  return (
-    <div className="chat__markdown">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        skipHtml
-        components={{
-          img: ({ alt }) => <span className="chat__blocked">[image{alt ? `: ${alt}` : ''}]</span>,
-          a: ({ href, children }) => (
-            <span className="chat__link" title={href}>
-              {children}
-              {href ? <span className="chat__link__url"> ({href})</span> : null}
-            </span>
-          ),
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
-  );
-}
-
-/**
- * Reveals `text` progressively, like a terminal agent typing its reply.
- *
- * Tokens arrive in bursts, so the revealed length chases the received length at
- * a rate proportional to the backlog: smooth when the stream is slow, quick to
- * catch up when it is fast. It keeps typing after the stream ends until it has
- * shown everything, and shows a blinking cursor while it is still working.
- */
-function Typewriter({
-  text,
-  streaming,
-  onProgress,
-}: {
-  text: string;
-  streaming: boolean;
-  onProgress: () => void;
-}): JSX.Element {
-  const [shown, setShown] = useState(0);
-  const shownRef = useRef(0);
-  const textRef = useRef(text);
-  textRef.current = text;
-
-  useEffect(() => {
-    let frame = 0;
-    const tick = () => {
-      const target = textRef.current.length;
-      if (shownRef.current > target) {
-        shownRef.current = target;
-      }
-      const backlog = target - shownRef.current;
-      if (backlog > 0) {
-        shownRef.current += Math.max(1, Math.ceil(backlog * 0.08));
-        setShown(shownRef.current);
-        onProgress();
-      }
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [onProgress]);
-
-  const done = shown >= text.length;
-  return (
-    <>
-      <SafeMarkdown text={text.slice(0, shown)} />
-      {(streaming || !done) && <span className="chat__cursor">▍</span>}
-    </>
-  );
-}
-
-/**
- * Copy `text` to the clipboard as-is: the reply's raw markdown, so symbols such
- * as `**` and `#` are kept. Falls back to a hidden text area and the copy
- * command where the async clipboard API is unavailable.
- */
-async function copyText(text: string): Promise<void> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return;
-    }
-  } catch {
-    // Fall through to the fallback below.
-  }
-  const area = document.createElement('textarea');
-  area.value = text;
-  area.setAttribute('readonly', '');
-  area.style.position = 'fixed';
-  area.style.opacity = '0';
-  document.body.appendChild(area);
-  area.select();
-  const ok = document.execCommand('copy');
-  document.body.removeChild(area);
-  if (!ok) {
-    throw new Error('copy failed');
-  }
-}
-
-/** A small button under a reply that copies its raw markdown. */
-function CopyButton({ text }: { text: string }): JSX.Element {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  useEffect(() => {
-    if (state === 'idle') {
-      return;
-    }
-    const timer = setTimeout(() => setState('idle'), 1500);
-    return () => clearTimeout(timer);
-  }, [state]);
-  return (
-    <div className="chat__reply-actions">
-      <button
-        type="button"
-        className="chat__copy"
-        title="Copy the reply as plain text, with its markdown"
-        onClick={() => {
-          copyText(text)
-            .then(() => setState('copied'))
-            .catch(() => setState('failed'));
-        }}
-      >
-        {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy'}
-      </button>
-    </div>
-  );
-}
-
-/** A lightbulb outline, for the thinking switch. */
-function LightbulbIcon(): JSX.Element {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="16"
-      height="16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M9 18h6" />
-      <path d="M10 22h4" />
-      <path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z" />
-    </svg>
-  );
-}
 
 function Chat(): JSX.Element {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -515,7 +348,8 @@ function Chat(): JSX.Element {
     }
 
     setStatus('streaming');
-    setStatusMsg('Streaming…');
+    // The live line under the reply shows the state (D-053).
+    setStatusMsg('');
     setInput('');
 
     const userMessage: ChatMessage = { role: 'user', content: trimmed };
@@ -554,7 +388,8 @@ function Chat(): JSX.Element {
       return;
     }
     setStatus('streaming');
-    setStatusMsg('Streaming…');
+    // The live line under the reply shows the state (D-053).
+    setStatusMsg('');
     setError('');
     setWarning('');
 
@@ -679,219 +514,67 @@ function Chat(): JSX.Element {
   }, [onCancel, onSendQueued]);
 
   const selectedProfile = profiles.find((p) => p.id === selectedProfileId) ?? null;
-  const thinkingOn = selectedProfile?.model.thinkingEnabled ?? true;
-  // Controls only appear when they can do something (D-036): the switch unless
-  // the model is known not to think, the levels only for models that have them.
-  const canThink = selectedProfile?.capabilities.canThink !== false;
-  const showLevels = canThink && (selectedProfile?.capabilities.hasReasoningLevels ?? false);
-  const usagePercent =
-    context && context.inputBudget && context.inputBudget > 0
-      ? Math.min(100, (context.estimate / context.inputBudget) * 100)
-      : 0;
+  const streaming = status === 'streaming';
 
   return (
-    <section className="chat" aria-busy={status === 'streaming'}>
+    <section className="chat" aria-busy={streaming}>
       <header className="chat__header">
-        <h2>Chat</h2>
-        <div className="chat__profile">
-          <label htmlFor="chat-profile">Provider</label>
-          <select
-            id="chat-profile"
-            aria-label="provider profile"
-            value={selectedProfileId}
-            onChange={(e) => setSelectedProfileId(e.target.value)}
-            disabled={status === 'streaming'}
-          >
-            <option value="">Select a profile…</option>
-            {profiles.map((profile) => (
-              <option key={profile.id} value={profile.id}>
-                {profile.name || profile.model.modelId}
-              </option>
-            ))}
-          </select>
-          {canThink && (
-            <button
-              type="button"
-              className={`chat__thinking${thinkingOn ? ' chat__thinking--on' : ''}`}
-              aria-label="Thinking"
-              aria-pressed={thinkingOn}
-              title={
-                thinkingOn
-                  ? 'Thinking is on. Click to ask the model not to think.'
-                  : 'Thinking is off. Click to let the model think.'
-              }
-              onClick={() => void onModelChange({ thinkingEnabled: !thinkingOn })}
-              disabled={status === 'streaming' || !selectedProfile}
-            >
-              <LightbulbIcon />
-            </button>
+        <div className="chat__column">
+          <h2>Chat</h2>
+          <ChatControls
+            profiles={profiles}
+            selectedProfileId={selectedProfileId}
+            selectedProfile={selectedProfile}
+            busy={streaming}
+            onSelectProfile={setSelectedProfileId}
+            onModelChange={(patch) => void onModelChange(patch)}
+            onNewConversation={() => void onNewConversation()}
+          />
+          {error !== '' && (
+            <p className="status status--error" role="alert">
+              {error}
+            </p>
           )}
-          {showLevels && (
-            <>
-              <label htmlFor="chat-reasoning">Reasoning</label>
-              <select
-                id="chat-reasoning"
-                aria-label="reasoning level"
-                value={selectedProfile?.model.reasoningLevel ?? 'medium'}
-                onChange={(e) =>
-                  void onModelChange({ reasoningLevel: e.target.value as ReasoningLevel })
-                }
-                disabled={status === 'streaming' || !selectedProfile || !thinkingOn}
-                title="Sent to the model as reasoning_effort, and keeps this many tokens free in the context window for its thinking"
-              >
-                {REASONING_LEVELS.map((level) => (
-                  <option key={level.value} value={level.value}>
-                    {level.label} ({level.tokens.toLocaleString('en-US')} tokens)
-                  </option>
-                ))}
-              </select>
-            </>
+          {warning !== '' && (
+            <p className="status status--warning" role="status">
+              {warning}
+            </p>
           )}
-          <button
-            type="button"
-            className="button"
-            onClick={() => void onNewConversation()}
-            disabled={status === 'streaming'}
-          >
-            New conversation
-          </button>
+          {statusMsg !== '' && (
+            <p className="status status--note" role="status">
+              {statusMsg}
+            </p>
+          )}
         </div>
       </header>
 
-      {error !== '' && (
-        <p className="status status--error" role="alert">
-          {error}
-        </p>
-      )}
-      {warning !== '' && (
-        <p className="status status--warning" role="status">
-          {warning}
-        </p>
-      )}
-      {statusMsg !== '' && (
-        <p className="status status--note" role="status">
-          {statusMsg}
-        </p>
-      )}
-
-      <ol
-        className="chat__messages"
-        ref={listRef}
-        onScroll={(e) => {
-          const el = e.currentTarget;
+      <MessageList
+        messages={messages}
+        streaming={streaming}
+        liveIndex={liveIndex}
+        cancelledAfter={cancelledAfter}
+        queuedMessage={queuedMessageRef.current}
+        onSendNow={onSendNow}
+        listRef={listRef}
+        onScroll={(el) => {
           stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
-      >
-        {messages.map((message, index) => (
-          <Fragment key={`${message.role}-${index}`}>
-            {message.role === 'note' ? (
-              <li className="chat__message chat__note chat__note--compacted" role="status">
-                {message.content}
-              </li>
-            ) : message.role === 'user' ? (
-              <li className="chat__message chat__message--user">
-                <div className="chat__bubble">{message.content}</div>
-              </li>
-            ) : (
-              <li className={`chat__message chat__message--${message.role}`}>
-                {message.reasoning ? (
-                  <details className="chat__thought">
-                    <summary>
-                      {status === 'streaming' && index === messages.length - 1 && !message.content
-                        ? 'Thinking…'
-                        : 'Thought'}
-                    </summary>
-                    <div className="chat__thought__body">{message.reasoning}</div>
-                  </details>
-                ) : null}
-                <div className="chat__reply">
-                  {index === liveIndex ? (
-                    <Typewriter
-                      text={message.content}
-                      streaming={status === 'streaming'}
-                      onProgress={scrollToBottom}
-                    />
-                  ) : (
-                    <SafeMarkdown text={message.content} />
-                  )}
-                </div>
-                {message.content !== '' &&
-                  !(status === 'streaming' && index === messages.length - 1) && (
-                    <CopyButton text={message.content} />
-                  )}
-              </li>
-            )}
-            {cancelledAfter === index + 1 && (
-              <li className="chat__message chat__note" role="status">
-                User cancelled.
-              </li>
-            )}
-          </Fragment>
-        ))}
-        {status === 'streaming' && messages[messages.length - 1]?.role !== 'assistant' && (
-          <li className="chat__message chat__message--assistant chat__message--streaming">
-            <div className="chat__reply">
-              <span className="chat__cursor">▍</span>
-            </div>
-          </li>
-        )}
-        {queuedMessageRef.current !== null && (
-          <li className="chat__message chat__message--queued" aria-live="polite">
-            <div className="chat__message__role">Queued</div>
-            <div className="chat__message__content">
-              {queuedMessageRef.current}
-              <button
-                type="button"
-                className="button button--queued"
-                onClick={onSendNow}
-                aria-label="Send queued message now"
-              >
-                Send now
-              </button>
-            </div>
-          </li>
-        )}
-      </ol>
+        onProgress={scrollToBottom}
+      />
 
-      {context && (
-        <div className="chat__context" aria-label="context usage">
-          <div
-            className="chat__context__bar"
-            role="progressbar"
-            aria-valuenow={Math.round(usagePercent)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          >
-            <div className="chat__context__fill" style={{ width: `${usagePercent}%` }} />
-          </div>
-          <span className="chat__context__label">{formatContext(context, usage)}</span>
+      <div className="chat__dock">
+        <div className="chat__column">
+          {context && <ContextTide context={context} usage={usage} />}
+          <Composer
+            value={input}
+            streaming={streaming}
+            onChange={setInput}
+            onSubmit={() => void onSubmit()}
+            onCancel={() => void onCancel()}
+            meter={context ? <TideLine context={context} /> : null}
+          />
         </div>
-      )}
-
-      <form
-        className="chat__composer"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void onSubmit();
-        }}
-      >
-        <input
-          aria-label="chat message"
-          value={input}
-          placeholder="Type a message…"
-          disabled={status === 'streaming'}
-          onChange={(e) => setInput(e.target.value)}
-        />
-        {status === 'streaming' ? (
-          <button type="button" className="button" onClick={onCancel}>
-            Cancel
-          </button>
-        ) : (
-          <button type="submit" disabled={input.trim() === ''}>
-            Send
-          </button>
-        )}
-      </form>
+      </div>
     </section>
   );
 }

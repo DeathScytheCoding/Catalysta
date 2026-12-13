@@ -1,0 +1,296 @@
+/* Shared control styles (PB-061): buttons, fields, selects, checkboxes,
+ * sliders, notices, sections, and the context meter. Screens use these and add
+ * only their own layout.
+ */
+
+/* Buttons. A bare <button> is a standard button; classes pick variants. */
+button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: 1.5px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-raised);
+  color: var(--color-text);
+  font-weight: var(--weight-bold);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+}
+
+button:hover:not(:disabled),
+.button:hover:not(:disabled) {
+  border-color: var(--color-accent);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.button--primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.button--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent) 86%, var(--color-text));
+}
+
+.button--quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-accent);
+}
+
+.button--quiet:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--color-accent-soft);
+}
+
+.button--small {
+  min-height: 30px;
+  padding: 0 var(--space-3);
+}
+
+.button--link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--color-accent);
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.button--link:hover:not(:disabled) {
+  border-color: transparent;
+}
+
+.button svg,
+button svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* Text fields and selects. */
+input:not([type='checkbox']):not([type='radio']):not([type='range']),
+select,
+textarea {
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 1.5px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  color: var(--color-text);
+}
+
+textarea {
+  padding-block: var(--space-2);
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']):focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-muted);
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.6;
+}
+
+input[type='checkbox'],
+input[type='radio'],
+input[type='range'] {
+  accent-color: var(--color-accent);
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+input[type='range'] {
+  width: 100%;
+  margin: 0;
+}
+
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+/* A labelled field: label above, control, then an optional hint. */
+.field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field > label,
+.field > span:first-child {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+.field__hint {
+  display: block;
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+/* The slider's value has a fixed width so the label never shifts while dragging. */
+.field--slider label {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.field--slider output {
+  min-width: 5ch;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-soft);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sections group related fields under a title. */
+.section {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.section__title {
+  color: var(--color-accent);
+  font-size: var(--text-lg);
+}
+
+/* Notices: errors, warnings, confirmations, and neutral notes. */
+.status {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.status--error {
+  background: var(--color-danger-soft);
+  color: var(--color-text);
+  box-shadow: inset 3px 0 0 var(--color-danger);
+}
+
+.status--warning {
+  background: var(--color-buoy-soft);
+}
+
+.status--ok {
+  background: var(--color-accent-soft);
+}
+
+.status--note {
+  padding-block: var(--space-1);
+  background: none;
+  color: var(--color-muted);
+}
+
+ul.status {
+  padding-left: var(--space-6);
+}
+
+.empty {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+/* The context meter: a line whose fill shows how full the window is (the
+ * composer's top edge in Chat), and its state in words beside it. */
+.tide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.tide__room {
+  font-weight: var(--weight-bold);
+}
+
+.tide__level {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tide__level::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tide-color, var(--color-tide));
+}
+
+.tide__numbers {
+  margin-left: auto;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tide__last {
+  display: block;
+  font-size: var(--text-xs);
+  text-align: right;
+}
+
+.tide__line {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  pointer-events: none;
+}
+
+.tide__line::before {
+  content: '';
+  display: block;
+  width: var(--tide-fill, 0%);
+  height: 100%;
+  border-radius: 0 3px 3px 0;
+  background: var(--tide-color, var(--color-tide));
+  transition: width var(--duration-base) var(--ease-out);
+}
+
+.tide--level-2,
+.tide__line--level-2 {
+  --tide-color: var(--color-buoy);
+}
+
+.tide--level-3,
+.tide__line--level-3 {
+  --tide-color: var(--color-danger);
+}
