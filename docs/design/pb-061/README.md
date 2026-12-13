@@ -5,6 +5,18 @@ Product Owner to compare and pick from. Nothing in the app changes until the PO
 picks one. Step 2 then builds the chosen concept as design tokens, the app
 shell, and shared controls, and moves Chat and Provider settings onto them.
 
+## The pick
+
+The PO picked **Tidewater** (D-053), with two changes now in its mockup:
+
+- Send and Cancel are icon-only buttons inside the message box, in one place:
+  an up arrow when idle (disabled while the box is empty) and a stop square
+  while a reply streams.
+- The message box grows with its text up to 40% of the chat's height and only
+  then scrolls. Enter sends; Shift+Enter adds a line.
+
+The other four concepts stay here for reference.
+
 ## How to view
 
 Open `index.html` through any static file server, for example:

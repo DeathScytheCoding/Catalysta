@@ -149,7 +149,16 @@ pub fn seeded_store(dir: &Path) -> Store {
     </ol>`;
   }
 
-  function composer() {
+  // `icon`: Send and Cancel as icon-only buttons in the box (Tidewater, D-053).
+  function composer(variant) {
+    if (variant === 'icon') {
+      return `
+      <form class="composer composer--icon" data-state="streaming" onsubmit="return false">
+        <textarea class="composer__input" rows="1" aria-label="Chat message" placeholder="Type a message. Shift+Enter adds a line."></textarea>
+        <button type="submit" class="composer__send" aria-label="Send message" title="Send (Enter)" disabled>${icons.send}</button>
+        <button type="button" class="composer__cancel" aria-label="Cancel the reply" title="Cancel the reply">${icons.stop}</button>
+      </form>`;
+    }
     return `
       <form class="composer" onsubmit="return false">
         <textarea class="composer__input" rows="1" aria-label="Chat message" placeholder="Waiting for the reply. You can type the next message." ></textarea>
