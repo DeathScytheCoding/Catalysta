@@ -1,6 +1,6 @@
 # Show a live progress bar for a catalysta-exp run.
 #
-#   & .\experiments\exp-1\watch-progress.ps1 -Out "E:\Software Projects\Catalysta-pilot\out"
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\experiments\exp-1\watch-progress.ps1 -Out "E:\Software Projects\Catalysta-pilot\out"
 #
 # Reads progress.json (written by `catalysta-exp run` at every step) every few
 # seconds and draws two PowerShell progress bars: runs done, and the current

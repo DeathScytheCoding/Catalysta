@@ -2,10 +2,10 @@
 # once) from the runner in Catalysta-pilot\bin (built from c5a889a, the same
 # build as pilot attempt 2), then show live progress bars.
 #
-#   & .\experiments\exp-1\run-pilot-2.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\experiments\exp-1\run-pilot-2.ps1
 #
 # The runner keeps going if this window is closed; reopen the bars with
-#   & .\experiments\exp-1\watch-progress.ps1 -Out ..\Catalysta-pilot\out-2
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\experiments\exp-1\watch-progress.ps1 -Out ..\Catalysta-pilot\out-2
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $pilot = Join-Path (Split-Path -Parent $repo) 'Catalysta-pilot'

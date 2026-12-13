@@ -8,7 +8,7 @@
 # runs; reopen the bars with watch-progress.ps1 -Out ..\Catalysta-pilot\out-2
 # (or out-smoke).
 #
-#   & .\experiments\exp-1\run-tonight.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\experiments\exp-1\run-tonight.ps1
 param([switch]$Batch)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
