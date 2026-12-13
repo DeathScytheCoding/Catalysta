@@ -7,13 +7,16 @@ shell, and shared controls, and moves Chat and Provider settings onto them.
 
 ## The pick
 
-The PO picked **Tidewater** (D-053), with two changes now in its mockup:
+The PO picked **Tidewater** (D-053), with these changes now in its mockup:
 
 - Send and Cancel are bare icons inside the message box, with no button
   shape behind them, in one place: an up arrow when idle (dimmed while the box
   is empty) and a stop square while a reply streams.
 - The message box grows with its text up to 40% of the chat's height and only
   then scrolls. Enter sends; Shift+Enter adds a line.
+- While a reply streams, a pulsing dot and "Writing…" sit on a line under
+  the message instead of inline. Per-message timestamps go on that line later,
+  shown or hidden by a user setting (PB-065).
 
 The other four concepts stay here for reference.
 

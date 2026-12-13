@@ -115,6 +115,9 @@ pub fn seeded_store(dir: &Path) -> Store {
 
   function transcript(variant) {
     const compact = variant === 'compact';
+    // `statusLine`: the live state sits on a line under the message, where
+    // per-message timestamps go later (D-053, PB-065), instead of inline.
+    const opts = window.CATALYSTA_OPTIONS || {};
     const early = compact
       ? ''
       : `
@@ -144,7 +147,8 @@ pub fn seeded_store(dir: &Path) -> Store {
       <li class="m m--user"><div class="m__body">Do it, then run the whole context suite.</div></li>
       <li class="m m--asst m--live" aria-live="polite">
         <details class="thought" open><summary>Thinking…</summary><div class="thought__body">Edit line 18 of the fixture. Then cargo test -p catalysta-core context, which covers store, pipeline, compaction, truncation and pressure. The soak test is separate and slow; leave it out unless asked</div></details>
-        <div class="reply md"><p>Updated the fixture. Running <code>cargo test -p catalysta-core context</code> now<span class="cursor" aria-hidden="true"></span></p></div>
+        <div class="reply md"><p>Updated the fixture and started <code>cargo test -p catalysta-core context</code>. While it runs, I'll check whether${opts.statusLine ? '' : '<span class="cursor" aria-hidden="true"></span>'}</p></div>
+        ${opts.statusLine ? '<div class="m__meta"><span class="m__live">Writing…</span></div>' : ''}
       </li>
     </ol>`;
   }
