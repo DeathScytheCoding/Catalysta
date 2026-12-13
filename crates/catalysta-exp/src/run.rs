@@ -369,7 +369,10 @@ impl<'a> Runner<'a> {
                 item.content_hash != catalysta_core::context::content_hash(item.kind, &item.content)
             })
             .count() as u32;
-        let diff_stat = crate::score::diff_stat(copy.path()).unwrap_or_default();
+        let diff_stat = copy
+            .snapshot_commit()
+            .and_then(|snapshot| crate::score::diff_stat(copy.path(), snapshot).ok())
+            .unwrap_or_default();
 
         let mut record = RunRecord {
             experiment: self.plan.experiment.clone(),
