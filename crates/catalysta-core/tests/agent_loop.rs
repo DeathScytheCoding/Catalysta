@@ -153,7 +153,15 @@ fn run_with_mock_args(
     mock_args: &[&str],
 ) -> Run {
     run_full(
-        script, limits, window, policy, setup, cancel, mock_args, None,
+        script,
+        limits,
+        window,
+        policy,
+        setup,
+        cancel,
+        mock_args,
+        None,
+        &|_| {},
     )
 }
 
@@ -167,6 +175,7 @@ fn run_full(
     cancel: CancellationHandle,
     mock_args: &[&str],
     truncation: Option<TruncationSettings>,
+    watch: &dyn Fn(&AgentEvent),
 ) -> Run {
     let dir = Temp::new("run");
     let workspace_dir = dir.0.join("ws");
@@ -206,7 +215,10 @@ fn run_full(
         },
     };
     let mut events = Vec::new();
-    let report = run_loop(&deps, &config, &cancel, &mut |e| events.push(e));
+    let report = run_loop(&deps, &config, &cancel, &mut |e| {
+        watch(&e);
+        events.push(e)
+    });
     Run {
         report,
         ledger,
@@ -310,6 +322,7 @@ fn tier1_truncation_runs_after_each_step_when_enabled() {
         CancellationHandle::new(),
         &[],
         Some(TruncationSettings::default()),
+        &|_| {},
     );
     assert_eq!(r.report.stop, StopReason::Completed, "{:?}", r.report.stop);
     let items = r.ledger.items(&r.report.conversation_id).unwrap();
@@ -561,21 +574,52 @@ fn a_denied_call_is_reported_to_the_model() {
 #[cfg(windows)]
 #[test]
 fn cancelling_mid_tool_stops_the_run() {
+    // Cancel once the command is running, not on a fixed timer: under load a
+    // timer could fire before the tool started, and the run then stopped
+    // cancelled with no interrupted execution (K-031).
     let script = serde_json::json!({"steps": [
         {"content": "", "tool_calls": [{"name": "run_command", "arguments": {"command": "Start-Sleep -Seconds 30"}}]},
         {"content": "never"}
     ]});
     let cancel = CancellationHandle::new();
-    let canceller = cancel.clone();
-    let thread = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(2));
-        canceller.cancel();
-    });
-    let started = std::time::Instant::now();
-    let r = run(script, quick_limits(), 16_384, &AllowAll, |_| {}, cancel);
-    thread.join().unwrap();
-    assert_eq!(r.report.stop, StopReason::Cancelled);
-    assert!(started.elapsed() < Duration::from_secs(15));
+    let cancelled_at = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let watch = {
+        let (cancel, cancelled_at) = (cancel.clone(), cancelled_at.clone());
+        move |event: &AgentEvent| {
+            if let AgentEvent::Tool(t) = event {
+                if t.state == ExecutionState::Running {
+                    let (cancel, cancelled_at) = (cancel.clone(), cancelled_at.clone());
+                    // Let the command get going, then cancel it mid-run.
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(500));
+                        *cancelled_at.lock().unwrap() = Some(std::time::Instant::now());
+                        cancel.cancel();
+                    });
+                }
+            }
+        }
+    };
+    let r = run_full(
+        script,
+        quick_limits(),
+        16_384,
+        &AllowAll,
+        |_| {},
+        cancel,
+        &[],
+        None,
+        &watch,
+    );
+    assert_eq!(r.report.stop, StopReason::Cancelled, "{:?}", r.report);
+    let cancelled_at = cancelled_at
+        .lock()
+        .unwrap()
+        .expect("the command reached running");
+    assert!(
+        cancelled_at.elapsed() < Duration::from_secs(15),
+        "the run stopped {:?} after the cancel",
+        cancelled_at.elapsed()
+    );
     let transitions = r.ledger.transitions(&r.report.run_id).unwrap();
     assert_eq!(
         transitions.last().map(|t| t.state),
