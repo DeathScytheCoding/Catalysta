@@ -19,6 +19,7 @@ pub mod calibration;
 pub mod compaction;
 pub mod estimate;
 pub mod pipeline;
+pub mod policy;
 pub mod pressure;
 pub mod store;
 pub mod truncation;

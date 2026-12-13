@@ -613,6 +613,53 @@ describe('Chat', () => {
     expect(screen.getByText('No usage reported.')).toBeInTheDocument();
   });
 
+  it('marks a compaction before the turn it made room for', async () => {
+    render(<Chat />);
+    await startTurn();
+    await waitFor(() => expect(terminalCallbacks['chat-compacted']).toBeDefined());
+    await act(async () => {
+      terminalCallbacks['chat-compacted']({
+        payload: { entryId: 1, replaced: 12, fallback: false, summaryTokens: 300 },
+      });
+    });
+    const note = screen.getByText(/Context compacted: 12 earlier items were summarized/);
+    expect(note).toBeInTheDocument();
+    expect(note.closest('li')).toHaveAttribute('role', 'status');
+    // The note sits before the user's pending message.
+    const items = Array.from(document.querySelectorAll('li.chat__message'));
+    const noteAt = items.findIndex((li) => li.textContent?.startsWith('Context compacted'));
+    const userAt = items.findIndex((li) => li.textContent === 'hi');
+    expect(noteAt).toBeGreaterThanOrEqual(0);
+    expect(noteAt).toBeLessThan(userAt);
+  });
+
+  it('ignores a compaction from another turn', async () => {
+    render(<Chat />);
+    await startTurn();
+    await waitFor(() => expect(terminalCallbacks['chat-compacted']).toBeDefined());
+    await act(async () => {
+      terminalCallbacks['chat-compacted']({
+        payload: { entryId: 99, replaced: 3, fallback: false, summaryTokens: 10 },
+      });
+    });
+    expect(screen.queryByText(/Context compacted/)).not.toBeInTheDocument();
+  });
+
+  it('shows a marker for each summary in resumed history', async () => {
+    resumeChatMock.mockResolvedValue([
+      item(1, 1, 'user_message', 'first'),
+      item(2, 1, 'assistant_message', 'answer'),
+      { ...item(3, 2, 'summary', '[Context summary: ...]'), refs: ['itm_1', 'itm_2'] },
+      item(4, 2, 'user_message', 'second'),
+    ]);
+    render(<Chat />);
+    expect(
+      await screen.findByText(/Context compacted: 2 earlier items were summarized/),
+    ).toBeInTheDocument();
+    // The digest itself is not shown as a message.
+    expect(screen.queryByText('[Context summary: ...]')).not.toBeInTheDocument();
+  });
+
   it('starts a new conversation on request', async () => {
     render(<Chat />);
     await waitFor(() => expect(resumeChatMock).toHaveBeenCalledWith('c1'));

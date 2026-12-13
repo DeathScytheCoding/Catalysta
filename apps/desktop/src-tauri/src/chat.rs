@@ -18,6 +18,7 @@
 
 use catalysta_core::context::calibration::CalibrationStore;
 use catalysta_core::context::pipeline::{self, ContextUsage, TurnDeps, TurnError, TurnEvent};
+use catalysta_core::context::policy::ContextPolicy;
 use catalysta_core::context::{Conversation, LedgerItem, LedgerStore, SqliteLedgerStore};
 use catalysta_core::credentials::{self, KeyringCredentialStore, Secret};
 use catalysta_core::event::Event;
@@ -37,6 +38,9 @@ pub const CHAT_WARNING_NAME: &str = "chat-warning";
 pub const CHAT_COMPLETE_NAME: &str = "chat-complete";
 /// The turn failed (including a guard refusal).
 pub const CHAT_ERROR_NAME: &str = "chat-error";
+/// The view was compacted before a turn's request (`CX-7`): the chat shows a
+/// marker. Payload: `{ entryId, replaced, fallback, summaryTokens }`.
+pub const CHAT_COMPACTED_NAME: &str = "chat-compacted";
 /// The turn was cancelled.
 pub const CHAT_CANCELLED_NAME: &str = "chat-cancelled";
 /// A provider profile changed outside the settings screen (for example, its
@@ -128,11 +132,16 @@ pub async fn chat_send(
             provider: &provider,
             profile: &profile,
         };
-        let result = pipeline::run_turn_in_slot(
+        // The product policy (D-046(7)): truncation, the pressure ladder, and
+        // compaction, so a full window compacts instead of refusing. The chat
+        // offers no tools, so the context tools are not used here.
+        let policy = ContextPolicy::product();
+        let result = pipeline::run_turn_in_slot_with(
             &deps,
             slot,
             &conversation_id,
             &text,
+            policy.step_options(&[]),
             cancel,
             &mut |event| match event {
                 TurnEvent::Started {
@@ -158,10 +167,18 @@ pub async fn chat_send(
                 },
                 // The chat page offers no tools, so no tool results are sent.
                 TurnEvent::ToolResultsRecorded { .. } => {}
-                // Chat runs no truncation until S6-10 wires the product policy.
+                // Truncation changes what is sent, not what the chat shows.
                 TurnEvent::ContextOperations(_) => {}
-                // The chat's compaction marker arrives with S6-10.
-                TurnEvent::Compacted { .. } => {}
+                TurnEvent::Compacted { report, .. } => emit(
+                    &handle,
+                    CHAT_COMPACTED_NAME,
+                    json!({
+                        "entryId": entry_id,
+                        "replaced": report.replaced,
+                        "fallback": report.fallback,
+                        "summaryTokens": report.summary_tokens,
+                    }),
+                ),
                 TurnEvent::Warning(warning) => emit(
                     &handle,
                     CHAT_WARNING_NAME,

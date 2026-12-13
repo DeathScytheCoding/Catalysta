@@ -21,6 +21,8 @@
 //   * The context meter shows the core's calibrated estimate of the next
 //     request against the input budget (`getContextUsage`, `chat-complete`).
 //   * `chat-warning` reports missing usage or suspected server truncation.
+//   * `chat-compacted` says the view was compacted before a turn's request;
+//     the chat shows a marker (resumed history shows one per summary item).
 //
 // Steering (S3-07): the request pipeline is strictly serialized, so a message
 // submitted while a turn is streaming is enqueued and runs at the next boundary
@@ -33,6 +35,7 @@ import remarkGfm from 'remark-gfm';
 import { type Event, listen } from '@tauri-apps/api/event';
 import './Chat.css';
 import {
+  type ChatCompactedPayload,
   type ChatCompletePayload,
   type ChatErrorPayload,
   type ChatEventPayload,
@@ -41,6 +44,7 @@ import {
   type ChatWarningPayload,
   type ContextUsage,
   cancelChat,
+  compactedNote,
   createConversation,
   getContextUsage,
   listConversations,
@@ -418,6 +422,25 @@ function Chat(): JSX.Element {
       setWarning(event.payload.message);
     };
 
+    // The view was compacted before the active turn's request. The marker
+    // goes just before that turn's message, where the summary sits in the
+    // conversation's record.
+    const onCompacted = (event: Event<ChatCompactedPayload>) => {
+      const payload = event.payload;
+      const active = activeEntryIdRef.current;
+      if (payload.entryId !== active && !(awaitingEntryRef.current && active === null)) {
+        return;
+      }
+      const note: ChatMessage = { role: 'note', content: compactedNote(payload.replaced) };
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        return last && last.role === 'user' ? [...prev.slice(0, -1), note, last] : [...prev, note];
+      });
+      if (liveIndexRef.current !== null) {
+        liveIndexRef.current += 1;
+      }
+    };
+
     // Terminal: stream was cancelled. Distinct from failure so the UI shows a
     // neutral "Cancelled." message instead of an error state.
     const onCancelled = (event: Event<{ entryId: number }>) => {
@@ -441,6 +464,7 @@ function Chat(): JSX.Element {
     track(listen<ChatErrorPayload>('chat-error', onError));
     track(listen<{ entryId: number }>('chat-cancelled', onCancelled));
     track(listen<ChatWarningPayload>('chat-warning', onWarning));
+    track(listen<ChatCompactedPayload>('chat-compacted', onCompacted));
     // A profile changed outside settings (thinking detected from a reply).
     track(
       listen<ProviderProfile>('profile-updated', (event) => {
@@ -760,7 +784,11 @@ function Chat(): JSX.Element {
       >
         {messages.map((message, index) => (
           <Fragment key={`${message.role}-${index}`}>
-            {message.role === 'user' ? (
+            {message.role === 'note' ? (
+              <li className="chat__message chat__note chat__note--compacted" role="status">
+                {message.content}
+              </li>
+            ) : message.role === 'user' ? (
               <li className="chat__message chat__message--user">
                 <div className="chat__bubble">{message.content}</div>
               </li>

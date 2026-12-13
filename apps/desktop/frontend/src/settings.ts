@@ -231,7 +231,8 @@ export function validateProfile(profile: ProviderProfile): string {
 
 /** A message as the chat view renders it. */
 export interface ChatMessage {
-  role: 'user' | 'assistant' | 'system';
+  /** `note` is a UI-only marker (for example, a compaction), never sent. */
+  role: 'user' | 'assistant' | 'system' | 'note';
   content: string;
   /** The model's thinking text; shown in the UI only, never sent back as context. */
   reasoning?: string;
@@ -291,6 +292,23 @@ export interface ChatErrorPayload {
   error: string;
 }
 
+/** Payload of `chat-compacted`: the view was compacted before a request. */
+export interface ChatCompactedPayload {
+  entryId: number;
+  replaced: number;
+  fallback: boolean;
+  summaryTokens: number;
+}
+
+/** The chat's marker text for a compaction that replaced `replaced` items. */
+export function compactedNote(replaced?: number): string {
+  const what =
+    replaced && replaced > 0
+      ? `${replaced} earlier ${replaced === 1 ? 'item was' : 'items were'} summarized`
+      : 'Earlier items were summarized';
+  return `Context compacted: ${what} so the conversation fits the model's context window. Nothing was deleted.`;
+}
+
 /** Payload of `chat-warning`. */
 export interface ChatWarningPayload {
   entryId: number;
@@ -319,6 +337,8 @@ export interface LedgerItem {
   kind: LedgerItemKind;
   content: string;
   tokenEstimate: number;
+  /** References: a tool call id, or for a summary the ids it replaced. */
+  refs?: string[];
   createdAt: number;
 }
 
@@ -384,7 +404,9 @@ export function messagesFromItems(items: LedgerItem[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   let pendingReasoning: { turn: number; text: string } | null = null;
   for (const item of items) {
-    if (item.kind === 'user_message') {
+    if (item.kind === 'summary') {
+      messages.push({ role: 'note', content: compactedNote(item.refs?.length) });
+    } else if (item.kind === 'user_message') {
       messages.push({ role: 'user', content: item.content });
     } else if (item.kind === 'reasoning') {
       pendingReasoning = { turn: item.turn, text: item.content };

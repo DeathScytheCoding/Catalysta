@@ -544,6 +544,28 @@ pub fn run_turn_in_slot(
     )
 }
 
+/// [`run_turn_in_slot`] with step options, for a conversation that runs a
+/// [`super::policy::ContextPolicy`] (the desktop chat, D-046(7)).
+pub fn run_turn_in_slot_with(
+    deps: &TurnDeps<'_>,
+    slot: TurnSlot<'_>,
+    conversation_id: &str,
+    text: &str,
+    options: StepOptions<'_>,
+    cancel: CancellationHandle,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<TurnOutcome, TurnError> {
+    run_step_in_slot(
+        deps,
+        slot,
+        conversation_id,
+        StepInput::User(text),
+        options,
+        cancel,
+        on_event,
+    )
+}
+
 /// Run one step whose queue entry already holds the in-flight slot. The tool
 /// definitions count toward the guard's estimate, since the server reads them
 /// as part of the prompt.
@@ -2124,6 +2146,93 @@ mod tests {
             e,
             TurnEvent::Warning(TurnWarning::ServerOverflowRetried { limit: None })
         )));
+    }
+
+    #[test]
+    fn a_chat_turn_with_the_product_policy_compacts_instead_of_refusing() {
+        use super::super::policy::ContextPolicy;
+        // Twelve chat turns with long replies; the window fits the recent
+        // turns but not the whole conversation.
+        let build = |ledger: &MemoryLedgerStore| {
+            let c = ledger.create_conversation("chat").unwrap();
+            for turn in 1..=12u32 {
+                let run = format!("r{turn}");
+                ledger
+                    .append_item(NewItem::new(
+                        &c.id,
+                        &run,
+                        turn,
+                        ItemKind::UserMessage,
+                        format!("question {turn}"),
+                    ))
+                    .unwrap();
+                ledger
+                    .append_item(NewItem::new(
+                        &c.id,
+                        &run,
+                        turn,
+                        ItemKind::AssistantMessage,
+                        format!("answer {turn}: {}", "a long explanation. ".repeat(60)),
+                    ))
+                    .unwrap();
+            }
+            c.id
+        };
+        let probe = MemoryLedgerStore::default();
+        let conv = build(&probe);
+        let items = probe.items(&conv).unwrap();
+        let full = view::raw_estimate(&view::sent_items(&view::compute(&items, &[])));
+        // A window whose budget is about half the conversation.
+        let window = (1_000..60_000)
+            .step_by(100)
+            .find(|w| profile_budget(&profile(Some(*w))).unwrap().input_budget >= full / 2)
+            .unwrap();
+        let ledger = MemoryLedgerStore::default();
+        let conv = build(&ledger);
+        let queue = RequestQueue::default();
+        let digest = serde_json::json!({
+            "task": "answer questions", "decisions": [], "files_read": [], "files_modified": [],
+            "commands": [], "errors": [], "open_issues": [], "facts": []
+        })
+        .to_string();
+        let provider = Sequence::new(vec![Ok(&digest), Ok("answer 13")]);
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let policy = ContextPolicy::product();
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        let slot = wait_for_slot(&queue, entry.id, &entry.cancel).unwrap();
+        let mut events = Vec::new();
+        let outcome = run_turn_in_slot_with(
+            &deps,
+            slot,
+            &conv,
+            "question 13",
+            policy.step_options(&[]),
+            entry.cancel,
+            &mut |e| events.push(e),
+        )
+        .expect("compacted, then answered");
+        assert!(outcome.compaction.is_some());
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Compacted { .. })));
+        // Every user message is still sent (pinned); old answers are not.
+        let sent = provider.sent.lock().unwrap();
+        let main = &sent[1];
+        for turn in 1..=13 {
+            assert!(
+                main.iter().any(|m| m.content == format!("question {turn}")),
+                "question {turn} missing"
+            );
+        }
+        assert!(!main.iter().any(|m| m.content.starts_with("answer 1:")));
     }
 
     #[test]
