@@ -1,7 +1,8 @@
 # Check the trimmed W2 apps with Arm R (S6-Q14): w2-check.json runs ledgerly
 # (30 requirements) and mdsite (21) once each at 131,072 tokens from a
-# runner built after D-058 (thinking budget, cut-off message, scaled reserve)
-# in Catalysta-pilot\bin-w2check (90be846), into out-w2-check, then
+# runner built after D-059 (every arm: 4,096 thinking + 4,096 output tokens,
+# thinking budget sent, cut-off message) in Catalysta-pilot\bin-w2check
+# (d2746f8), into out-w2-check, then
 # shows a progress bar. The run goes on if this window is closed; reopen the
 # bar with watch-progress.ps1 -Out ..\Catalysta-pilot\out-w2-check.
 #
