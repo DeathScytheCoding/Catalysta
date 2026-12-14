@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Document purpose** | Primary source of truth for product scope, architecture, requirements, acceptance criteria, and roadmap |
-| **Version** | 3.4 (context-first MVP re-scope, 3.0; plan-review corrections, 3.1, D-025; PO decisions and EXP-1 rewrite, 3.2, D-026 and D-027; permissions and projects, 3.3, D-044; system prompt sizes and the completion protocol, 3.4, D-055; all in `docs/DECISIONS.md`) |
+| **Version** | 3.4 (context-first MVP re-scope, 3.0; plan-review corrections, 3.1, D-025; PO decisions and EXP-1 rewrite, 3.2, D-026 and D-027; permissions and projects, 3.3, D-044; system prompt sizes and the completion protocol, 3.4, D-055 and D-056; all in `docs/DECISIONS.md`) |
 | **Date** | 2026-12-14 |
 | **Status** | Planning / pre-MVP. Re-scoped 2026-12-09 (Decisions D-019–D-024); the superseded orchestrator-first scope is preserved in §8, not deleted |
 | **Working title** | Catalysta |
@@ -495,13 +495,13 @@ Project memory is a structured, agent-maintained store of typed entries that rec
 
 ### 4.7 Modes and system prompts
 
-- `SP-1` The MVP MUST ship system prompts for three modes, **Plan**, **Code**, and **Debug**, each in three sizes, **Small**, **Medium**, and **Large**: nine complete, standalone prompts (D-055). (The **Orchestrator** mode and prompt are **[DEFERRED]**, §8.1.) Each request carries exactly one of them, chosen by the active profile's size (`SP-9`) and the chat's mode. Prompt content is out of scope for this document; it lives in `prompts/` (the PO's V3 set is the starting point) and is iterated using the test harness. Each mode has its own role: Plan is a read-only architect and planner whose accepted plan does not by itself authorise implementation; Code is an implementing engineer who verifies its work; Debug is a diagnostic engineer working from reproduction and competing hypotheses. Whether Code or Debug may change files is decided by the permission mode (`PM-9`), never by the prompt. A default prompt SHOULD describe only the tools in the mode's active allowlist (`TL-3`), so it never advertises a tool that is not registered; defaults MAY be assembled from sections for that purpose.
+- `SP-1` The MVP MUST ship system prompts for three modes, **Plan**, **Code**, and **Debug**, each in three sizes, **Small**, **Medium**, and **Large**: nine complete, standalone prompts (D-055). (The **Orchestrator** mode and prompt are **[DEFERRED]**, §8.1.) Each request carries exactly one of them, chosen by the active profile's size (`SP-9`) and the chat's mode. Prompt content is out of scope for this document; it lives in `prompts/` (the PO's V3 set is the starting point) and is iterated using the test harness. Each mode has its own role: Plan is an architect and planner that changes no code or configuration, may write Markdown files and project memory (D-056), and whose accepted plan does not by itself authorise implementation; Code is an implementing engineer who verifies its work; Debug is a diagnostic engineer working from reproduction and competing hypotheses. Whether Code or Debug may change files is decided by the permission mode (`PM-9`), never by the prompt. A default prompt SHOULD describe only the tools in the mode's active allowlist (`TL-3`), so it never advertises a tool that is not registered; defaults MAY be assembled from sections for that purpose.
 - `SP-2` Each mode is defined by a **manifest**: prompt files (one per size, `SP-1`), tool allowlist (`attempt_final` and `ask_user` in every mode), default permission posture, context profile (e.g., exposure of branch tools), and max-turn budget.
 
 | Mode | Intent | Tool posture |
 |---|---|---|
 | ~~Orchestrator~~ | **[DEFERRED]** (§8.1) | |
-| Plan | Investigate and produce a plan; no modification | Read-only + context tools + memory tools |
+| Plan | Investigate and produce a plan; no change to code or configuration | Read + context tools + memory tools (writes included) + `write_file`/`edit_file` limited to Markdown (`.md`) files, enforced in code (`PM-1`); no `run_command` or `delete_file`. Scope, protected paths (`PI-6`), and the permission mode apply as for any write (D-056) |
 | Code | Implement changes and verify | Read + edit + write + `run_command` (approval) + memory tools |
 | Debug | Hypothesis-driven diagnosis and fix | Read + run + edit + memory tools |
 

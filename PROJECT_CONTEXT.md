@@ -186,6 +186,7 @@ Previously reported "70 tests"; the count grew as S3-06/07 added retry/cancellat
   Medium, Large), the size set per provider profile; `SP-4` becomes size targets with warnings; prompt overrides
   live only in the app's data directory; trusted instruction files are protected paths; `attempt_final` submits
   work for review (`TL-7`). EXP-1 keeps its frozen prompt and completion rule. PB-067–PB-070 added, unscheduled.
+  Plan mode may also write Markdown files and project memory (D-056).
 
 - **MVP rescoped to a context-first scope (D-019, 2026-12-09).** Orchestration/subagents, the full knowledge
   base, and mobile supervision deferred; project memory, an embedded editor, and Git tools added. Related:
