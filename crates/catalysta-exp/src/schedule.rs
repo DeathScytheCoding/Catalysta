@@ -82,6 +82,7 @@ mod tests {
                 max_output_tokens: 1,
                 thinking: false,
                 reasoning_level: None,
+                thinking_budget_tokens: None,
                 response_start_timeout_secs: 1,
             },
             system_prompt_file: None,

@@ -58,6 +58,11 @@ export interface ModelConfig {
    * input budget is (window − reply reserve) × (1 − M).
    */
   safetyMarginPercent: number;
+  /**
+   * A fixed thinking budget in tokens instead of the level's window-scaled
+   * share (D-059). Not set by the app; kept as loaded when a profile is edited.
+   */
+  thinkingBudgetTokens?: number | null;
 }
 
 /** The default context safety margin, mirroring the core. */

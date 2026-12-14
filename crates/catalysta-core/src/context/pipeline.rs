@@ -369,10 +369,11 @@ pub fn thinking_budget(thinking: &ThinkingPlan, budget: &Budget) -> Option<u32> 
 
 /// The profile's budget.
 pub fn profile_budget(profile: &ProviderProfile) -> Result<Budget, BudgetError> {
-    budget::compute(
+    budget::compute_with_thinking(
         profile.model.context_window,
         profile.model.max_output_tokens,
         thinking_plan(profile).reserve,
+        profile.model.thinking_budget_tokens,
         f64::from(profile.model.safety_margin_percent.min(100)) / 100.0,
     )
 }

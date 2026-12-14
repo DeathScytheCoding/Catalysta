@@ -137,6 +137,19 @@ pub fn compute(
     reasoning: Option<ReasoningLevel>,
     margin: f64,
 ) -> Result<Budget, BudgetError> {
+    compute_with_thinking(window, max_output_tokens, reasoning, None, margin)
+}
+
+/// [`compute`], with `thinking_tokens` (when thinking is on) reserved for
+/// reasoning instead of the level's window-scaled share: a fixed thinking
+/// budget, as EXP-1 uses so every arm thinks alike (D-059).
+pub fn compute_with_thinking(
+    window: Option<u32>,
+    max_output_tokens: Option<u32>,
+    reasoning: Option<ReasoningLevel>,
+    thinking_tokens: Option<u32>,
+    margin: f64,
+) -> Result<Budget, BudgetError> {
     let window = window
         .filter(|w| *w > 0)
         .ok_or(BudgetError::NoContextWindow)?;
@@ -144,7 +157,9 @@ pub fn compute(
         Some(max) => max.min(window / OUTPUT_WINDOW_DIVISOR),
         None => (window / 4).min(DEFAULT_OUTPUT_RESERVE_CAP),
     };
-    let reasoning_reserve = reasoning.map_or(0, |level| level.allowance_for(window));
+    let reasoning_reserve = reasoning.map_or(0, |level| {
+        thinking_tokens.unwrap_or_else(|| level.allowance_for(window))
+    });
     let reserve = output_reserve.saturating_add(reasoning_reserve);
     if reserve >= window {
         return Err(BudgetError::ReserveExceedsWindow { window, reserve });
@@ -210,6 +225,35 @@ mod tests {
         assert_eq!(small.output_reserve, 2_048);
         let large = compute(Some(131_072), None, None, 0.10).unwrap();
         assert_eq!(large.output_reserve, DEFAULT_OUTPUT_RESERVE_CAP);
+    }
+
+    #[test]
+    fn a_fixed_thinking_budget_replaces_the_scaled_share() {
+        // EXP-1 (D-059): every arm thinks at most 4,096 tokens at High,
+        // the 32k share, whatever its window.
+        let large = compute_with_thinking(
+            Some(131_072),
+            Some(4_096),
+            Some(ReasoningLevel::High),
+            Some(4_096),
+            0.10,
+        )
+        .unwrap();
+        assert_eq!(large.reasoning_reserve, 4_096);
+        assert_eq!(large.reserve, 8_192);
+        assert_eq!(large.input_budget, 110_592);
+        let small = compute_with_thinking(
+            Some(32_768),
+            Some(4_096),
+            Some(ReasoningLevel::High),
+            Some(4_096),
+            0.10,
+        )
+        .unwrap();
+        assert_eq!(small.reserve, large.reserve, "the same reply budget");
+        let off =
+            compute_with_thinking(Some(131_072), Some(4_096), None, Some(4_096), 0.10).unwrap();
+        assert_eq!(off.reasoning_reserve, 0, "thinking off reserves nothing");
     }
 
     #[test]

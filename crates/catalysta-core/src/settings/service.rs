@@ -445,6 +445,7 @@ mod tests {
                 reasoning_level: Default::default(),
                 uncalibrated_margin_percent: 25,
                 safety_margin_percent: 10,
+                thinking_budget_tokens: None,
             },
             capabilities: CapabilityFlags {
                 has_model_list: true,

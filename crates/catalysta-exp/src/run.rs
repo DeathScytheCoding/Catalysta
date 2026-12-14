@@ -443,6 +443,7 @@ pub fn profile_for(endpoint: &crate::plan::Endpoint, arm: &Arm, base_url: &str) 
     profile.model.context_window = Some(arm.window);
     profile.model.max_output_tokens = Some(endpoint.max_output_tokens);
     profile.model.thinking_enabled = endpoint.thinking;
+    profile.model.thinking_budget_tokens = endpoint.thinking_budget_tokens;
     profile.model.response_start_timeout_ms = endpoint.response_start_timeout_secs * 1000;
     if endpoint.thinking {
         profile.capabilities.can_think = Some(true);
@@ -486,6 +487,28 @@ mod tests {
         assert_eq!(plan.reserve, Some(ReasoningLevel::High));
         assert!(!plan.disable_thinking);
         assert_eq!(profile.model.context_window, Some(131_072));
+    }
+
+    #[test]
+    fn a_fixed_thinking_budget_gives_every_arm_the_same_reply_budget() {
+        // D-059: R at 128k and the 32k arms reserve the same 8,192 tokens.
+        let mut endpoint = endpoint(true, Some(ReasoningLevel::High));
+        endpoint.thinking_budget_tokens = Some(4_096);
+        let budgets: Vec<_> = ["R", "A", "B", "D"]
+            .iter()
+            .map(|id| {
+                let arm = crate::plan::arm(id).unwrap();
+                catalysta_core::context::pipeline::profile_budget(&profile_for(
+                    &endpoint, &arm, "u",
+                ))
+                .unwrap()
+            })
+            .collect();
+        assert!(budgets
+            .iter()
+            .all(|b| b.reserve == 8_192 && b.reasoning_reserve == 4_096));
+        assert_eq!(budgets[0].input_budget, 110_592);
+        assert_eq!(budgets[1].input_budget, 22_118);
     }
 
     #[test]

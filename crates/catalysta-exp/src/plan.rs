@@ -54,6 +54,10 @@ pub struct Endpoint {
     /// thinks (D-035, D-036).
     #[serde(default)]
     pub reasoning_level: Option<catalysta_core::context::budget::ReasoningLevel>,
+    /// A fixed thinking budget for every arm, in place of the window-scaled
+    /// share, so arms differ only in context (D-059). Absent: scaled.
+    #[serde(default)]
+    pub thinking_budget_tokens: Option<u32>,
     #[serde(default = "default_start_timeout")]
     pub response_start_timeout_secs: u32,
 }
