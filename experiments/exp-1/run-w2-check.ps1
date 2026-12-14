@@ -1,6 +1,7 @@
 # Check the trimmed W2 apps with Arm R (S6-Q14): w2-check.json runs ledgerly
-# (30 requirements) and mdsite (21) once each at 131,072 tokens from the
-# re-pilot build in Catalysta-pilot\bin (c5a889a), into out-w2-check, then
+# (30 requirements) and mdsite (21) once each at 131,072 tokens from a
+# runner built after D-058 (thinking budget, cut-off message, scaled reserve)
+# in Catalysta-pilot\bin-w2check (90be846), into out-w2-check, then
 # shows a progress bar. The run goes on if this window is closed; reopen the
 # bar with watch-progress.ps1 -Out ..\Catalysta-pilot\out-w2-check.
 #
@@ -8,7 +9,7 @@
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $pilot = Join-Path (Split-Path -Parent $repo) 'Catalysta-pilot'
-$exe = Join-Path $pilot 'bin\catalysta-exp.exe'
+$exe = Join-Path $pilot 'bin-w2check\catalysta-exp.exe'
 $out = Join-Path $pilot 'out-w2-check'
 $copies = Join-Path $pilot 'copies'
 if (Test-Path $out) { throw "$out already exists; move it away first" }
