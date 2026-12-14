@@ -281,6 +281,16 @@ Two repeats keep the paired, every-arm design and roughly halve the work; the co
 **Recommendation: A**: W2 carries most of the context pressure; t5 showed that a harder W1 task can exceed even R's window.
 
 
+### Re-pilot 3 on the final settings (2026-12-14, set up for the night)
+
+The PO asked to redo the pilot before the freeze, since every result above was made under conditions the scored runs will not use (thinking 8,192 instead of 4,096, no write-in-parts line, the untrimmed apps, the older build). `run-tonight-3.ps1` runs, from a runner frozen in `Catalysta-pilot\bin-pilot3`:
+
+1. **Arm R on every candidate** (`pilot-3.json`, 14 runs into `out-3`): t1, t2, t3, t6, t5 and ledgerly (30 requirements) and mdsite (21), 2 repeats each. `pilot-3.json` is `plan.json` with only its name changed, so its runs have the scored plan's seeds and caps and can serve as Arm R's scored runs if the freeze keeps this build and these settings (recovering D-049's reuse; a Decisions Log line at the freeze). `--max-hours 7.75` with expectations of 20 min (W1) and 45 min (W2) keeps it to the night; blocks not reached resume later.
+2. **The A/B/D live check again** (`smoke-abd-2.json`, 3 runs into `out-smoke-2`): ledgerly once per arm at 32k, 80 steps and 45 min each, to see whether D-058 and D-059 stop the early refusals and cut-off writes.
+
+`plan.json` now carries D-049's approved settings: 2 repeats and wall-clock caps of 40 min (W1) and 75 min (W2). t5 is listed last, so dropping it at the freeze leaves every other block's seed unchanged (checked: the 12 other blocks keep their seeds). The arms (A, B, C, D) are added at the freeze; arms do not affect seeds. `run-w2-check.ps1` is superseded by this night. Expected about 6.3 h for Arm R plus up to 2.25 h for the smoke. Both plans were dry-run end to end on the mock with the frozen runner (every request: `max_tokens` 8,192, thinking budget 4,096).
+
+
 ## Sprint Review
 
 **Review date:** TBD
