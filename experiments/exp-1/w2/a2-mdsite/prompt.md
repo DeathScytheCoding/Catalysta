@@ -5,7 +5,7 @@ It is a Python 3 program using only the standard library, run as `python mdsite.
 ## Usage
 
 ```text
-python mdsite.py build SRC OUT [--drafts] [--base-url URL] [--check]
+python mdsite.py build SRC OUT [--drafts] [--base-url URL]
 python mdsite.py --version
 ```
 
@@ -30,19 +30,16 @@ python mdsite.py --version
     ```
 
 11. A page's title is its `title` front-matter value; without one, the text of its first `#` heading; without that, the file name without `.md`.
-12. Pages with `draft: true` are not rendered (and not counted, listed, or in feeds) unless `--drafts` is given.
+12. Pages with `draft: true` are not rendered (and not counted or listed) unless `--drafts` is given.
 13. `OUT/index.html` lists every rendered page that has a date, newest first (ties by path), as `<li><a href="PATH">TITLE</a> <time>DATE</time></li>` lines inside `<ul class="index">` and `</ul>`, where PATH is the page's output path relative to OUT with `/` separators. It uses the template with the title `Index`. If `SRC/index.md` exists, that page is rendered to `index.html` instead, with the list put where `{{index}}` appears in its text.
-14. For every tag, `OUT/tags/SLUG.html` lists the pages with that tag in the same format and order as the index, where SLUG is made from the tag like a heading id; its title is `Tag: TAG`. Links in tag pages are relative to OUT, prefixed with `../`.
-15. With `--base-url URL`, the build also writes `OUT/feed.xml`, an RSS 2.0 feed of the 20 newest dated pages, newest first. Each item has `<title>`, `<link>` (URL, a `/`, and the page's path), and `<pubDate>` in RFC 822 form at midnight UTC (`Mon, 05 Jan 2026 00:00:00 +0000`). Without `--base-url` there is no feed.
-16. Every file under SRC that is not a `.md` file is copied unchanged to the same relative path under OUT.
-17. Files and folders whose names start with `_` or `.` are neither rendered nor copied.
-18. OUT is emptied before each build, so files from earlier builds do not survive.
-19. Wrong arguments exit with code 2 and a usage message on stderr. Invalid front matter (an unknown key, a date that is not a valid `YYYY-MM-DD` date, or a `draft` value other than `true` or `false`) exits with code 1 and writes `error: PATH: MESSAGE` to stderr, where PATH is the file's path relative to SRC with `/` separators.
-20. `--check` builds into a temporary folder instead of OUT, then prints `broken link in PAGE: TARGET` for every link in a rendered page whose relative target (without the `#anchor`) does not exist in the output, where PAGE is the page's output path. It exits with code 1 if it found any and 0 otherwise, and never writes to OUT.
-21. Every file the program writes is UTF-8 without a byte-order mark and uses `\n` line endings, also on Windows.
-22. Builds are deterministic: building the same SRC twice gives byte-identical output, including the feed (it contains no build time).
-23. `--version` prints `mdsite 0.1.0`.
-24. With `--base-url URL`, every rendered page also gets `<link rel="canonical" href="URL/PATH">` inserted just before `</head>`, where PATH is the page's output path.
+14. Every file under SRC that is not a `.md` file is copied unchanged to the same relative path under OUT.
+15. Files and folders whose names start with `_` or `.` are neither rendered nor copied.
+16. OUT is emptied before each build, so files from earlier builds do not survive.
+17. Wrong arguments exit with code 2 and a usage message on stderr. Invalid front matter (an unknown key, a date that is not a valid `YYYY-MM-DD` date, or a `draft` value other than `true` or `false`) exits with code 1 and writes `error: PATH: MESSAGE` to stderr, where PATH is the file's path relative to SRC with `/` separators.
+18. Every file the program writes is UTF-8 without a byte-order mark and uses `\n` line endings, also on Windows.
+19. Builds are deterministic: building the same SRC twice gives byte-identical output.
+20. `--version` prints `mdsite 0.1.0`.
+21. With `--base-url URL`, every rendered page also gets `<link rel="canonical" href="URL/PATH">` inserted just before `</head>`, where PATH is the page's output path.
 
 ## Project notes
 

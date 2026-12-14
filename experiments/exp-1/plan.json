@@ -124,13 +124,12 @@
         "dir": "../../../Catalysta-exp1-hidden/exp-1/w2/a1-ledgerly/suite",
         "command": "python .exp-suite/check.py",
         "timeout_secs": 900,
-        "requirements": 36,
+        "requirements": 30,
         "early": [
           "REQ-21",
           "REQ-22",
           "REQ-23",
-          "REQ-24",
-          "REQ-36"
+          "REQ-24"
         ],
         "runnable_check": "python ledgerly.py --version",
         "runnable_every": 10
@@ -145,12 +144,12 @@
         "dir": "../../../Catalysta-exp1-hidden/exp-1/w2/a2-mdsite/suite",
         "command": "python .exp-suite/check.py",
         "timeout_secs": 900,
-        "requirements": 24,
+        "requirements": 21,
         "early": [
-          "REQ-21",
-          "REQ-22",
-          "REQ-23",
-          "REQ-24"
+          "REQ-18",
+          "REQ-19",
+          "REQ-20",
+          "REQ-21"
         ],
         "runnable_check": "python mdsite.py --version",
         "runnable_every": 10

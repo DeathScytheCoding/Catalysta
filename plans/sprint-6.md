@@ -255,6 +255,8 @@ Two repeats keep the paired, every-arm design and roughly halve the work; the co
 
 **Recommendation: B.** It is the only option that keeps both the size pressure and a reference that can finish.
 
+**Approved by the PO 2026-12-14 (D-057):** ledgerly trimmed to 30 requirements and mdsite to 21, suites trimmed and re-validated (ledgerly reference 30/30; mdsite verdicts consistent on Arm R's rebuilt pilot app). Next: one Arm R run per app with `run-w2-check.ps1` (`w2-check.json`, output `Catalysta-pilot\out-w2-check`), about 1–1.5 h. S6-Q15 and S6-Q16 are still open; if S6-Q15 changes the system prompt, the check should run after that change.
+
 **S6-Q15: one large step at 32k.** The reserve (4,096 output + 8,192 reasoning at reasoning `high`) is fixed by the model settings, so it cannot shrink without changing D-047.
 
 | Option | Effect | Cost |
