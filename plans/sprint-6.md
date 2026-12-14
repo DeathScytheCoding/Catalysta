@@ -267,6 +267,8 @@ Two repeats keep the paired, every-arm design and roughly halve the work; the co
 
 **Recommendation: A**, with the reused Arm R runs re-checked on the changed prompt only if the PO wants strict equality (otherwise logged in the freeze as a known difference).
 
+**Decided by the PO 2026-12-14 (D-058):** option A plus a thinking budget sent to the server (`reasoning_budget_tokens`), a plain message when a reply is cut off, and a reply reserve that scales with the window (thinking at High: 4,096 at 32k, 8,192 at 128k; 32k input budget 22,118). The W2 check runs on a runner built with these changes.
+
 **S6-Q16: W1 keeps exactly 4 tasks, with modest context need.** t1, t2, t3, t6 meet the minimum count; their peaks (31–55k) are mostly below or just above 1.5 × W (49,152).
 
 | Option | Effect | Cost |
