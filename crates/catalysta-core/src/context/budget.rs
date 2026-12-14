@@ -25,6 +25,10 @@ pub const RECOMMENDED_WINDOW: u32 = 16_384;
 /// window, at most this many tokens.
 pub const DEFAULT_OUTPUT_RESERVE_CAP: u32 = 4_096;
 
+/// A configured maximum output is capped at this share of the window (1/8):
+/// what suits a 128k window would take most of a 32k one (D-058).
+pub const OUTPUT_WINDOW_DIVISOR: u32 = 8;
+
 /// How much the model may reason when thinking is on, which sets the
 /// reasoning allowance in `R`. Whether the model thinks at all is a separate
 /// switch (`ModelConfig::thinking_enabled`, D-035).
@@ -47,13 +51,28 @@ impl ReasoningLevel {
         }
     }
 
-    /// Tokens reserved for reasoning at this level (decision D-030).
+    /// The most tokens reserved for reasoning at this level, reached at large
+    /// windows (decision D-030).
     pub fn allowance(self) -> u32 {
         match self {
             ReasoningLevel::Low => 512,
             ReasoningLevel::Medium => 2_048,
             ReasoningLevel::High => 8_192,
         }
+    }
+
+    /// Tokens reserved for reasoning at this level in a `window`-token
+    /// window: a share of the window (High 1/8, Medium 1/16, Low 1/64), at
+    /// most [`Self::allowance`]. A 32k window thinks at most 4,096 tokens at
+    /// High, a 128k one 8,192 (D-058). The server is told the same number as
+    /// its thinking budget, so the reply keeps its share.
+    pub fn allowance_for(self, window: u32) -> u32 {
+        let divisor = match self {
+            ReasoningLevel::Low => 64,
+            ReasoningLevel::Medium => 16,
+            ReasoningLevel::High => 8,
+        };
+        (window / divisor).min(self.allowance())
     }
 }
 
@@ -121,9 +140,11 @@ pub fn compute(
     let window = window
         .filter(|w| *w > 0)
         .ok_or(BudgetError::NoContextWindow)?;
-    let output_reserve =
-        max_output_tokens.unwrap_or_else(|| (window / 4).min(DEFAULT_OUTPUT_RESERVE_CAP));
-    let reasoning_reserve = reasoning.map_or(0, ReasoningLevel::allowance);
+    let output_reserve = match max_output_tokens {
+        Some(max) => max.min(window / OUTPUT_WINDOW_DIVISOR),
+        None => (window / 4).min(DEFAULT_OUTPUT_RESERVE_CAP),
+    };
+    let reasoning_reserve = reasoning.map_or(0, |level| level.allowance_for(window));
     let reserve = output_reserve.saturating_add(reasoning_reserve);
     if reserve >= window {
         return Err(BudgetError::ReserveExceedsWindow { window, reserve });
@@ -204,11 +225,31 @@ mod tests {
     }
 
     #[test]
-    fn reserve_at_or_over_the_window_is_refused() {
-        assert!(matches!(
-            compute(Some(4_096), Some(4_000), Some(ReasoningLevel::Low), 0.10),
-            Err(BudgetError::ReserveExceedsWindow { .. })
-        ));
+    fn a_large_configured_output_is_capped_by_the_window() {
+        // 4,000 tokens of output would leave a 4k window almost nothing; the
+        // cap (1/8 of the window) keeps room for input (D-058).
+        let small = compute(Some(4_096), Some(4_000), Some(ReasoningLevel::Low), 0.10).unwrap();
+        assert_eq!(small.output_reserve, 512);
+        assert_eq!(small.reasoning_reserve, 64);
+        assert!(small.input_budget > 3_000);
+        let large = compute(Some(131_072), Some(4_096), None, 0.10).unwrap();
+        assert_eq!(large.output_reserve, 4_096, "under the cap it is kept");
+    }
+
+    #[test]
+    fn thinking_scales_with_the_window_up_to_the_level_cap() {
+        // EXP-1's two windows at reasoning High with 4,096 output tokens.
+        let small = compute(Some(32_768), Some(4_096), Some(ReasoningLevel::High), 0.10).unwrap();
+        assert_eq!(small.reasoning_reserve, 4_096);
+        assert_eq!(small.reserve, 8_192);
+        assert_eq!(small.input_budget, 22_118);
+        let large = compute(Some(131_072), Some(4_096), Some(ReasoningLevel::High), 0.10).unwrap();
+        assert_eq!(large.reasoning_reserve, 8_192);
+        assert_eq!(large.reserve, 12_288);
+        assert_eq!(large.input_budget, 106_905, "the 128k budget is unchanged");
+        assert_eq!(ReasoningLevel::Medium.allowance_for(32_768), 2_048);
+        assert_eq!(ReasoningLevel::Medium.allowance_for(16_384), 1_024);
+        assert_eq!(ReasoningLevel::Low.allowance_for(16_384), 256);
     }
 
     #[test]

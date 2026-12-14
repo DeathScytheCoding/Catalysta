@@ -1,4 +1,9 @@
-import { REASONING_LEVELS, type ProviderProfile, type ReasoningLevel } from '../../settings';
+import {
+  REASONING_LEVELS,
+  reasoningTokens,
+  type ProviderProfile,
+  type ReasoningLevel,
+} from '../../settings';
 import { LightbulbIcon, PlusIcon } from '../icons';
 
 interface ChatControlsProps {
@@ -80,7 +85,12 @@ function ChatControls({
           >
             {REASONING_LEVELS.map((level) => (
               <option key={level.value} value={level.value}>
-                {level.label} ({level.tokens.toLocaleString('en-US')} tokens)
+                {level.label} (
+                {reasoningTokens(
+                  level.value,
+                  selectedProfile?.model.contextWindow ?? null,
+                ).toLocaleString('en-US')}{' '}
+                tokens)
               </option>
             ))}
           </select>

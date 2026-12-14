@@ -2862,7 +2862,8 @@ mod tests {
         );
         profile.model.thinking_enabled = true;
         profile.capabilities.has_reasoning_levels = true;
-        assert_eq!(profile_budget(&profile).unwrap().reasoning_reserve, 8_192);
+        // High thinks at most 1/8 of a 32k window (D-058).
+        assert_eq!(profile_budget(&profile).unwrap().reasoning_reserve, 4_096);
         profile.capabilities.has_reasoning_levels = false;
         profile.model.thinking_enabled = false;
 

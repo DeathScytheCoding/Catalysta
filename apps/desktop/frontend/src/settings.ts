@@ -76,12 +76,34 @@ export const DEFAULT_UNCALIBRATED_MARGIN_PERCENT = 25;
  */
 export type ReasoningLevel = 'low' | 'medium' | 'high';
 
-/** The reasoning levels with the tokens each reserves (mirrors `budget.rs`). */
-export const REASONING_LEVELS: { value: ReasoningLevel; label: string; tokens: number }[] = [
-  { value: 'low', label: 'Low', tokens: 512 },
-  { value: 'medium', label: 'Medium', tokens: 2048 },
-  { value: 'high', label: 'High', tokens: 8192 },
+/**
+ * The reasoning levels with the most tokens each reserves, reached at large
+ * windows (mirrors `budget.rs`). Smaller windows reserve a share of the window:
+ * see `reasoningTokens`.
+ */
+export const REASONING_LEVELS: {
+  value: ReasoningLevel;
+  label: string;
+  tokens: number;
+  divisor: number;
+}[] = [
+  { value: 'low', label: 'Low', tokens: 512, divisor: 64 },
+  { value: 'medium', label: 'Medium', tokens: 2048, divisor: 16 },
+  { value: 'high', label: 'High', tokens: 8192, divisor: 8 },
 ];
+
+/**
+ * Tokens a reasoning level reserves for thinking in a window of `window`
+ * tokens: a share of the window, at most the level's cap (`allowance_for` in
+ * `budget.rs`, D-058). Without a known window, the cap.
+ */
+export function reasoningTokens(level: ReasoningLevel, window: number | null): number {
+  const entry = REASONING_LEVELS.find((l) => l.value === level) ?? REASONING_LEVELS[1];
+  if (!window || window <= 0) {
+    return entry.tokens;
+  }
+  return Math.min(Math.floor(window / entry.divisor), entry.tokens);
+}
 
 /** Everything needed to connect to an OpenAI-compatible endpoint. */
 export interface ProviderProfile {
