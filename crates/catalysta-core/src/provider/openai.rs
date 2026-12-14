@@ -922,6 +922,9 @@ struct ChatStreamState {
     reasoning: String,
     /// Whether the stream emitted the `[DONE]` sentinel.
     ended: bool,
+    /// Whether a chunk reported `finish_reason: "length"`: the server stopped
+    /// at `max_tokens`.
+    cut_off: bool,
     /// The most recent `usage` block seen on the stream.
     usage: Option<crate::conversation::Usage>,
     /// Tool calls assembled so far, in the order their first fragment arrived.
@@ -944,6 +947,7 @@ impl ChatStreamState {
             response.usage_reported = true;
         }
         response.tool_calls = self.normalized_tool_calls();
+        response.cut_off = self.cut_off;
         response
     }
 
@@ -1152,6 +1156,9 @@ fn parse_chunk(
         ) {
             state.ended = true;
         }
+        if choice.finish_reason.as_deref() == Some("length") {
+            state.cut_off = true;
+        }
     }
     if let Some(usage) = chunk.usage {
         state.usage = Some(usage.into_normalized());
@@ -1163,6 +1170,7 @@ fn parse_chunk(
         usage: state.usage.clone().unwrap_or_default(),
         reasoning,
         usage_reported: state.usage.is_some(),
+        cut_off: state.cut_off,
     })
 }
 
@@ -1544,6 +1552,24 @@ mod tests {
         let provider = OpenAiCompatibleProvider::new(profile);
         let result = provider.check_connectivity();
         assert!(matches!(result, ProviderConnectivity::Disconnected { .. }));
+    }
+
+    #[test]
+    fn a_length_finish_reason_marks_the_reply_cut_off() {
+        let mut state = ChatStreamState::default();
+        let first = parse_chunk(
+            r#"{"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}"#,
+            &mut state,
+        )
+        .unwrap();
+        assert!(!first.cut_off);
+        let last = parse_chunk(
+            r#"{"choices":[{"delta":{},"finish_reason":"length"}]}"#,
+            &mut state,
+        )
+        .unwrap();
+        assert!(last.cut_off, "finish_reason length is a cut-off (K-036)");
+        assert!(state.finalize().cut_off);
     }
 
     #[test]

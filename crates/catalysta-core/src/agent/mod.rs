@@ -536,6 +536,15 @@ pub fn run_loop(
                     ),
                 }
             };
+            // A call whose arguments were cut off by the reply limit reads as
+            // invalid JSON; say what happened so the model writes in parts
+            // instead of guessing (K-036).
+            let result =
+                if response.cut_off && result.error_kind == Some(ErrorKind::InvalidArguments) {
+                    ToolResult::error(ErrorKind::InvalidArguments, cut_off_message(deps))
+                } else {
+                    result
+                };
             if context_tool && name == context_tools::RECALL && result.error_kind.is_none() {
                 report.recalls += 1;
                 holds.push((call.id.clone(), step + hold_steps));
@@ -569,6 +578,19 @@ pub fn run_loop(
 }
 
 /// Run a context tool for `call`: validate, execute, and cap a recall.
+/// What a call whose arguments the reply limit cut off is told (K-036).
+pub fn cut_off_message(deps: &AgentDeps<'_>) -> String {
+    let limit = crate::context::pipeline::profile_budget(deps.turn.profile)
+        .map(|budget| format!("{} tokens", budget.reserve))
+        .unwrap_or_else(|_| "its limit".to_string());
+    format!(
+        "your reply reached the output limit ({limit}, thinking included) and was cut off, so \
+         this call's arguments are incomplete and nothing was done. Write large files in parts: \
+         create the file with a first part of at most about 300 lines, then add the rest with \
+         further calls"
+    )
+}
+
 fn run_context_tool(
     deps: &AgentDeps<'_>,
     conversation_id: &str,
@@ -994,6 +1016,92 @@ mod tests {
             arguments: args,
         }];
         r
+    }
+
+    /// Run a two-step loop whose first reply is a read call with raw,
+    /// unparseable arguments, cut off or not; return the call's result text.
+    fn malformed_call_result(cut_off: bool) -> String {
+        use crate::context::LedgerStore;
+        let provider = Reactive(Box::new(move |messages| {
+            let steps = messages
+                .iter()
+                .filter(|m| m.role == crate::conversation::models::Role::Assistant)
+                .count();
+            if steps == 0 {
+                let mut r = call_reply(
+                    "read_file",
+                    serde_json::Value::String(r#"{"path": "a.txt", "start_li"#.into()),
+                );
+                r.cut_off = cut_off;
+                return r;
+            }
+            crate::conversation::NormalizedResponse::text("done")
+        }));
+        let dir = std::env::temp_dir().join(crate::context::new_id("agent-cutoff"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = crate::context::MemoryLedgerStore::default();
+        let queue = crate::request_queue::RequestQueue::default();
+        let mut profile = crate::settings::ProviderProfile::with_id("p");
+        profile.model.context_window = Some(32_768);
+        profile.model.max_output_tokens = Some(256);
+        profile.model.thinking_enabled = false;
+        let registry =
+            crate::tools::builtin_registry(crate::tools::command::Shell::platform_default());
+        let workspace = Workspace::new(&dir).unwrap();
+        let conversation = ledger.create_conversation("c").unwrap();
+        let deps = AgentDeps {
+            turn: TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &provider,
+                profile: &profile,
+            },
+            blobs: &ledger,
+            executions: &ledger,
+            registry: &registry,
+            policy: &ReadOnlyPolicy,
+            workspace: &workspace,
+        };
+        let config = RunConfig {
+            conversation_id: &conversation.id,
+            system_prompt: None,
+            prompt: "do it",
+            limits: RunLimits {
+                max_steps: 5,
+                max_total_tokens: 10_000_000,
+                max_wall_clock: Duration::from_secs(60),
+                tool_timeout: Duration::from_secs(10),
+            },
+            seed: None,
+            policy: crate::context::policy::ContextPolicy::none(),
+        };
+        let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |_| {});
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(report.stop, StopReason::Completed, "{:?}", report.stop);
+        assert_eq!(report.malformed_tool_calls, 1, "still counted as malformed");
+        ledger
+            .items(&conversation.id)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.kind == ItemKind::ToolResult)
+            .expect("the call was answered")
+            .content
+    }
+
+    #[test]
+    fn a_call_cut_off_by_the_reply_limit_is_told_so() {
+        // K-036: the model hears that its reply was cut off and how to write
+        // instead, not only that the arguments are not valid JSON.
+        let cut = malformed_call_result(true);
+        assert!(
+            cut.contains("reached the output limit (256 tokens"),
+            "{cut}"
+        );
+        assert!(cut.contains("Write large files in parts"), "{cut}");
+        let plain = malformed_call_result(false);
+        assert!(plain.contains("not valid JSON"), "{plain}");
+        assert!(!plain.contains("output limit"), "{plain}");
     }
 
     #[test]
