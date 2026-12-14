@@ -220,7 +220,9 @@ impl OpenAiCompatibleProvider {
             .map_err(|e| anyhow::anyhow!("failed to read response body: {e}"))
     }
 
-    /// Build the streaming chat request.
+    /// Build the streaming chat request. Each optional field arrives already
+    /// filtered by what the endpoint has rejected.
+    #[allow(clippy::too_many_arguments)]
     fn build_chat_request(
         &self,
         messages: &[Message],

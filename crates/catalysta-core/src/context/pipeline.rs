@@ -1200,7 +1200,7 @@ fn compact_now(
         disable_thinking: thinking.disable_thinking,
         tools: Vec::new(),
         seed: None,
-        reasoning_budget: thinking_budget(&thinking, &ctx.budget),
+        reasoning_budget: thinking_budget(&thinking, ctx.budget),
     };
     let mut digest = None;
     for attempt in 0..2 {
