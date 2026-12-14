@@ -71,6 +71,9 @@ pub struct OpenAiCompatibleProvider {
     thinking_option_rejected: std::sync::atomic::AtomicBool,
     /// Set once the endpoint rejects `seed`; later requests omit it (K-024).
     seed_option_rejected: std::sync::atomic::AtomicBool,
+    /// Set once the endpoint rejects `reasoning_budget_tokens`; later
+    /// requests omit it.
+    reasoning_budget_rejected: std::sync::atomic::AtomicBool,
     /// The streaming client, built once so connections are reused across
     /// requests (a new client per request opened a new connection each time,
     /// which exhausted local ports in long runs, K-034).
@@ -91,6 +94,7 @@ impl OpenAiCompatibleProvider {
             reasoning_option_rejected: std::sync::atomic::AtomicBool::new(false),
             thinking_option_rejected: std::sync::atomic::AtomicBool::new(false),
             seed_option_rejected: std::sync::atomic::AtomicBool::new(false),
+            reasoning_budget_rejected: std::sync::atomic::AtomicBool::new(false),
             streaming: std::sync::OnceLock::new(),
             runtime,
         }
@@ -225,6 +229,7 @@ impl OpenAiCompatibleProvider {
         reasoning_effort: Option<&str>,
         disable_thinking: bool,
         seed: Option<u64>,
+        reasoning_budget: Option<u32>,
     ) -> anyhow::Result<reqwest::RequestBuilder> {
         let wire: Vec<serde_json::Value> = messages.iter().map(wire_message).collect();
         let mut body = serde_json::json!({
@@ -247,6 +252,11 @@ impl OpenAiCompatibleProvider {
         if let Some(seed) = seed {
             body["seed"] = serde_json::json!(seed);
         }
+        if let Some(budget) = reasoning_budget {
+            // The thinking budget PolyStrata and llama.cpp read: thinking
+            // stops there and the reply keeps the rest of `max_tokens` (D-058).
+            body["reasoning_budget_tokens"] = serde_json::json!(budget);
+        }
         if disable_thinking {
             // The chat-template switch Qwen-style models use, honored by
             // llama.cpp, vLLM, and LM Studio (D-035).
@@ -259,6 +269,7 @@ impl OpenAiCompatibleProvider {
             max_tokens = ?options.max_tokens,
             reasoning_effort = ?reasoning_effort,
             seed = ?seed,
+            reasoning_budget = ?reasoning_budget,
             thinking = if disable_thinking { "off (enable_thinking=false)" } else { "server default" },
             include_usage,
             "chat request"
@@ -313,6 +324,11 @@ impl OpenAiCompatibleProvider {
                     .seed_option_rejected
                     .load(std::sync::atomic::Ordering::SeqCst)
             });
+            let reasoning_budget = options.reasoning_budget.filter(|_| {
+                !self
+                    .reasoning_budget_rejected
+                    .load(std::sync::atomic::Ordering::SeqCst)
+            });
             let request = match self.build_chat_request(
                 &messages,
                 options,
@@ -320,6 +336,7 @@ impl OpenAiCompatibleProvider {
                 reasoning_effort,
                 disable_thinking,
                 seed,
+                reasoning_budget,
             ) {
                 Ok(request) => request,
                 Err(e) => return Err(ProviderError::from(e)),
@@ -400,6 +417,16 @@ impl OpenAiCompatibleProvider {
                     {
                         tracing::info!("endpoint rejected reasoning_effort; retrying without it");
                         self.reasoning_option_rejected
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        continue;
+                    }
+                    if reasoning_budget.is_some()
+                        && rejects_field(status, &body, "reasoning_budget_tokens")
+                    {
+                        tracing::info!(
+                            "endpoint rejected reasoning_budget_tokens; retrying without it"
+                        );
+                        self.reasoning_budget_rejected
                             .store(true, std::sync::atomic::Ordering::SeqCst);
                         continue;
                     }
@@ -677,6 +704,11 @@ impl Provider for OpenAiCompatibleProvider {
 
     fn thinking_option_rejected(&self) -> bool {
         self.thinking_option_rejected
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn reasoning_budget_rejected(&self) -> bool {
+        self.reasoning_budget_rejected
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 

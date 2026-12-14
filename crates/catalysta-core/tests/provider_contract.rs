@@ -127,6 +127,7 @@ fn with_usage() -> ChatOptions {
         disable_thinking: false,
         tools: Vec::new(),
         seed: None,
+        reasoning_budget: None,
     }
 }
 
@@ -675,6 +676,7 @@ fn a_request_over_the_window_surfaces_as_context_overflow() {
         disable_thinking: false,
         tools: Vec::new(),
         seed: None,
+        reasoning_budget: None,
     };
     provider
         .chat_with_options(vec![Message::user("hi")], &small, None, &mut |_| Ok(()))
@@ -706,6 +708,7 @@ fn max_tokens_counts_against_the_window() {
         disable_thinking: false,
         tools: Vec::new(),
         seed: None,
+        reasoning_budget: None,
     };
     let result =
         provider.chat_with_options(vec![Message::user("hi")], &options, None, &mut |_| Ok(()));
@@ -834,6 +837,7 @@ fn rejected_reasoning_effort_falls_back_once_and_is_remembered() {
         disable_thinking: false,
         tools: Vec::new(),
         seed: None,
+        reasoning_budget: None,
     };
     for _ in 0..2 {
         let response = provider
@@ -887,6 +891,7 @@ fn rejected_thinking_switch_falls_back_once_and_is_remembered() {
         disable_thinking: true,
         tools: Vec::new(),
         seed: None,
+        reasoning_budget: None,
     };
     for _ in 0..2 {
         let response = provider
@@ -956,6 +961,7 @@ fn rejected_seed_falls_back_once_and_is_remembered() {
     let options = ChatOptions {
         include_usage: true,
         seed: Some(42),
+        reasoning_budget: None,
         ..ChatOptions::default()
     };
     for _ in 0..2 {
@@ -975,6 +981,55 @@ fn rejected_seed_falls_back_once_and_is_remembered() {
     }
     assert!(provider.seed_option_rejected(), "the seed was sent");
     assert!(!provider.reasoning_option_rejected());
+}
+
+#[test]
+fn a_rejected_thinking_budget_falls_back_once_and_is_remembered() {
+    // D-058: the thinking budget is sent, and a server that refuses it still
+    // chats, without it from then on.
+    let mock = spawn_mock_with_args(&["--stream", "--reject-reasoning-budget"]);
+    let base_url = mock.base_url.clone();
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    let options = ChatOptions {
+        include_usage: true,
+        reasoning_budget: Some(4_096),
+        ..ChatOptions::default()
+    };
+    for _ in 0..2 {
+        let response = provider
+            .chat_with_options(
+                vec![Message::user("hello")],
+                &options,
+                None,
+                &mut |_| Ok(()),
+            )
+            .expect("the provider retries without reasoning_budget_tokens");
+        assert_eq!(
+            response.message.content,
+            catalysta_mock::STREAM_WORDS.concat()
+        );
+        assert!(response.usage_reported, "other options are kept");
+    }
+    assert!(provider.reasoning_budget_rejected(), "the budget was sent");
+    assert!(!provider.seed_option_rejected());
+}
+
+#[test]
+fn no_thinking_budget_is_sent_when_none_is_set() {
+    let mock = spawn_mock_with_args(&["--stream", "--reject-reasoning-budget"]);
+    let base_url = mock.base_url.clone();
+    wait_until_ready(&base_url);
+    let provider = OpenAiCompatibleProvider::new(connectable_profile("p1", &base_url));
+    provider
+        .chat_with_options(
+            vec![Message::user("hello")],
+            &ChatOptions::default(),
+            None,
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+    assert!(!provider.reasoning_budget_rejected());
 }
 
 #[test]

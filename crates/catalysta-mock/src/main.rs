@@ -56,6 +56,8 @@
 //!   reject requests that carry `chat_template_kwargs` (the thinking switch).
 //! * `--reject-seed` / `MOCK_REJECT_SEED=1` — reject requests that carry
 //!   `seed` with a 400.
+//! * `--reject-reasoning-budget` / `MOCK_REJECT_REASONING_BUDGET=1` — reject
+//!   requests that carry `reasoning_budget_tokens` with a 400.
 //! * `--stream-error N` — answer the first N streamed chat requests with a
 //!   200 stream whose only event is `data: {"error": …}` (K-030).
 //!
@@ -125,6 +127,8 @@ struct Args {
     reject_chat_template_kwargs: bool,
     /// Reject `seed` with a 400.
     reject_seed: bool,
+    /// Reject `reasoning_budget_tokens` with a 400.
+    reject_reasoning_budget: bool,
     /// Answer this many streamed requests with an in-stream error event.
     stream_errors: u32,
     /// Scripted replies (`--script FILE`): the reply follows the request's
@@ -159,6 +163,7 @@ fn parse_args() -> Args {
         reject_reasoning_effort: false,
         reject_chat_template_kwargs: false,
         reject_seed: false,
+        reject_reasoning_budget: false,
         stream_errors: 0,
         script: None,
     };
@@ -216,6 +221,7 @@ fn parse_args() -> Args {
             "--reject-reasoning-effort" => args.reject_reasoning_effort = true,
             "--reject-chat-template-kwargs" => args.reject_chat_template_kwargs = true,
             "--reject-seed" => args.reject_seed = true,
+            "--reject-reasoning-budget" => args.reject_reasoning_budget = true,
             "--stream-error" => {
                 args.stream_errors = iter.next().and_then(|v| v.parse().ok()).unwrap_or(1)
             }
@@ -242,7 +248,7 @@ fn parse_args() -> Args {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--script FILE] [--context-window N] [--token-skew F] [--code-skew F] [--start-delay-ms MS] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs] [--reject-seed] [--stream-error N]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--script FILE] [--context-window N] [--token-skew F] [--code-skew F] [--start-delay-ms MS] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs] [--reject-seed] [--reject-reasoning-budget] [--stream-error N]");
                 std::process::exit(0);
             }
             other => {
@@ -316,6 +322,9 @@ fn parse_args() -> Args {
     }
     if is_truthy(env::var("MOCK_REJECT_CHAT_TEMPLATE_KWARGS").ok()) {
         args.reject_chat_template_kwargs = true;
+    }
+    if is_truthy(env::var("MOCK_REJECT_REASONING_BUDGET").ok()) {
+        args.reject_reasoning_budget = true;
     }
     if is_truthy(env::var("MOCK_REJECT_SEED").ok()) {
         args.reject_seed = true;
@@ -487,6 +496,14 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         tracing::warn!("rejecting chat_template_kwargs (MOCK_REJECT_CHAT_TEMPLATE_KWARGS)");
         let _ = req.respond(json_response(
             unrecognized_argument_body("chat_template_kwargs"),
+            StatusCode(400),
+        ));
+        return;
+    }
+    if args.reject_reasoning_budget && request.get("reasoning_budget_tokens").is_some() {
+        tracing::warn!("rejecting reasoning_budget_tokens (MOCK_REJECT_REASONING_BUDGET)");
+        let _ = req.respond(json_response(
+            unrecognized_argument_body("reasoning_budget_tokens"),
             StatusCode(400),
         ));
         return;

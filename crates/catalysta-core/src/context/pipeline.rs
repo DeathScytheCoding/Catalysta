@@ -360,6 +360,13 @@ pub fn thinking_plan(profile: &ProviderProfile) -> ThinkingPlan {
     }
 }
 
+/// The thinking budget to send: the reasoning reserve whenever the model
+/// thinks, so the server stops thinking there and the reply keeps its share of
+/// `max_tokens` (D-058). `None` when nothing is reserved for thinking.
+pub fn thinking_budget(thinking: &ThinkingPlan, budget: &Budget) -> Option<u32> {
+    (thinking.reserve.is_some() && budget.reasoning_reserve > 0).then_some(budget.reasoning_reserve)
+}
+
 /// The profile's budget.
 pub fn profile_budget(profile: &ProviderProfile) -> Result<Budget, BudgetError> {
     budget::compute(
@@ -700,6 +707,7 @@ pub fn run_step_in_slot(
             disable_thinking: thinking.disable_thinking && !calibration.thinking_option_rejected,
             tools: tools.to_vec(),
             seed: options.seed,
+            reasoning_budget: thinking_budget(&thinking, &budget),
         };
         let result = deps.provider.chat_with_options(
             messages,
@@ -1192,6 +1200,7 @@ fn compact_now(
         disable_thinking: thinking.disable_thinking,
         tools: Vec::new(),
         seed: None,
+        reasoning_budget: thinking_budget(&thinking, &ctx.budget),
     };
     let mut digest = None;
     for attempt in 0..2 {
@@ -2840,6 +2849,54 @@ mod tests {
                 .load_calibration(&calibration_key(&profile))
                 .unwrap()
                 .reasoning_option_rejected
+        );
+    }
+
+    #[test]
+    fn the_scaled_thinking_reserve_is_sent_as_the_thinking_budget() {
+        // D-058: the server is told the same thinking budget the reserve
+        // holds, so thinking cannot use up the reply's share of max_tokens.
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(50),
+            ..Default::default()
+        };
+        let mut profile = profile(Some(32_768));
+        profile.capabilities.has_reasoning_levels = true;
+        let conversation = ledger.create_conversation("c").unwrap();
+        for (thinking, level) in [
+            (false, budget::ReasoningLevel::High),
+            (true, budget::ReasoningLevel::High),
+            (true, budget::ReasoningLevel::Low),
+        ] {
+            profile.model.thinking_enabled = thinking;
+            profile.model.reasoning_level = level;
+            let deps = TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &provider,
+                profile: &profile,
+            };
+            send(&deps, &conversation.id, "hi").0.unwrap();
+        }
+        let sent: Vec<(Option<u32>, Option<u32>)> = provider
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, options)| (options.reasoning_budget, options.max_tokens))
+            .collect();
+        // 32k: High thinks at most 4,096, Low 512; the reply keeps its 256.
+        assert_eq!(
+            sent,
+            vec![
+                (None, Some(256)),
+                (Some(4_096), Some(4_352)),
+                (Some(512), Some(768))
+            ]
         );
     }
 

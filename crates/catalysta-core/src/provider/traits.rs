@@ -114,6 +114,12 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
     fn seed_option_rejected(&self) -> bool {
         false
     }
+
+    /// Whether the endpoint rejected `reasoning_budget_tokens`, so later
+    /// requests go without it.
+    fn reasoning_budget_rejected(&self) -> bool {
+        false
+    }
 }
 
 /// Options for one chat request.
@@ -136,6 +142,10 @@ pub struct ChatOptions {
     /// A sampling seed (`seed`), so repeats of an EXP-1 block sample alike
     /// where the server honors it (K-024). `None` leaves it to the server.
     pub seed: Option<u64>,
+    /// The most tokens the model may think (`reasoning_budget_tokens`), so
+    /// thinking cannot use up the reply's share of `max_tokens` (D-058).
+    /// `None` leaves it to the server.
+    pub reasoning_budget: Option<u32>,
 }
 
 /// A provider that can be constructed from a provider profile.
