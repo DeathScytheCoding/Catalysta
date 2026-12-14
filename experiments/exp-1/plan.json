@@ -11,7 +11,8 @@
     "max_output_tokens": 4096,
     "thinking": true,
     "response_start_timeout_secs": 600,
-    "reasoning_level": "high"
+    "reasoning_level": "high",
+    "thinking_budget_tokens": 4096
   },
   "system_prompt_file": "system.md",
   "subjects": [
