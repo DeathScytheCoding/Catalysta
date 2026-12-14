@@ -1,6 +1,6 @@
 # Catalysta — Project Context
 
-> Last updated: 2026-12-13 (Sprint 6 implemented except the EXP-1 freeze; America/Indianapolis, UTC-5).
+> Last updated: 2026-12-14 (Sprint 6 implemented except the EXP-1 freeze; D-055 docs; America/Indianapolis, UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
 > exact build/test commands, and what hurt while working here.
 
@@ -182,6 +182,10 @@ Previously reported "70 tests"; the count grew as S3-06/07 added retry/cancellat
   night (D-049, weakens a threshold, logged); the `CX-9` cap added as PB-060 (D-050); the frontend design
   foundation added as PB-061 (D-051) with Tidewater chosen (D-053); a refactor sprint inserted after the EXP-1 gate
   as Sprint 8 (D-052); loading messages added as PB-066 (D-054).
+- **System prompts and completion (D-055, 2026-12-14; docs only).** Nine prompts (Plan, Code, Debug in Small,
+  Medium, Large), the size set per provider profile; `SP-4` becomes size targets with warnings; prompt overrides
+  live only in the app's data directory; trusted instruction files are protected paths; `attempt_final` submits
+  work for review (`TL-7`). EXP-1 keeps its frozen prompt and completion rule. PB-067–PB-070 added, unscheduled.
 
 - **MVP rescoped to a context-first scope (D-019, 2026-12-09).** Orchestration/subagents, the full knowledge
   base, and mobile supervision deferred; project memory, an embedded editor, and Git tools added. Related:
