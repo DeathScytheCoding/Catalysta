@@ -107,7 +107,7 @@ Work in this order; each task builds and passes its tests before the next starts
 | S6-10 | Chat integration: the desktop chat runs the product policy; a refused-for-budget turn now compacts; "context compacted" marker | PB-022 | Frontend test for the marker; manual check in the desktop app on a small-window profile | Done 2026-12-13 except the manual check: `context/policy.rs` (`ContextPolicy`, `product()`, `none()`, `step_options`); the desktop chat runs `run_turn_in_slot_with` with the product policy and emits `chat-compacted`; the chat shows a "Context compacted" note before the turn it made room for, and one per summary item in resumed history. Tests: three frontend tests and a core test where a long chat compacts old answers, keeps every user message, and sends. **Manual check pending (PO):** a small-window profile in the desktop app should show the note instead of a refusal |
 | S6-11 | `ContextPolicy` and arms A, B, D in `catalysta-exp`; sliding window; M5 and M8 reported; mock dry run of R, A, B, D | PB-059 | `tests/dry_run.rs` covers all four arms with complete records; the app cannot select the sliding window | Done 2026-12-13: arms R, A, B, D are `ContextPolicy` values in `catalysta-exp` (`plan::arm`); `RunConfig.policy` replaces the separate context options; the sliding window (`SlidingWindowSettings`: act above 85% or on a refusal, drop the oldest whole steps until at or below 70%, keep at least the latest step, no summary) lives in the shared relief path and only the experiment selects it (`product()` never does; tested); M5 (compactions, fallbacks, first-pass valid) and M8 (recalls, re-reads) are in the run metrics and CSV; `--max-hours` with `--expect-w1-mins`/`--expect-w2-mins` runs whole blocks per night and a rerun with the same `--out` resumes (D-049). The four-arm mock dry run passes. The 85/70% sliding-window thresholds are the agent's choice, mirroring compaction's trigger, and are recorded in the freeze |
 | S6-12 | Soak extension: AC-CX-1 soak with truncation, the ladder, and compaction active at every tier; compactions per 100 turns reported (AC-CX-2 is measured, not claimed, until folding) | PB-022 | 0 over-limit requests and 0 app-caused truncation warnings across the D-040 matrix | Done 2026-12-13: `tests/context_soak.rs` runs the matrix with no policy and with the product policy; every rejection counts, including retried ones and summarizer requests (`CompactionReport.summarizer_overflow`). Product-policy result: 0 overflows and 0 false truncation warnings in all 26 runs; estimate error median ≤ 0.4%, p95 ≤ 4.2% where usage is reported correctly. **AC-CX-2, measured only:** 10.96 compactions per 100 turns at 8k, 9.04 at 16k, 8.93 at 32k, far above the target (0 at 32k+, ≤ 1/100 at 8k), which assumes folding (Sprint 7) and ordinary sessions; this soak's message mix is hostile (10% are 300–1,500-word pastes). Restarts were 219 with the policy against 220 without it, because pinned pastes cannot be compacted (K-033). Found and fixed port exhaustion from a new HTTP client per request (K-034) |
-| S6-13 | Live smoke of Arms A, B, D: one W2 run each at 32k on the PO's server, short caps | PB-059 | Run records; issues logged. Not scored | Prepared 2026-12-13: `smoke-abd.json` (ledgerly once per arm, 80 steps, 45 min) and a runner frozen from `e5b7c4a` in `Catalysta-pilot\bin-smoke`; `run-tonight.ps1` runs it after the re-pilot. Waiting for the model server |
+| S6-13 | Live smoke of Arms A, B, D: one W2 run each at 32k on the PO's server, short caps | PB-059 | Run records; issues logged. Not scored | Done 2026-12-14 (results below, section "Re-pilot and A/B/D smoke results"): D refused at step 2 after one large write (27/36), B held its context for 80 steps but scored 0/36 (cut-off write, no `main()`), A refused at step 16 after two valid compactions (0/36). No overflows or defects in the context machinery; the large-step weakness is K-036 and S6-Q15 |
 | S6-14 | Freeze: kept tasks, caps, seeds, run count, and the projected cost recorded in `experiments/exp-1/freeze.md` and the Decisions Log | PB-054 | Freeze manifest with hashes of prompts, suites, and needles; Decisions Log entry; any run-count reduction recorded before scored runs | Not started |
 | S6-16 | `CX-9` cap on pinned user messages (added by the PO, D-050): pinned head of 2,000 tokens, truncatable and recallable attachment, rule (h), release, restore to pinned | PB-060 | Tests: a large message sends its head and a stub once truncated, recall returns all of it, small messages are never stubbed, the head is in every request; the soak re-run shows the effect on restarts | Done 2026-12-13: `view::USER_PIN_CAP_TOKENS` (2,000), `has_attachment`, `pinned_head`; a large user message can be truncated (head plus stub with its handle), nothing but a restore changes a truncated one, and a restore pins it again; rule (h) (`harness:CX-9-attachment`); `context_release` accepts large user messages. Soak re-run: 0 overflows, compactions unchanged, restarts still 219 because the soak's pastes are below the cap (K-033 partly resolved; total pinned user content is unbounded by the spec) |
 | S6-17 | Frontend design foundation (added by the PO, D-051). Step 1: five distinct whole-app design concepts made with the frontend-design skill, each a mockup of Chat, Provider settings, and the shell, for the PO to compare and pick; no code before the pick. Step 2, from the chosen concept: tokens for light and dark, app shell with a navigation rail, shared control styles, Chat and Provider settings on them, `Chat.tsx` split, the event-log demo in development builds only | PB-061 | Frontend typecheck, lint, format, tests, and build green with no behaviour change; checked by eye in light and dark at the window's minimum and a wide size | Step 1 done: five concepts in [`docs/design/pb-061/`](../docs/design/pb-061/README.md); the PO picked Tidewater (D-053). Step 2 done: tokens for light and dark (`src/styles/`), bundled Atkinson Hyperlegible fonts, the app shell with a labelled rail and named grid areas for the IDE panes (`components/shell/`), shared control styles, Chat split into `components/chat/` with the tide-line meter, the growing message box, bare Send and Cancel icons, and the live line under a streaming reply; Provider settings regrouped into sections; the event log in development builds only. Typecheck, lint, format, 46 tests, and build green; checked by eye in light and dark at 1280 × 800 and 800 × 600 with a mock backend. Awaits the PO's look in the app |
@@ -207,6 +207,72 @@ The PO chose harder subjects: t4 dropped; t5-server-timings and t6-move-copy add
 | Analysis | paired by block | unchanged; each percentage-point threshold is applied as its run-count equivalent for 2 repeats, recorded at the freeze |
 
 Two repeats keep the paired, every-arm design and roughly halve the work; the cost is power: with 12 blocks (8 W1, 4 W2), only large differences between arms will show, which §6.10 already accepts ("a gate against building the wrong thing"). The runner needs `--night N` batching by blocks (S6-11).
+
+
+## Re-pilot and A/B/D smoke results (S6-03, S6-13, 2026-12-14)
+
+**How it ran.** The first night (2026-12-13) was lost to the launcher hang (K-035) after one run (t6 r0, passed; kept in `Catalysta-pilot\out-2-attempt-1`). The second night (`run-tonight.ps1`, `out-2`) finished runs 0, 2, and 3; run 1 (ledgerly) failed on start because a copy abandoned by the hang was still in the copy root, and a Windows update stopped run 4 at step 74 (its partial ledger is in `out-2\interrupted`). `run-rest.ps1` then ran the missing subjects with `--only` from the same build (`c5a889a`), which keeps each run's index and block seed, into `out-2b-ledgerly`, `out-2b-t5`, and `out-2b-t6` (t5 r1 and t6 r0 ran a second time; the repeats are extra data), and the A/B/D smoke from `e5b7c4a` into `out-smoke`. Every job exited 0. No empty replies, no server overflows, no truncation warnings, no seed rejections, no hidden-material flags. `Ledger` is the sum of item estimates, as above.
+
+**Re-pilot, Arm R at 131,072 tokens (input budget 106,905):**
+
+| Run | Stop | Score | Steps | Wall clock | Tokens | Peak estimate | Ledger | Failed calls |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| t6-move-copy r0 (first night) | completed | pass | 31 | 17 min | 0.9 M | 39,751 | 45,490 | 6 |
+| t6-move-copy r0 | completed | pass | 39 | 24 min | 1.5 M | 50,379 | 58,450 | 3 |
+| t6-move-copy r0 (repeat) | completed | pass | 38 | 21 min | 1.4 M | 53,071 | 76,850 | 2 |
+| t6-move-copy r1 | completed | pass | 37 | 10 min | 1.3 M | 47,556 | 41,323 | 7 |
+| t5-server-timings r1 | **guard refused** | fail | 40 | 10 min | 2.7 M | 106,847 | 89,797 | 0 |
+| t5-server-timings r1 (repeat) | **guard refused** | fail | 82 | 18 min | 5.6 M | 106,533 | 91,617 | 8 |
+| t5-server-timings r0 | **guard refused** | fail | 144 | 17 min | 11.3 M | 106,625 | 92,541 | 28 |
+| a1-ledgerly (36 requirements) | **guard refused** | 25/36 | 156 | 27 min | 11.0 M | 106,843 | 111,883 | 38 |
+| a2-mdsite | **guard refused** | 20/24 | 272 | 47 min | 18.4 M | 106,786 | 127,314 | 165 |
+
+- **W1 filter:** t6 passes (3/3, plus the first night); **t5 fails it (0/3)**: every run filled Arm R's window. With t1, t2, t3 from pilot attempt 2 that keeps **exactly 4 W1 tasks** (t1, t2, t3, t6), the design's minimum.
+- **W1 context need (> 49,152):** t6 peaks at 40–53k with ledgers of 41–77k; with t1 (about 35k), t2 (about 31k), and t3 (about 48–55k), only t3 and t6 reach the bar, and only just; t1 and t2 stay below it.
+- **W2 size:** both apps now exceed 98,304 (ledgers 112k and 127k), **but Arm R can no longer finish either**: it fills its own 107k budget (ledgerly at 25/36, mdsite at 20/24). At 24 requirements (pilot attempt 2) ledgerly finished 24/24 with a 67k ledger. mdsite also spent 165 of its calls failing.
+- **Cost:** 10–27 min per W1 run, 27–47 min per W2 run, inside the D-049 caps (40 and 75 min).
+
+**A/B/D smoke, ledgerly at 32,768 tokens (input budget 18,432; reserve 12,288), 80 steps, 45 min:**
+
+| Arm | Stop | Score | Steps | Wall clock | Peak estimate | Ledger | Compactions | What happened |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| D (sliding window) | **guard refused** at step 2 (18,491) | 27/36 | 2 | 6 min | 5,055 | 24,401 | — | The model wrote almost the whole app in one call; the next request, mostly that one step, could not be made smaller: the window never drops the newest step |
+| B (truncation, ladder, compaction, tools) | step cap (80) | 0/36 | 80 | 20 min | 15,418 | 83,149 | 4 (all first-pass valid) | Context held all run (ledger 4.5 × the budget), 0 recalls. Its first whole-file write hit the 12,288-token reply cap and was cut off (malformed JSON); the model rebuilt the file in pieces with `# APPEND-MARKER` placeholders and ran out of steps before writing `main()`, so every command did nothing. Checked by replaying its 25 applied edits from the ledger and running the hidden suite: 0/36, the score is right |
+| A (compaction) | **guard refused** at step 16 (18,795) | 0/36 | 16 | 11 min | 16,244 | 41,307 | 2 (both first-pass valid; once the summarizer request did not fit and the deterministic fallback was used) | "Compaction would not bring the request within budget; nothing committed": the kept tail plus the newest step did not fit. It never created `ledgerly.py` (its code went into other files) |
+
+- **The machinery works:** compaction validated every summary, rolled back cleanly when it could not fit, B managed a ledger 4.5 times its budget for 80 steps, and nothing overflowed the server.
+- **The weak spot is one large step at 32k:** a single reply can be 12,288 tokens, two thirds of the 18,432 input budget, so one big write can make the next request impossible to shrink (A, D), and a write longer than the reply cap is cut off (B). Logged as K-036.
+
+### Decisions before the freeze (for the PO)
+
+**S6-Q14: W2 is now too big for Arm R.** D-048 grew the apps so they exceed 3 × W, and they do, but Arm R (the 128k reference) now fills its own window on both. If R cannot finish, "the small window does as well as the large one" is compared against a reference that fails, which favours the product.
+
+| Option | Effect | Cost |
+|---|---|---|
+| A. Accept R's refusals; score what R reached | The reference is weaker than intended; W2 comparisons lean toward the 32k arms | None |
+| B. **Trim the apps so R finishes inside 107k** (ledgerly to about 30 requirements, mdsite to about 20), check with one Arm R run each | Keeps R a real upper reference; W2 stays near or above 3 × W | Editing prompts and suites (hidden repo), about 1.5 h of model time |
+| C. Relax the W2 size bar (for example 2.5 × W) with a Decisions Log entry and use pilot-2 ledgerly (24 requirements) | R finishes easily; weaker W2 pressure | A threshold weakened (DL entry) |
+
+**Recommendation: B.** It is the only option that keeps both the size pressure and a reference that can finish.
+
+**S6-Q15: one large step at 32k.** The reserve (4,096 output + 8,192 reasoning at reasoning `high`) is fixed by the model settings, so it cannot shrink without changing D-047.
+
+| Option | Effect | Cost |
+|---|---|---|
+| A. **Add one line to the EXP-1 system prompt** for every arm: write files in parts of at most about 300 lines | Same instruction for all arms (R included), avoids both the cut-off write and the unshrinkable step; it is what the product would tell the model too | A prompt change before the freeze; the pilot's Arm R runs were made without it, so R's reuse (D-049) would need the same check |
+| B. Accept it as part of what is measured | No change; A and D lose runs to one step regardless of their context policy, which measures the model's habits, not the policies | Noisier results |
+| C. Lower reasoning to `low` (smaller reserve) | Larger input budget at 32k | Reverses D-047; R and every pilot run would need re-running |
+
+**Recommendation: A**, with the reused Arm R runs re-checked on the changed prompt only if the PO wants strict equality (otherwise logged in the freeze as a known difference).
+
+**S6-Q16: W1 keeps exactly 4 tasks, with modest context need.** t1, t2, t3, t6 meet the minimum count; their peaks (31–55k) are mostly below or just above 1.5 × W (49,152).
+
+| Option | Effect | Cost |
+|---|---|---|
+| A. **Keep the 4 tasks**; record the context-need shortfall in the freeze's Decisions Log entry | Freeze can proceed now | W1 differences between arms may be small |
+| B. Write a t7 and re-pilot it | A margin of one task, maybe a harder one | A day of authoring plus about 1 h of model time |
+
+**Recommendation: A**: W2 carries most of the context pressure; t5 showed that a harder W1 task can exceed even R's window.
 
 
 ## Sprint Review
