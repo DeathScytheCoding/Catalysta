@@ -5,7 +5,6 @@
 //! ledger, the built-in tools, and a temporary workspace. Run
 //! `cargo build --workspace` first so the mock binary is current (K-019).
 
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -54,20 +53,20 @@ fn mock_binary() -> PathBuf {
         .join(format!("catalysta-mock{}", std::env::consts::EXE_SUFFIX))
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 /// A temporary directory removed on drop.
 struct Temp(PathBuf);
 
 impl Temp {
+    /// A fresh folder per call: the process id and a counter, never reused
+    /// while the tests run. Free port numbers were used before, and the OS
+    /// hands the same port out again, so two parallel tests could share a
+    /// folder and overwrite each other's mock script.
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("catalysta-agent-{name}-{}", free_port()));
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path =
+            std::env::temp_dir().join(format!("catalysta-agent-{name}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
