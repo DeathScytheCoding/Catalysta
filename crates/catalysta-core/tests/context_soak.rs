@@ -294,13 +294,17 @@ const ENDPOINTS: &[Endpoint] = &[
         allowance: 40,
     },
     Endpoint {
-        name: "no usage, server counts 60% more, allowance raised to 80%",
+        // Allowance 100% (D-062): at 80% the bound, (1 + 0.8) / (1 - 0.1) =
+        // 2.0 times the raw estimate, is what this server reaches on full
+        // requests, and one overflowed by 15 tokens once compaction kept
+        // conversations full (D-060).
+        name: "no usage, server counts 60% more, allowance raised to 100%",
         overhead: 8,
         skew: 1.6,
         code_skew: 1.0,
         usage: Usage::Missing,
         level: None,
-        allowance: 80,
+        allowance: 100,
     },
 ];
 
