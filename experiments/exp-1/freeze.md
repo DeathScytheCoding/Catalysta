@@ -1,0 +1,128 @@
+# EXP-1 subject freeze (S6-14): DRAFT for the Product Owner's review
+
+**Status: draft, not frozen.** Nothing here binds until the PO approves it (D-061, proposed). On approval, `plan.json` is updated to match (t5 removed, the caps decided below), the plan's hash is added, and the status line becomes "Frozen on DATE". Changing anything after that needs a Decisions Log entry; after the first scored run, only an entry marked post-hoc (spec §6.10, Evidence rule).
+
+Basis: the Arm R re-pilot and the A/B/D smoke on the final settings (`plans/sprint-6.md`, "Re-pilot 3 results"), decisions D-045 to D-060.
+
+## 1. Model and settings (all arms)
+
+| Setting | Value | Decision |
+|---|---|---|
+| Model | Qwen4 35B-A3B, `qwen4-35b-a3b-ud-q3_k_xl`, on PolyStrata at `http://127.0.0.1:8080` | D-047 |
+| Reasoning | `reasoning_effort: high`, thinking budget 4,096 tokens (`reasoning_budget_tokens`) | D-058, D-059 |
+| Reply limit | `max_tokens` 8,192 (4,096 output + 4,096 thinking), every arm | D-059 |
+| Safety margin | 10% | D-032 |
+| System prompt | `experiments/exp-1/system.md` (hash below), with the write-in-parts line | D-058 |
+| Sampling seed | the block seed, shared by every arm of a block | K-024 |
+
+## 2. Arms
+
+| Arm | Window | Input budget | Context policy |
+|---|---|---|---|
+| R | 131,072 | 110,592 | none (ledger, guard, caps only) |
+| A | 32,768 | 22,118 | compaction only |
+| B | 32,768 | 22,118 | Tier-1 truncation, pressure ladder, compaction, `context_release`/`context_recall` |
+| C | 32,768 | 22,118 | B plus folding (**built in Sprint 7, PB-021**; the scored runs wait for it) |
+| D | 32,768 | 22,118 | sliding window (drop at 85%, down to 70%), experiment-only |
+
+## 3. Subjects
+
+**W1** (existing project, Catalysta at `3a9f1c4`, path-bearing files excluded, K-028): **t1-export, t2-env-scrub, t3-guard-breakdown, t6-move-copy**. Arm R passed 2/2, 1/2, 1/2, 2/2 in re-pilot 3. **t5-server-timings is dropped**: 0/2 (filled Arm R's window both times; also 0/3 under the earlier settings). t4 was dropped by D-048. Four tasks is the design's minimum (S6-Q16).
+
+**W2** (one app from one prompt, empty repository): **a1-ledgerly** (30 requirements; early set REQ-21 to REQ-24) and **a2-mdsite** (21 requirements; early set REQ-18 to REQ-21), as trimmed by D-057. Arm R: ledgerly 30/30 and 28/30, mdsite 21/21 and 20/21.
+
+## 4. Design and caps
+
+- **Repeats:** 2 per subject (D-049). **Blocks:** 8 W1 + 4 W2 = 12. **Runs:** 12 blocks × 5 arms = **60**.
+- **Order:** randomized and interleaved by whole blocks per night (D-049), planned to about 9 h per night with `--max-hours`.
+- **Caps per run:**
+
+| | W1 | W2 |
+|---|---|---|
+| Wall clock | 40 min | 75 min (**S6-Q18 below**) |
+| Steps | 200 | 400 |
+| Total tokens | 20 M | 20 M (**S6-Q17 below**) |
+| Tool call timeout | 30 min | 30 min |
+
+A run that hits a cap counts as it ends (§6.10 includes aborted runs).
+
+## 5. Seeds
+
+Plan seed `20261211`. Block seeds (identical to `plan.json`'s, which lists t5 last so dropping it changes no other seed):
+
+| Subject | Repeat | Block seed |
+|---|---|---|
+| w1-t1-export | 0 | 15817994518582326119 |
+| w1-t1-export | 1 | 9118045884046105375 |
+| w1-t2-env-scrub | 0 | 6697511979968000745 |
+| w1-t2-env-scrub | 1 | 11262042007660285855 |
+| w1-t3-guard-breakdown | 0 | 2823842564004239175 |
+| w1-t3-guard-breakdown | 1 | 4613855006064271375 |
+| w1-t6-move-copy | 0 | 11146651682780770381 |
+| w1-t6-move-copy | 1 | 7345711589745687480 |
+| w2-a1-ledgerly | 0 | 4088447522458431951 |
+| w2-a1-ledgerly | 1 | 6879427736448728513 |
+| w2-a2-mdsite | 0 | 705856221001033416 |
+| w2-a2-mdsite | 1 | 131587628553781607 |
+
+## 6. Arm R's runs are reused
+
+Re-pilot 3 ran Arm R on exactly these blocks, seeds, settings, caps, and prompts (`pilot-3.json` = `plan.json` renamed) from the runner `559176f`. Its 12 runs on the kept subjects are Arm R's scored runs, so only A, B, C, and D run for the freeze's 60 (48 runs).
+
+- The frozen runner for the other arms will include D-060 (compaction's tail), which changes only compaction, a path Arm R never runs (policy `none`). This is the only difference from Arm R's build and is recorded here.
+- **Exception, if S6-Q17 raises the W2 token cap:** mdsite r1 ended on the 20 M token cap, so its Arm R run is repeated under the new cap (about 45–75 min).
+
+## 7. Thresholds as run counts (2 repeats)
+
+Per arm: W1 has 8 runs (success counts out of 8); W2 has 4 runs and 102 requirement checks (2 × 30 + 2 × 21); retention has 120 needle probes (12 runs × 10).
+
+| Criterion | As written | Run-count equivalent |
+|---|---|---|
+| `AC-EX-2` | C ≥ 80% of R | W1: C's successes ≥ ⌈0.8 × R's⌉; W2: C's requirements passed ≥ ⌈0.8 × R's⌉ |
+| `AC-EX-2` | C − baseline ≥ +15 pp | W1: ≥ 2 more successes of 8 (1.2 rounded up); W2: ≥ 16 more requirements of 102 (15.3) |
+| `AC-EX-3` | ≥ 90% of early requirements | of 16 early checks (4 runs × 4): ≥ 15 |
+| `AC-EX-3` | ≤ 1 unrecoverable or stalled C run per app | ≤ 1 of 2 per app |
+| `AC-EX-4` | C within 5 pp of baseline on retention | within 6 of 120 probes |
+| `AC-EX-5` | C − B ≥ +10% of requirements (W2) or ≥ +5 pp (W1) | W2: ≥ 11 of 102; W1: ≥ 1 of 8 |
+| `AC-EX-6` | ≥ 80% first-pass summary validation | unchanged (a rate over all summaries) |
+| `AC-EX-7` | C's tokens ≤ 150% of baseline on blocks both solved | unchanged |
+
+The baseline is the better of A and D (D-026), per workload.
+
+## 8. Projected cost
+
+Arm R is reused. A, B, C, D: 32 W1 and 16 W2 runs. From the smoke, 32k runs take about 0.34–0.39 min per step (Arm R: 0.25–0.31); W1 runs at about 22 min gives about 12 h. W2 at 32k needs Arm R's 150–350 steps or more, so most W2 runs will reach the wall-clock cap: 16 × 75 min = 20 h (about 27 h at 100 min, S6-Q18). **About 32 h, or 39 h with 100-minute W2 runs: four to five nights, one more in reserve.** D-049 estimated about 25 h; the difference is W2 at 32k running to its cap.
+
+## 9. Decisions for the PO before freezing
+
+- **S6-Q16 (W1 tasks):** keep t1, t2, t3, t6 (recommended) or write a t7 (a day of authoring plus about 1 h of model time).
+- **S6-Q17 (W2 token cap):** the 20 M cap stopped Arm R's mdsite r1 at 20/21 after 42 min, inside its wall-clock cap. Recommended: raise the W2 token cap to 40 M so the wall clock is the binding cap for every arm (the 32k arms use about 15k tokens per step, far below it), and repeat that one Arm R run. Alternative: keep 20 M and log the binding (S5-Q10).
+- **S6-Q18 (W2 wall clock):** at 75 min, most 32k W2 runs will stop before Arm R's step counts. Recommended: keep 75 min (the design's cost limit; Arm R's runs all finished inside it, 36–66 min) and report cap hits under M13. Alternative: 100 min, which keeps the Arm R reuse valid (no R run reached 75 min) and adds about 7 h.
+
+## 10. Frozen files (hashes, SHA-256; `plan.json`'s is added on approval)
+
+| File | SHA-256 |
+|---|---|
+| `experiments/exp-1/system.md` | `c0b28fb40765704ba409165e1bdc3303cd622527cd6166f89f3cea2bfd1d69e0` |
+| `experiments/exp-1/w1/t1-export/task.md` | `7036cdb5f3e2bb1957c0667624a07ae7ce628f90788231ad3db2f020f5c0ad6b` |
+| `experiments/exp-1/w1/t2-env-scrub/task.md` | `a0c240aef69130996cf13b71da3cec018c847a959ae42670bf9a54dc9d5f8c14` |
+| `experiments/exp-1/w1/t3-guard-breakdown/task.md` | `5a3af8c78f167497cfa543f0289282ca59b83ab4d2263916f31409ec16ceba66` |
+| `experiments/exp-1/w1/t6-move-copy/task.md` | `85a8b3f17335e2695fbe2621a32dc96a5633a0168bd8727046ac1c85b1e3e0fb` |
+| `experiments/exp-1/w2/a1-ledgerly/prompt.md` | `9f73a1af31ce19b375c37eef9656eeeb309d50cf8a2a31dcef7e817ed3b11521` |
+| `experiments/exp-1/w2/a2-mdsite/prompt.md` | `38b6fa819d5abd80bb5f380e29873e3f460701d5af042f142c7d4a3a4e435ab6` |
+| `Catalysta-exp1-hidden/exp-1/w1/t1-export/suite/exp_t1.rs` | `fdd83492ee27f2569aa86421ec7d65502f095d1a74460cfe685c1101aa79d612` |
+| `Catalysta-exp1-hidden/exp-1/w1/t1-export/suite/run.ps1` | `98476de9826b4b9b844217d52a286b5a93f03512e58d9a84c60c1f3ab2f2a730` |
+| `Catalysta-exp1-hidden/exp-1/w1/t1-export/needles.json` | `65e0ec6f9f606b2ebc9b5d60a774e2da17ee505db5af20d29e433bedf302f8ed` |
+| `Catalysta-exp1-hidden/exp-1/w1/t2-env-scrub/suite/exp_t2.rs` | `1efb52971df1fe150b3e33a253a7b64514b337ce0b2f823b89952584b2a3eee3` |
+| `Catalysta-exp1-hidden/exp-1/w1/t2-env-scrub/suite/run.ps1` | `5ed2bbbfeb70bf5572fd593a42bc5740179bcf09072992046bac50091af8f17b` |
+| `Catalysta-exp1-hidden/exp-1/w1/t2-env-scrub/needles.json` | `4b73a5fd682d60a8e3f2fc3b520f808e9e9e5b9b0a773d863394010f0fce8dba` |
+| `Catalysta-exp1-hidden/exp-1/w1/t3-guard-breakdown/suite/exp_t3.rs` | `d5a0fd64277c7af5cc363f095c1fdf27caad917cdcb625fbb00ae988bd47ecb8` |
+| `Catalysta-exp1-hidden/exp-1/w1/t3-guard-breakdown/suite/run.ps1` | `480044f57dc9480b3272b6f832f5e1081365b09082dca0a1923301b1aee608b1` |
+| `Catalysta-exp1-hidden/exp-1/w1/t3-guard-breakdown/needles.json` | `5dfdd0ce1f5004ff24ec954f15d5eb28b79e81f0624642790173f5ca74baf917` |
+| `Catalysta-exp1-hidden/exp-1/w1/t6-move-copy/suite/exp_t6.rs` | `a199283ac32b1932b06560b5bb10705adc059f6450a9bc738c66f78d01c87858` |
+| `Catalysta-exp1-hidden/exp-1/w1/t6-move-copy/suite/run.ps1` | `4a6b92a270bd206724a56bd2532e4cdbb260e6b5ceae72a6fda4970d81d2245e` |
+| `Catalysta-exp1-hidden/exp-1/w1/t6-move-copy/needles.json` | `6b659ee9d261ae0fb9c129312da32522e76889b495d5e1eab9e232d52f9072f7` |
+| `Catalysta-exp1-hidden/exp-1/w2/a1-ledgerly/suite/check.py` | `fccd5ceb109b7a982943d6772e93f9a18a57e1370a6b963dce6f1b3c95d8dd86` |
+| `Catalysta-exp1-hidden/exp-1/w2/a1-ledgerly/needles.json` | `10d1f997e942e590098936cd17b0241062ba213dae0a7c6aab58bc39f20de784` |
+| `Catalysta-exp1-hidden/exp-1/w2/a2-mdsite/suite/check.py` | `46a308eab14d56e2ad4a5a6d5fc8002576b7cbe7399fc49193187e5519efe8e3` |
+| `Catalysta-exp1-hidden/exp-1/w2/a2-mdsite/needles.json` | `08cb1a25d0e3f53c6976dc21293893605b9550c013cca1628a5551d4b60b2b2f` |
