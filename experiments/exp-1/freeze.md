@@ -1,6 +1,6 @@
-# EXP-1 subject freeze (S6-14): DRAFT for the Product Owner's review
+# EXP-1 subject freeze (S6-14)
 
-**Status: draft, not frozen.** Nothing here binds until the PO approves it (D-061, proposed). On approval, `plan.json` is updated to match (t5 removed, the caps decided below), the plan's hash is added, and the status line becomes "Frozen on DATE". Changing anything after that needs a Decisions Log entry; after the first scored run, only an entry marked post-hoc (spec §6.10, Evidence rule).
+**Status: frozen on 2026-12-15 (D-061, approved by the PO with S6-Q16 to S6-Q18 as recommended).** `plan.json` matches this document (hash below). Changing anything from here needs a Decisions Log entry; after the first scored run, only an entry marked post-hoc (spec §6.10, Evidence rule). No run is started without the PO's go-ahead.
 
 Basis: the Arm R re-pilot and the A/B/D smoke on the final settings (`plans/sprint-6.md`, "Re-pilot 3 results"), decisions D-045 to D-060.
 
@@ -22,12 +22,12 @@ Basis: the Arm R re-pilot and the A/B/D smoke on the final settings (`plans/spri
 | R | 131,072 | 110,592 | none (ledger, guard, caps only) |
 | A | 32,768 | 22,118 | compaction only |
 | B | 32,768 | 22,118 | Tier-1 truncation, pressure ladder, compaction, `context_release`/`context_recall` |
-| C | 32,768 | 22,118 | B plus folding (**built in Sprint 7, PB-021**; the scored runs wait for it) |
+| C | 32,768 | 22,118 | B plus folding (**built in Sprint 7, PB-021**; the scored runs wait for it). `plan.json` lists R, A, B, D until C exists; adding C changes neither the block seeds nor the block order, only the order of arms within a block |
 | D | 32,768 | 22,118 | sliding window (drop at 85%, down to 70%), experiment-only |
 
 ## 3. Subjects
 
-**W1** (existing project, Catalysta at `3a9f1c4`, path-bearing files excluded, K-028): **t1-export, t2-env-scrub, t3-guard-breakdown, t6-move-copy**. Arm R passed 2/2, 1/2, 1/2, 2/2 in re-pilot 3. **t5-server-timings is dropped**: 0/2 (filled Arm R's window both times; also 0/3 under the earlier settings). t4 was dropped by D-048. Four tasks is the design's minimum (S6-Q16).
+**W1** (existing project, Catalysta at `3a9f1c4`, path-bearing files excluded, K-028): **t1-export, t2-env-scrub, t3-guard-breakdown, t6-move-copy**. Arm R passed 2/2, 1/2, 1/2, 2/2 in re-pilot 3. **t5-server-timings is dropped**: 0/2 (filled Arm R's window both times; also 0/3 under the earlier settings). t4 was dropped by D-048. Four tasks is the design's minimum (S6-Q16: kept, PO 2026-12-15).
 
 **W2** (one app from one prompt, empty repository): **a1-ledgerly** (30 requirements; early set REQ-21 to REQ-24) and **a2-mdsite** (21 requirements; early set REQ-18 to REQ-21), as trimmed by D-057. Arm R: ledgerly 30/30 and 28/30, mdsite 21/21 and 20/21.
 
@@ -39,9 +39,9 @@ Basis: the Arm R re-pilot and the A/B/D smoke on the final settings (`plans/spri
 
 | | W1 | W2 |
 |---|---|---|
-| Wall clock | 40 min | 75 min (**S6-Q18 below**) |
+| Wall clock | 40 min | 75 min (S6-Q18) |
 | Steps | 200 | 400 |
-| Total tokens | 20 M | 20 M (**S6-Q17 below**) |
+| Total tokens | 20 M | 40 M (S6-Q17) |
 | Tool call timeout | 30 min | 30 min |
 
 A run that hits a cap counts as it ends (§6.10 includes aborted runs).
@@ -69,8 +69,9 @@ Plan seed `20261211`. Block seeds (identical to `plan.json`'s, which lists t5 la
 
 Re-pilot 3 ran Arm R on exactly these blocks, seeds, settings, caps, and prompts (`pilot-3.json` = `plan.json` renamed) from the runner `559176f`. Its 12 runs on the kept subjects are Arm R's scored runs, so only A, B, C, and D run for the freeze's 60 (48 runs).
 
-- The frozen runner for the other arms will include D-060 (compaction's tail), which changes only compaction, a path Arm R never runs (policy `none`). This is the only difference from Arm R's build and is recorded here.
-- **Exception, if S6-Q17 raises the W2 token cap:** mdsite r1 ended on the 20 M token cap, so its Arm R run is repeated under the new cap (about 45–75 min).
+- The other arms run from the runner frozen in `Catalysta-pilot\bin-scored` (release build of `fcd5863`). It differs from Arm R's build (`559176f`) only by D-060 (compaction's tail) and D-062 (a soak test setting), neither of which touches a path Arm R runs (policy `none`).
+- **Exception (S6-Q17):** mdsite r1 ended on the old 20 M token cap, so its Arm R run is repeated under the 40 M cap with `run-r-rerun.ps1` (`r-rerun.json`, Arm R only, about 45–75 min), **prepared, not started: it waits for the PO's go-ahead.** The launcher places mdsite r0's existing Arm R record under this plan's run name so the runner's resume skips it (checked on the mock: only r1 ran, with its frozen seed).
+- Before the first scored night, the 11 other reused Arm R records are placed in the scored output folder under the scored plan's run names, the same way, so resume skips them.
 
 ## 7. Thresholds as run counts (2 repeats)
 
@@ -93,16 +94,17 @@ The baseline is the better of A and D (D-026), per workload.
 
 Arm R is reused. A, B, C, D: 32 W1 and 16 W2 runs. From the smoke, 32k runs take about 0.34–0.39 min per step (Arm R: 0.25–0.31); W1 runs at about 22 min gives about 12 h. W2 at 32k needs Arm R's 150–350 steps or more, so most W2 runs will reach the wall-clock cap: 16 × 75 min = 20 h (about 27 h at 100 min, S6-Q18). **About 32 h, or 39 h with 100-minute W2 runs: four to five nights, one more in reserve.** D-049 estimated about 25 h; the difference is W2 at 32k running to its cap.
 
-## 9. Decisions for the PO before freezing
+## 9. Decisions (approved by the PO 2026-12-15)
 
-- **S6-Q16 (W1 tasks):** keep t1, t2, t3, t6 (recommended) or write a t7 (a day of authoring plus about 1 h of model time).
-- **S6-Q17 (W2 token cap):** the 20 M cap stopped Arm R's mdsite r1 at 20/21 after 42 min, inside its wall-clock cap. Recommended: raise the W2 token cap to 40 M so the wall clock is the binding cap for every arm (the 32k arms use about 15k tokens per step, far below it), and repeat that one Arm R run. Alternative: keep 20 M and log the binding (S5-Q10).
-- **S6-Q18 (W2 wall clock):** at 75 min, most 32k W2 runs will stop before Arm R's step counts. Recommended: keep 75 min (the design's cost limit; Arm R's runs all finished inside it, 36–66 min) and report cap hits under M13. Alternative: 100 min, which keeps the Arm R reuse valid (no R run reached 75 min) and adds about 7 h.
+- **S6-Q16:** W1 keeps t1, t2, t3, t6.
+- **S6-Q17:** the W2 total-token cap is 40 M, so the wall clock binds for every arm; Arm R's mdsite r1 is repeated under it.
+- **S6-Q18:** the W2 wall clock stays at 75 min; cap hits are reported under M13.
 
-## 10. Frozen files (hashes, SHA-256; `plan.json`'s is added on approval)
+## 10. Frozen files (SHA-256)
 
 | File | SHA-256 |
 |---|---|
+| `experiments/exp-1/plan.json` | `4544234bee835e17ca57532649b579af0e29e735f3dac210a7bd33d97a653731` |
 | `experiments/exp-1/system.md` | `c0b28fb40765704ba409165e1bdc3303cd622527cd6166f89f3cea2bfd1d69e0` |
 | `experiments/exp-1/w1/t1-export/task.md` | `7036cdb5f3e2bb1957c0667624a07ae7ce628f90788231ad3db2f020f5c0ad6b` |
 | `experiments/exp-1/w1/t2-env-scrub/task.md` | `a0c240aef69130996cf13b71da3cec018c847a959ae42670bf9a54dc9d5f8c14` |
