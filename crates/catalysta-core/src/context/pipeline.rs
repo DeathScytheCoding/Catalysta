@@ -1162,13 +1162,35 @@ fn compact_now(
 ) -> Result<Option<CompactionReport>, TurnError> {
     let deps = ctx.deps;
     let current = view::compute(items, operations);
-    let replaced = compaction::select(items, &current, settings.keep_steps);
+    let cap = (u64::from(ctx.budget.input_budget) * u64::from(settings.summary_cap_percent) / 100)
+        .max(64) as u32;
+    // Keep the configured number of recent steps whole, or fewer when those
+    // alone would not fit next to a summary at its cap: a fixed tail refused
+    // once one large step filled a small window (D-060). The newest step is
+    // always kept. When no tail fits even then, summarize with the newest
+    // step alone and let the real summary's size decide below.
+    let mut keep = settings.keep_steps.max(1);
+    let replaced = loop {
+        let replaced = compaction::select(items, &current, keep);
+        if keep == 1
+            || replaced.is_empty()
+            || trial_fits(ctx, items, operations, &replaced, "", cap)
+        {
+            break replaced;
+        }
+        keep -= 1;
+    };
+    if keep < settings.keep_steps {
+        tracing::info!(
+            kept_steps = keep,
+            configured = settings.keep_steps,
+            "compaction keeps fewer recent steps so the request can fit"
+        );
+    }
     if replaced.is_empty() {
         return Ok(None);
     }
     let modified = compaction::modified_files(items, &replaced);
-    let cap = (u64::from(ctx.budget.input_budget) * u64::from(settings.summary_cap_percent) / 100)
-        .max(64) as u32;
 
     // The summarizer request is fresh and minimal, and the guard applies to
     // it too (`CX-13`): shrink each item until the transcript fits.
@@ -1287,42 +1309,14 @@ fn compact_now(
     );
 
     // Commit only a compaction that makes the request fit (`CX-7`, `CX-11`).
-    let mut trial_items = items.to_vec();
-    trial_items.push(LedgerItem {
-        id: new_id("itm"),
-        seq: items.last().map_or(1, |i| i.seq + 1),
-        conversation_id: ctx.conversation_id.to_string(),
-        run_id: ctx.run_id.to_string(),
-        turn: ctx.turn,
-        kind: ItemKind::Summary,
-        content: summary.content.clone(),
-        token_estimate: summary.token_estimate,
-        provenance: summary.provenance,
-        refs: replaced.clone(),
-        branch_id: None,
-        content_hash: super::content_hash(ItemKind::Summary, &summary.content),
-        created_at: 0,
-    });
-    let mut trial_ops = operations.to_vec();
-    trial_ops.push(ContextOperation {
-        id: new_id("op"),
-        seq: operations.last().map_or(1, |o| o.seq + 1),
-        conversation_id: ctx.conversation_id.to_string(),
-        kind: OperationKind::Compact,
-        item_ids: replaced.clone(),
-        reason: String::new(),
-        decided_by: compaction::DECIDER.into(),
-        created_at: 0,
-    });
-    let fits = preflight(
-        &trial_items,
-        &trial_ops,
-        ctx.new_tokens,
-        ctx.calibration,
-        ctx.margin,
-        ctx.budget,
-    )
-    .is_ok();
+    let fits = trial_fits(
+        ctx,
+        items,
+        operations,
+        &replaced,
+        &summary.content,
+        summary.token_estimate,
+    );
 
     // The summarizer's usage is recorded whatever happens next (M3).
     if report.attempts > 0 {
@@ -1358,6 +1352,54 @@ fn compact_now(
         report: report.clone(),
     });
     Ok(Some(report))
+}
+
+/// Whether the request would fit with `replaced` compacted into a summary of
+/// `summary_tokens` tokens (`summary_content` only feeds its hash).
+fn trial_fits(
+    ctx: &CompactionContext<'_, '_>,
+    items: &[LedgerItem],
+    operations: &[ContextOperation],
+    replaced: &[String],
+    summary_content: &str,
+    summary_tokens: u32,
+) -> bool {
+    let mut trial_items = items.to_vec();
+    trial_items.push(LedgerItem {
+        id: new_id("itm"),
+        seq: items.last().map_or(1, |i| i.seq + 1),
+        conversation_id: ctx.conversation_id.to_string(),
+        run_id: ctx.run_id.to_string(),
+        turn: ctx.turn,
+        kind: ItemKind::Summary,
+        content: summary_content.to_string(),
+        token_estimate: summary_tokens,
+        provenance: super::Provenance::Untrusted,
+        refs: replaced.to_vec(),
+        branch_id: None,
+        content_hash: super::content_hash(ItemKind::Summary, summary_content),
+        created_at: 0,
+    });
+    let mut trial_ops = operations.to_vec();
+    trial_ops.push(ContextOperation {
+        id: new_id("op"),
+        seq: operations.last().map_or(1, |o| o.seq + 1),
+        conversation_id: ctx.conversation_id.to_string(),
+        kind: OperationKind::Compact,
+        item_ids: replaced.to_vec(),
+        reason: String::new(),
+        decided_by: compaction::DECIDER.into(),
+        created_at: 0,
+    });
+    preflight(
+        &trial_items,
+        &trial_ops,
+        ctx.new_tokens,
+        ctx.calibration,
+        ctx.margin,
+        ctx.budget,
+    )
+    .is_ok()
 }
 
 /// Raw token estimate of a message, for callers that check before enqueuing.
@@ -2061,6 +2103,83 @@ mod tests {
             .any(|e| matches!(e, TurnEvent::Compacted { .. })));
         // Only the summarizer request went out; the over-limit one never did.
         assert_eq!(provider.sent.lock().unwrap().len(), 1);
+        assert_hashes_kept(&ledger, &conv);
+    }
+
+    /// A window where the whole history does not fit, keeping the last four
+    /// steps next to a summary at its cap does not fit either, but keeping
+    /// only the newest step does.
+    fn tight_tail_window() -> u32 {
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let items = ledger.items(&conv).unwrap();
+        let current = view::compute(&items, &[]);
+        let new_tokens = estimate::item_tokens("ok");
+        let calibration = Calibration::default();
+        let trial = |keep: u32, budget: &Budget| {
+            let replaced = compaction::select(&items, &current, keep);
+            let mut trial = items.clone();
+            let mut summary = trial[0].clone();
+            summary.id = "itm_summary".into();
+            summary.kind = ItemKind::Summary;
+            summary.token_estimate = budget.input_budget * 15 / 100;
+            summary.refs = replaced.clone();
+            trial.push(summary);
+            let compact = super::super::ContextOperation {
+                id: "op".into(),
+                seq: 1,
+                conversation_id: conv.clone(),
+                kind: OperationKind::Compact,
+                item_ids: replaced,
+                reason: String::new(),
+                decided_by: String::new(),
+                created_at: 0,
+            };
+            preflight(
+                &trial,
+                std::slice::from_ref(&compact),
+                new_tokens,
+                &calibration,
+                0,
+                budget,
+            )
+            .is_ok()
+        };
+        for window in (1_000..40_000).step_by(100) {
+            let budget = profile_budget(&profile(Some(window))).unwrap();
+            let full = preflight(&items, &[], new_tokens, &calibration, 0, &budget).is_ok();
+            if !full && !trial(4, &budget) && trial(1, &budget) {
+                return window;
+            }
+        }
+        panic!("no window separates a four-step tail from a one-step tail");
+    }
+
+    #[test]
+    fn compaction_keeps_fewer_steps_when_the_tail_alone_does_not_fit() {
+        // D-060: re-pilot 3's Arm A refused at step 76 because the fixed
+        // four-step tail no longer fit beside a summary in a 32k window.
+        let window = tight_tail_window();
+        let provider = Sequence::new(vec![Ok(&valid_digest()), Ok("done")]);
+        let (ledger, conv, result, _) = compaction_step(&provider, window, "ok");
+        let outcome = result.expect("compacted with a shorter tail, then sent");
+        assert!(outcome.compaction.is_some());
+        let items = ledger.items(&conv).unwrap();
+        let compact = ledger
+            .operations(&conv)
+            .unwrap()
+            .into_iter()
+            .find(|o| o.kind == OperationKind::Compact)
+            .unwrap();
+        // Step 7's result is older than the newest step, so it was compacted
+        // too; a four-step tail would have kept it.
+        let step7 = items
+            .iter()
+            .find(|i| {
+                i.kind == ItemKind::ToolResult && i.refs.first().map(String::as_str) == Some("c7")
+            })
+            .unwrap();
+        assert!(compact.item_ids.contains(&step7.id), "{compact:?}");
         assert_hashes_kept(&ledger, &conv);
     }
 
