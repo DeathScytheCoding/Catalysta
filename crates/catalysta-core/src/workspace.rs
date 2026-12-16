@@ -383,9 +383,12 @@ mod tests {
         root.write("a long directory name/file.txt", "x");
         std::fs::create_dir_all(out.path().join("another long name")).unwrap();
         let short = |p: &Path| -> Option<String> {
+            // `raw_arg`: `arg` would escape the inner quotes as `\"`, which
+            // cmd does not understand, so the path never resolved and the
+            // test always reported 8.3 names as disabled (K-025).
+            use std::os::windows::process::CommandExt;
             let output = std::process::Command::new("cmd")
-                .arg("/C")
-                .arg(format!("for %I in (\"{}\") do @echo %~sI", p.display()))
+                .raw_arg(format!("/C for %I in (\"{}\") do @echo %~sI", p.display()))
                 .output()
                 .ok()?;
             let text = String::from_utf8_lossy(&output.stdout).trim().to_string();

@@ -56,15 +56,13 @@ jobs:
       # Hosted runners run as administrator, so symlinks can be created; 8.3
       # names are switched on for the temp volume (new files only), and the
       # flag makes the two confinement tests fail rather than skip (K-025).
-      # The volume setting only applies when the system-wide setting allows
-      # per-volume control, so set both, then print the state (K-025).
+      # System-wide (registry value 0: every volume), then print the temp
+      # volume's state for the log (K-025).
       - name: Enable 8.3 names on the temp volume
         shell: pwsh
         run: |
-          $drive = Split-Path -Qualifier $env:TEMP
           fsutil 8dot3name set 0
-          fsutil 8dot3name set $drive 0
-          fsutil 8dot3name query $drive
+          fsutil 8dot3name query (Split-Path -Qualifier $env:TEMP)
 
       - name: Run tests
         run: cargo test --workspace
