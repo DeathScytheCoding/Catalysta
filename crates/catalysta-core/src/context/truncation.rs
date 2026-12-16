@@ -728,6 +728,7 @@ mod tests {
             item_ids: vec![read.id.clone()],
             reason: "r".into(),
             decided_by: "t".into(),
+            branch_id: None,
             created_at: 0,
         };
         assert!(s
@@ -808,6 +809,7 @@ mod tests {
             item_ids: vec![big.id.clone()],
             reason: "r".into(),
             decided_by: "t".into(),
+            branch_id: None,
             created_at: 0,
         };
         let again = s.plan(&TruncationSettings::default(), &[truncate]);

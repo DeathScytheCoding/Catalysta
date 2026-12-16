@@ -296,6 +296,43 @@ mod tests {
     }
 
     #[test]
+    fn recall_returns_an_item_of_a_folded_branch() {
+        use crate::context::branch;
+        let text = "fn main() {}\n".repeat(5);
+        let (ledger, conv, id) = ledger_with(ItemKind::ToolResult, &text);
+        let (_, open) = branch::open("look", None, vec![id.clone()], "t").unwrap();
+        ledger.append_operations(&conv, &[open]).unwrap();
+        let b = branch::branches(&ledger.operations(&conv).unwrap()).remove(0);
+        let close =
+            branch::close(&b, branch::Outcome::Resolved, vec![id.clone()], "", "t").unwrap();
+        ledger.append_operations(&conv, &[close]).unwrap();
+        let b = branch::branches(&ledger.operations(&conv).unwrap()).remove(0);
+        let mut summary = NewItem::new(&conv, "r2", 1, ItemKind::Summary, "[Branch summary]");
+        summary.refs = vec![id.clone()];
+        ledger
+            .append_compaction(
+                summary,
+                branch::fold(&b, vec![id.clone()], "r", "t").unwrap(),
+            )
+            .unwrap();
+        let view = crate::context::view::compute(
+            &ledger.items(&conv).unwrap(),
+            &ledger.operations(&conv).unwrap(),
+        );
+        assert!(view
+            .iter()
+            .any(|v| v.item.id == id && v.state == ItemState::Folded));
+        let r = recall(
+            &ledger,
+            &MemoryLedgerStore::default(),
+            &conv,
+            &json!({"handle": handle_for(&id)}),
+        );
+        assert_eq!(r.error_kind, None, "{}", r.content);
+        assert!(r.content.contains("fn main() {}"), "{}", r.content);
+    }
+
+    #[test]
     fn recall_reads_capped_outputs_and_refuses_unknown_handles() {
         let (ledger, conv, _) = ledger_with(ItemKind::ToolResult, "x");
         let blobs = MemoryLedgerStore::default();

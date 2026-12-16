@@ -1029,6 +1029,7 @@ fn relieve(
                     item_ids: ids.clone(),
                     reason: String::new(),
                     decided_by: SLIDING_WINDOW_DECIDER.into(),
+                    branch_id: None,
                     created_at: 0,
                 });
                 let fits = matches!(
@@ -1409,6 +1410,7 @@ fn trial_fits(
         item_ids: replaced.to_vec(),
         reason: String::new(),
         decided_by: compaction::DECIDER.into(),
+        branch_id: None,
         created_at: 0,
     });
     preflight(
@@ -1662,6 +1664,7 @@ mod tests {
             item_ids: vec![read.id.clone()],
             reason: "r".into(),
             decided_by: "t".into(),
+            branch_id: None,
             created_at: 0,
         };
         let calibration = Calibration::default();
@@ -1932,6 +1935,7 @@ mod tests {
                 item_ids: replaced.clone(),
                 reason: String::new(),
                 decided_by: String::new(),
+                branch_id: None,
                 created_at: 0,
             };
             let full = preflight(&items, &[], new_tokens, &calibration, 0, &budget);
@@ -2153,6 +2157,7 @@ mod tests {
                 item_ids: replaced,
                 reason: String::new(),
                 decided_by: String::new(),
+                branch_id: None,
                 created_at: 0,
             };
             preflight(

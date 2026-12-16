@@ -679,7 +679,9 @@ fn reads_elided_path(
     crate::context::view::compute(&items, &ops).iter().any(|v| {
         matches!(
             v.state,
-            crate::context::view::ItemState::Truncated | crate::context::view::ItemState::Compacted
+            crate::context::view::ItemState::Truncated
+                | crate::context::view::ItemState::Compacted
+                | crate::context::view::ItemState::Folded
         ) && v.item.kind == ItemKind::ToolResult
             && v.item
                 .refs

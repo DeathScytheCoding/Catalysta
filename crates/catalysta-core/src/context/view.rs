@@ -33,7 +33,7 @@ use crate::conversation::Message;
 /// Argument strings longer than this are elided in a truncated tool call.
 pub const ELIDED_ARGUMENT_CHARS: usize = 200;
 
-/// An item's state in the view (`CX-2`). Folded arrives with PB-021.
+/// An item's state in the view (`CX-2`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemState {
@@ -46,6 +46,8 @@ pub enum ItemState {
     Compacted,
     /// Command output sent as exit code, error lines, and tail (`CX-5` (g)).
     Reduced,
+    /// Part of a folded branch, replaced by the branch's summary item (`CX-4`).
+    Folded,
 }
 
 /// A ledger item with its view state.
@@ -108,6 +110,8 @@ pub fn pinned_head(content: &str) -> &str {
 
 fn next_state(kind: OperationKind, item: &LedgerItem, state: ItemState) -> ItemState {
     match (kind, state) {
+        // Opening or closing a branch changes no item's state (`CX-3`).
+        (OperationKind::BranchOpen | OperationKind::BranchClose, state) => state,
         // A large user message's attachment may be truncated; its head stays
         // pinned (`CX-9`). Restoring makes the whole message pinned again.
         (OperationKind::Truncate, ItemState::Pinned) if has_attachment(item) => {
@@ -139,6 +143,10 @@ fn next_state(kind: OperationKind, item: &LedgerItem, state: ItemState) -> ItemS
             ItemState::Compacted
         }
         (OperationKind::Compact, state) => state,
+        (OperationKind::Fold, ItemState::Live | ItemState::Truncated | ItemState::Reduced) => {
+            ItemState::Folded
+        }
+        (OperationKind::Fold, state) => state,
     }
 }
 
@@ -463,6 +471,7 @@ mod tests {
             item_ids: ids.iter().map(|i| i.id.clone()).collect(),
             reason: "test".into(),
             decided_by: "test".into(),
+            branch_id: None,
             created_at: 0,
         }
     }
@@ -671,6 +680,9 @@ mod tests {
             OperationKind::Restore,
             OperationKind::Compact,
             OperationKind::Reduce,
+            OperationKind::BranchOpen,
+            OperationKind::BranchClose,
+            OperationKind::Fold,
         ];
         for seed in 0..300u64 {
             let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
@@ -829,6 +841,68 @@ mod tests {
         let messages = to_messages(&sent);
         assert_eq!(messages[2], Message::user("[Summary] did steps 1-2"));
         assert_paired(&messages);
+    }
+
+    #[test]
+    fn a_folded_branch_is_replaced_by_its_summary_and_its_items_stay_recallable() {
+        let mut items = agent_session(3);
+        // Fold the second step (items 6..10); the first and last stay live.
+        let folded: Vec<String> = items[6..10].iter().map(|i| i.id.clone()).collect();
+        let mut summary = tool_item("r9", ItemKind::Summary, "[Branch summary] step 2", &[]);
+        summary.refs = folded.clone();
+        items.push(summary);
+        let folded_items: Vec<&LedgerItem> = items[6..10].iter().collect();
+        let hashes: Vec<String> = items.iter().map(|i| i.content_hash.clone()).collect();
+        let view = compute(
+            &items,
+            &[
+                op(OperationKind::BranchOpen, &folded_items[..1]),
+                op(OperationKind::BranchClose, &folded_items),
+                op(OperationKind::Fold, &folded_items),
+            ],
+        );
+        assert!(view
+            .iter()
+            .filter(|v| folded.contains(&v.item.id))
+            .all(|v| v.state == ItemState::Folded));
+        let sent = sent_items(&view);
+        assert!(sent.iter().all(|s| !folded.contains(&s.id)));
+        let kinds: Vec<ItemKind> = sent.iter().map(|s| s.kind).collect();
+        // system, user, step 1 (assistant, call, two results), summary, step 3.
+        assert_eq!(kinds[6], ItemKind::Summary);
+        assert_eq!(kinds[7], ItemKind::AssistantMessage);
+        assert_paired(&to_messages(&sent));
+        // The ledger is untouched: every folded item is still there to recall.
+        assert_eq!(
+            hashes,
+            items
+                .iter()
+                .map(|i| i.content_hash.clone())
+                .collect::<Vec<_>>()
+        );
+        // Opening and closing alone change nothing.
+        let opened = compute(
+            &items[..12],
+            &[op(OperationKind::BranchClose, &folded_items)],
+        );
+        assert!(opened.iter().all(|v| v.state != ItemState::Folded));
+    }
+
+    #[test]
+    fn a_fold_never_touches_pinned_or_dropped_items() {
+        let items = agent_session(2);
+        let every: Vec<&LedgerItem> = items.iter().collect();
+        let view = compute(
+            &items,
+            &[
+                op(OperationKind::Drop, &every[2..3]),
+                op(OperationKind::Fold, &every),
+            ],
+        );
+        assert_eq!(view[0].state, ItemState::Pinned);
+        assert_eq!(view[1].state, ItemState::Pinned);
+        assert_eq!(view[2].state, ItemState::Dropped);
+        assert!(view[3..].iter().all(|e| e.state == ItemState::Folded));
     }
 
     #[test]
