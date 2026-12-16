@@ -663,7 +663,7 @@ pub fn run_step_in_slot(
     )?;
     operations = relieved_ops;
     guarded = relieved;
-    let (raw_estimate, estimate) = guarded.map_err(|refusal| {
+    let (mut raw_estimate, mut estimate) = guarded.map_err(|refusal| {
         tracing::info!(
             estimate = refusal.estimate,
             input_budget = refusal.input_budget,
@@ -748,12 +748,22 @@ pub fn run_step_in_slot(
                 let limit = overflow_limit(&message);
                 let target = overflow_target(limit, &budget, estimate);
                 let operations_now = deps.ledger.operations(conversation_id).map_err(storage)?;
-                let check = preflight(&items, &operations_now, 0, &calibration, margin, &target);
+                // The step's input items are already in the ledger; the tool
+                // definitions are not, and they are sent again.
+                let tools_cost = estimate::tools_tokens(tools);
+                let check = preflight(
+                    &items,
+                    &operations_now,
+                    tools_cost,
+                    &calibration,
+                    margin,
+                    &target,
+                );
                 let (_, relieved_ops, relieved, report) = relieve(
                     &relief,
                     items.clone(),
                     operations_now,
-                    0,
+                    tools_cost,
                     &target,
                     check,
                     true,
@@ -763,9 +773,17 @@ pub fn run_step_in_slot(
                 if report.is_some() {
                     compaction_report = report;
                 }
-                if relieved.is_err() {
-                    tracing::warn!("the view could not be shrunk below the server's limit");
-                    return Err(TurnError::Provider(ProviderError::ContextOverflow(message)));
+                // The retry is a new, smaller request: its estimates replace
+                // the rejected one's for calibration and the usage record.
+                match relieved {
+                    Ok((raw, relieved_estimate)) => {
+                        raw_estimate = raw;
+                        estimate = relieved_estimate;
+                    }
+                    Err(_) => {
+                        tracing::warn!("the view could not be shrunk below the server's limit");
+                        return Err(TurnError::Provider(ProviderError::ContextOverflow(message)));
+                    }
                 }
                 on_event(TurnEvent::Warning(TurnWarning::ServerOverflowRetried {
                     limit,
@@ -1170,11 +1188,13 @@ fn compact_now(
     // always kept. When no tail fits even then, summarize with the newest
     // step alone and let the real summary's size decide below.
     let mut keep = settings.keep_steps.max(1);
+    // An empty selection (no step older than the tail) also tries a
+    // shorter tail: a short conversation over budget can still be helped by
+    // summarizing all but its newest step.
     let replaced = loop {
         let replaced = compaction::select(items, &current, keep);
         if keep == 1
-            || replaced.is_empty()
-            || trial_fits(ctx, items, operations, &replaced, "", cap)
+            || (!replaced.is_empty() && trial_fits(ctx, items, operations, &replaced, "", cap))
         {
             break replaced;
         }
@@ -2156,6 +2176,51 @@ mod tests {
     }
 
     #[test]
+    fn a_short_conversation_with_no_step_older_than_the_tail_still_compacts() {
+        // Codex review on PR 8: with keep_steps at least the number of steps,
+        // the first selection is empty; compaction must still try a shorter
+        // tail instead of refusing.
+        let window = tight_tail_window();
+        let provider = Sequence::new(vec![Ok(&valid_digest()), Ok("done")]);
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let queue = RequestQueue::default();
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        // long_history has 8 steps (plus the opening run): keep them all.
+        let settings = CompactionSettings {
+            keep_steps: 12,
+            ..CompactionSettings::default()
+        };
+        let result = run_step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c8".into(),
+                tool: "read_file".into(),
+                text: "ok".into(),
+            }]),
+            StepOptions {
+                compaction: Some(&settings),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |_| {},
+        );
+        let outcome = result.expect("compacted with a shorter tail, then sent");
+        assert!(outcome.compaction.is_some());
+    }
+
+    #[test]
     fn compaction_keeps_fewer_steps_when_the_tail_alone_does_not_fit() {
         // D-060: re-pilot 3's Arm A refused at step 76 because the fixed
         // four-step tail no longer fit beside a summary in a 32k window.
@@ -2234,6 +2299,20 @@ mod tests {
         Result<TurnOutcome, TurnError>,
         Vec<TurnEvent>,
     ) {
+        overflow_step_with_tools(provider, window, compaction_on, &[])
+    }
+
+    fn overflow_step_with_tools(
+        provider: &Sequence,
+        window: u32,
+        compaction_on: bool,
+        tools: &[serde_json::Value],
+    ) -> (
+        MemoryLedgerStore,
+        String,
+        Result<TurnOutcome, TurnError>,
+        Vec<TurnEvent>,
+    ) {
         let ledger = MemoryLedgerStore::default();
         let conv = long_history(&ledger);
         let queue = RequestQueue::default();
@@ -2258,6 +2337,7 @@ mod tests {
                 text: "ok".into(),
             }]),
             StepOptions {
+                tools,
                 compaction: compaction_on.then_some(&settings),
                 ..Default::default()
             },
@@ -2293,6 +2373,27 @@ mod tests {
         )));
         let sent = provider.sent.lock().unwrap();
         assert_eq!(sent.len(), 3, "request, summarizer, retry");
+        // The usage record carries the retried request's estimate, not the
+        // rejected one's (Codex review on PR 8).
+        let rejected = events
+            .iter()
+            .find_map(|e| match e {
+                TurnEvent::ToolResultsRecorded { estimate, .. } => Some(*estimate),
+                _ => None,
+            })
+            .unwrap();
+        let recorded: serde_json::Value = ledger
+            .items(&conv)
+            .unwrap()
+            .into_iter()
+            .filter(|i| i.kind == ItemKind::UsageReport)
+            .map(|i| serde_json::from_str::<serde_json::Value>(&i.content).unwrap())
+            .find(|u| u.get("purpose").is_none())
+            .expect("the main request's usage");
+        assert!(
+            recorded["estimate"].as_u64().unwrap() < u64::from(rejected),
+            "{recorded} vs rejected {rejected}"
+        );
         let size = |m: &[Message]| m.iter().map(|x| x.content.len()).sum::<usize>();
         assert!(
             size(&sent[2]) < size(&sent[0]) / 2,
@@ -2311,6 +2412,41 @@ mod tests {
             .filter(|i| i.kind == ItemKind::ToolResult && i.content == "ok")
             .count();
         assert_eq!(results, 1);
+    }
+
+    #[test]
+    fn the_retry_counts_the_tool_definitions_it_sends_again() {
+        // Tool definitions are sent with the retry but are not ledger items;
+        // here they alone exceed the server's limit, so no retry may be sent
+        // (Codex review on PR 8). Without counting them, relief shrank the
+        // view and sent a retry that could not fit.
+        let limit = compaction_window();
+        let target = profile_budget(&profile(Some(limit))).unwrap().input_budget;
+        let description = "word ".repeat(target as usize);
+        let tools = vec![serde_json::json!({
+            "type": "function",
+            "function": {"name": "big", "description": description, "parameters": {}}
+        })];
+        assert!(estimate::tools_tokens(&tools) > target);
+        let provider = Sequence::new(vec![
+            Err(overflow_error(limit)),
+            Ok(&valid_digest()),
+            Ok("done"),
+        ]);
+        let (_, _, result, _) = overflow_step_with_tools(&provider, limit * 6, true, &tools);
+        assert!(
+            matches!(
+                result,
+                Err(TurnError::Provider(ProviderError::ContextOverflow(_)))
+            ),
+            "{result:?}"
+        );
+        let sent = provider.sent.lock().unwrap();
+        assert!(
+            sent.len() <= 2,
+            "no retry was sent (at most the summarizer ran): {} requests",
+            sent.len()
+        );
     }
 
     #[test]
