@@ -570,9 +570,12 @@ describe('Chat', () => {
     sendChatMock.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
     render(<Chat />);
     await startTurn();
-    // While a reply streams, Enter queues the message (there is no Send button).
-    fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'next one' } });
-    fireEvent.submit(screen.getByLabelText('chat message').closest('form') as HTMLFormElement);
+    // While a reply streams, the box stays editable and Enter queues the
+    // message (there is no Send button; Codex review on PR 8).
+    const box = screen.getByLabelText('chat message');
+    expect(box).toBeEnabled();
+    fireEvent.change(box, { target: { value: 'next one' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
     expect(await screen.findByText('next one')).toBeInTheDocument();
     expect(sendChatMock).toHaveBeenCalledTimes(1);
 

@@ -19,6 +19,8 @@ interface ComposerProps {
  * The message box (Tidewater, D-053). It grows with its text before it scrolls,
  * Enter sends and Shift+Enter adds a line, and Send and Cancel are bare icons
  * in one place: an up arrow when idle, a stop square while a reply streams.
+ * The box stays editable while a reply streams: Enter then queues the message
+ * as a steering message (S3-07), sent after the reply or with "Send now".
  */
 function Composer({
   value,
@@ -64,7 +66,6 @@ function Composer({
         aria-label="chat message"
         value={value}
         placeholder="Type a message. Shift+Enter adds a line."
-        disabled={streaming}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
