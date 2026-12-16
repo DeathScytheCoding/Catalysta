@@ -29,7 +29,7 @@ Basis: the Arm R re-pilot and the A/B/D smoke on the final settings (`plans/spri
 
 **W1** (existing project, Catalysta at `3a9f1c4`, path-bearing files excluded, K-028): **t1-export, t2-env-scrub, t3-guard-breakdown, t6-move-copy**. Arm R passed 2/2, 1/2, 1/2, 2/2 in re-pilot 3. **t5-server-timings is dropped**: 0/2 (filled Arm R's window both times; also 0/3 under the earlier settings). t4 was dropped by D-048. Four tasks is the design's minimum (S6-Q16: kept, PO 2026-12-15).
 
-**W2** (one app from one prompt, empty repository): **a1-ledgerly** (30 requirements; early set REQ-21 to REQ-24) and **a2-mdsite** (21 requirements; early set REQ-18 to REQ-21), as trimmed by D-057. Arm R: ledgerly 30/30 and 28/30, mdsite 21/21 and 20/21.
+**W2** (one app from one prompt, empty repository): **a1-ledgerly** (30 requirements; early set REQ-21 to REQ-24) and **a2-mdsite** (21 requirements; early set REQ-18 to REQ-21), as trimmed by D-057. Arm R: ledgerly 30/30 and 28/30, mdsite 21/21 and 16/21 (r1 as re-run under the 40 M cap; 20/21 when the old 20 M cap stopped it).
 
 ## 4. Design and caps
 
@@ -48,7 +48,7 @@ A run that hits a cap counts as it ends (§6.10 includes aborted runs).
 
 ## 5. Seeds
 
-Plan seed `20261211`. Block seeds (identical to `plan.json`'s, which lists t5 last so dropping it changes no other seed):
+Plan seed `20261211`. Block seeds (identical to `plan.json`'s, which lists t5 last so dropping it changes no other seed). The seed is sent with every request, but PolyStrata does not reproduce a run from it: two Arm R runs of mdsite r1 with the same seed took different paths (one stopped changing files at step 60 and scored 20/21, the other at step 163 and scored 16/21; K-037). Pairing still holds (same commit, prompt, and seed per block); run-to-run noise is larger than fixed seeds suggest.
 
 | Subject | Repeat | Block seed |
 |---|---|---|
@@ -67,10 +67,10 @@ Plan seed `20261211`. Block seeds (identical to `plan.json`'s, which lists t5 la
 
 ## 6. Arm R's runs are reused
 
-Re-pilot 3 ran Arm R on exactly these blocks, seeds, settings, caps, and prompts (`pilot-3.json` = `plan.json` renamed) from the runner `559176f`. Its 12 runs on the kept subjects are Arm R's scored runs, so only A, B, C, and D run for the freeze's 60 (48 runs).
+Re-pilot 3 ran Arm R on exactly these blocks, seeds, settings, caps, and prompts (`pilot-3.json` = `plan.json` renamed) from the runner `559176f`. Eleven of its 12 runs on the kept subjects, plus the mdsite r1 re-run below, are Arm R's scored runs, so only A, B, C, and D run for the freeze's 60 (48 runs).
 
 - The other arms run from the runner frozen in `Catalysta-pilot\bin-scored` (release build of `fcd5863`). It differs from Arm R's build (`559176f`) only by D-060 (compaction's tail) and D-062 (a soak test setting), neither of which touches a path Arm R runs (policy `none`).
-- **Exception (S6-Q17):** mdsite r1 ended on the old 20 M token cap, so its Arm R run is repeated under the 40 M cap with `run-r-rerun.ps1` (`r-rerun.json`, Arm R only, about 45–75 min), **prepared, not started: it waits for the PO's go-ahead.** The launcher places mdsite r0's existing Arm R record under this plan's run name so the runner's resume skips it (checked on the mock: only r1 ran, with its frozen seed).
+- **Exception (S6-Q17):** mdsite r1 had ended on the old 20 M token cap, so its Arm R run was repeated under the 40 M cap with `run-r-rerun.ps1` (`r-rerun.json`, Arm R only, runner `bin-scored`) on 2026-12-15, started by the PO. The launcher placed mdsite r0's existing record under the plan's run name, so only r1 ran (`Catalysta-pilot\out-r-rerun`, run `0011-w2-a2-mdsite-r1-R`). **Result, now Arm R's scored mdsite r1:** 16/21 (REQ-07, 10, 12, 14, 21 failed), stopped by the guard when the window filled at step 378 after 54 min and 24.8 M tokens; no file change in its last 215 steps (stalled, M13); 97 failed calls. The first run had reached 20/21 by step 60 and then also stalled. Arm R's W2 reference is therefore ledgerly 30 + 28 = 58 of 60 and mdsite 21 + 16 = 37 of 42.
 - Before the first scored night, the 11 other reused Arm R records are placed in the scored output folder under the scored plan's run names, the same way, so resume skips them.
 
 ## 7. Thresholds as run counts (2 repeats)
