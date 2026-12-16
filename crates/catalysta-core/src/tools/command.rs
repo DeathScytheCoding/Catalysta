@@ -356,7 +356,9 @@ mod tests {
 
     fn wait_for_pid(dir: &TempDir) -> u32 {
         let path = dir.path().join("pid.txt");
-        for _ in 0..200 {
+        // Up to 30 s: PowerShell can take seconds to start while the rest of
+        // the suite runs in parallel (K-038).
+        for _ in 0..600 {
             if let Ok(text) = std::fs::read_to_string(&path) {
                 if let Ok(pid) = text.trim().parse() {
                     return pid;
@@ -438,7 +440,9 @@ mod tests {
             let handle = s.spawn(|| {
                 run(
                     dir_ref,
-                    json!({"command": SPAWN_AND_WAIT, "timeout_seconds": 3}),
+                    // Long enough for a loaded machine to start PowerShell and
+                    // write the grandchild's PID before the timeout (K-038).
+                    json!({"command": SPAWN_AND_WAIT, "timeout_seconds": 10}),
                 )
             });
             let pid = wait_for_pid(dir_ref);
@@ -446,7 +450,7 @@ mod tests {
         });
         let (result, pid) = result;
         assert_eq!(result.error_kind, Some(ErrorKind::Timeout));
-        assert!(started.elapsed() < Duration::from_secs(20));
+        assert!(started.elapsed() < Duration::from_secs(40));
         std::thread::sleep(Duration::from_millis(300));
         assert!(!process_alive(pid), "grandchild {pid} survived the timeout");
     }
