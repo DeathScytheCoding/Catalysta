@@ -383,6 +383,7 @@ pub fn run_loop(
                 ladder: config.policy.ladder.as_ref(),
                 compaction: config.policy.compaction.as_ref(),
                 sliding_window: config.policy.sliding_window.as_ref(),
+                segmentation: config.policy.segmentation.as_ref(),
             },
             entry.id,
             step_cancel.clone(),

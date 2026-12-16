@@ -22,6 +22,7 @@ pub mod estimate;
 pub mod pipeline;
 pub mod policy;
 pub mod pressure;
+pub mod segmentation;
 pub mod store;
 pub mod truncation;
 pub mod view;

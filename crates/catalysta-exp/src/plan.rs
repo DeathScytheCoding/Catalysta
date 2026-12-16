@@ -234,6 +234,7 @@ pub fn arm(id: &str) -> Result<Arm> {
                 compaction: Some(CompactionSettings::default()),
                 context_tools: true,
                 sliding_window: None,
+                segmentation: None,
             },
         ),
         "C" => bail!("arm C needs folding (Sprint 7)"),

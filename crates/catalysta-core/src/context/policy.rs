@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::compaction::CompactionSettings;
 use super::pipeline::StepOptions;
 use super::pressure::LadderSettings;
+use super::segmentation::SegmentationSettings;
 use super::truncation::TruncationSettings;
 
 /// The context machinery a conversation runs.
@@ -27,6 +28,11 @@ pub struct ContextPolicy {
     /// with no summary, when a request is over budget. [`Self::product`]
     /// never sets it, and the desktop app uses only `product`.
     pub sliding_window: Option<SlidingWindowSettings>,
+    /// Harness segmentation into branches (`CX-3`). Folding (PB-021) is EXP-1
+    /// Arm C's until the gate decision (D-064(6)), so [`Self::product`]
+    /// leaves it off.
+    #[serde(default)]
+    pub segmentation: Option<SegmentationSettings>,
 }
 
 /// The sliding-window baseline (EXP-1 Arm D): what a conventional agent does
@@ -62,6 +68,7 @@ impl ContextPolicy {
             compaction: Some(CompactionSettings::default()),
             context_tools: true,
             sliding_window: None,
+            segmentation: None,
         }
     }
 
@@ -78,6 +85,7 @@ impl ContextPolicy {
             ladder: self.ladder.as_ref(),
             compaction: self.compaction.as_ref(),
             sliding_window: self.sliding_window.as_ref(),
+            segmentation: self.segmentation.as_ref(),
             ..StepOptions::default()
         }
     }
@@ -104,6 +112,17 @@ mod tests {
                 && options.ladder.is_none()
                 && options.compaction.is_none()
         );
+    }
+
+    #[test]
+    fn folding_stays_out_of_the_product_until_the_gate() {
+        // D-064(6): segmentation and folding are EXP-1 Arm C's until the
+        // gate decision.
+        assert_eq!(ContextPolicy::product().segmentation, None);
+        assert!(ContextPolicy::product()
+            .step_options(&[])
+            .segmentation
+            .is_none());
     }
 
     #[test]

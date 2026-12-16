@@ -24,6 +24,7 @@ use super::calibration::{Calibration, CalibrationStore, UsageObservation};
 use super::compaction::{self, CompactionSettings};
 use super::policy::{SlidingWindowSettings, SLIDING_WINDOW_DECIDER};
 use super::pressure::{self, LadderSettings, Level};
+use super::segmentation::{self, SegmentationSettings};
 use super::store::{next_turn, LedgerStore};
 use super::truncation::{self, TruncationSettings};
 use super::view;
@@ -61,6 +62,10 @@ pub struct StepOptions<'a> {
     /// The experiment-only sliding window (EXP-1 Arm D); see
     /// [`super::policy::SlidingWindowSettings`].
     pub sliding_window: Option<&'a SlidingWindowSettings>,
+    /// Harness segmentation (`CX-3`): branch operations in the step-end
+    /// batch. `None` for none (every arm but C, and the chat until the gate,
+    /// D-064(6)).
+    pub segmentation: Option<&'a SegmentationSettings>,
 }
 
 /// What a turn needs.
@@ -874,24 +879,31 @@ pub fn run_step_in_slot(
             .map_err(storage)?;
     }
 
-    if let Some(base) = options.truncation {
-        // One batch at the step's end (`CX-10`), at the current level.
+    if options.truncation.is_some() || options.segmentation.is_some() {
+        // One batch at the step's end (`CX-10`): branch operations, then
+        // Tier-1 truncation at the current level.
         let items = deps.ledger.items(conversation_id).map_err(storage)?;
         let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
-        let current = view::compute(&items, &operations);
-        let settings = match options.ladder {
-            Some(ladder) => {
-                let raw = view::raw_estimate(&view::sent_items(&current))
-                    .saturating_add(estimate::tools_tokens(tools));
-                let level = ladder.level(pressure::utilization(
-                    calibration.apply(raw, margin),
-                    budget.input_budget,
-                ));
-                pressure::adjusted(base, level)
-            }
-            None => *base,
+        let mut batch = match options.segmentation {
+            Some(settings) => segmentation::plan(&items, &operations, settings),
+            None => Vec::new(),
         };
-        let batch = truncation::plan(&items, &current, &settings, held);
+        if let Some(base) = options.truncation {
+            let current = view::compute(&items, &operations);
+            let settings = match options.ladder {
+                Some(ladder) => {
+                    let raw = view::raw_estimate(&view::sent_items(&current))
+                        .saturating_add(estimate::tools_tokens(tools));
+                    let level = ladder.level(pressure::utilization(
+                        calibration.apply(raw, margin),
+                        budget.input_budget,
+                    ));
+                    pressure::adjusted(base, level)
+                }
+                None => *base,
+            };
+            batch.extend(truncation::plan(&items, &current, &settings, held));
+        }
         if !batch.is_empty() {
             let recorded = deps
                 .ledger

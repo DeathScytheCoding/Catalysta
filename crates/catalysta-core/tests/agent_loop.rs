@@ -13,7 +13,10 @@ use catalysta_core::agent::{
     run_loop, AgentDeps, AgentEvent, Decision, Limit, ReadOnlyPolicy, RunConfig, RunLimits,
     RunReport, StopReason, ToolPolicy,
 };
+use catalysta_core::context::branch::{self, Outcome, Status};
 use catalysta_core::context::pipeline::{TurnDeps, TurnEvent};
+use catalysta_core::context::policy::ContextPolicy;
+use catalysta_core::context::segmentation::{self, SegmentationSettings};
 use catalysta_core::context::truncation::TruncationSettings;
 use catalysta_core::context::{ItemKind, LedgerStore, MemoryLedgerStore, OperationKind};
 use catalysta_core::conversation::models::ToolCall;
@@ -159,7 +162,7 @@ fn run_with_mock_args(
         setup,
         cancel,
         mock_args,
-        None,
+        ContextPolicy::none(),
         &|_| {},
     )
 }
@@ -173,7 +176,7 @@ fn run_full(
     setup: impl FnOnce(&std::path::Path),
     cancel: CancellationHandle,
     mock_args: &[&str],
-    truncation: Option<TruncationSettings>,
+    context: ContextPolicy,
     watch: &dyn Fn(&AgentEvent),
 ) -> Run {
     let dir = Temp::new("run");
@@ -208,10 +211,7 @@ fn run_full(
         prompt: "Do the task.",
         limits,
         seed: None,
-        policy: catalysta_core::context::policy::ContextPolicy {
-            truncation,
-            ..catalysta_core::context::policy::ContextPolicy::none()
-        },
+        policy: context,
     };
     let mut events = Vec::new();
     let report = run_loop(&deps, &config, &cancel, &mut |e| {
@@ -320,7 +320,10 @@ fn tier1_truncation_runs_after_each_step_when_enabled() {
         move |ws| std::fs::write(ws.join("lib.rs"), &file).unwrap(),
         CancellationHandle::new(),
         &[],
-        Some(TruncationSettings::default()),
+        ContextPolicy {
+            truncation: Some(TruncationSettings::default()),
+            ..ContextPolicy::none()
+        },
         &|_| {},
     );
     assert_eq!(r.report.stop, StopReason::Completed, "{:?}", r.report.stop);
@@ -352,6 +355,75 @@ fn tier1_truncation_runs_after_each_step_when_enabled() {
     assert_eq!(recorded, 1, "one batch, at one step's end");
     // The ledger still holds the original (AC-CX-3).
     assert!(read.content.contains("a - b"));
+}
+
+#[test]
+fn segmentation_opens_and_closes_an_exploration_branch_in_a_run() {
+    // PB-021 evidence (S7-02): three steps that only read, an edit, then a
+    // reply. The exploration branch opens once the third read is answered and
+    // closes once the edit is, holding the three reads with their results.
+    let read = |p: &str| serde_json::json!({"content": "", "tool_calls": [{"name": "read_file", "arguments": {"path": p}}]});
+    let script = serde_json::json!({"steps": [
+        read("a.rs"), read("b.rs"), read("c.rs"),
+        {"content": "", "tool_calls": [{"name": "edit_file", "arguments": {
+            "path": "a.rs", "old_text": "a - b", "new_text": "a + b"}}]},
+        {"content": "Done."}
+    ]});
+    let r = run_full(
+        script,
+        quick_limits(),
+        32_768,
+        &AllowAll,
+        |ws| {
+            for f in ["a.rs", "b.rs", "c.rs"] {
+                std::fs::write(ws.join(f), "fn add(a: i32, b: i32) -> i32 { a - b }\n").unwrap();
+            }
+        },
+        CancellationHandle::new(),
+        &[],
+        ContextPolicy {
+            segmentation: Some(SegmentationSettings::default()),
+            ..ContextPolicy::none()
+        },
+        &|_| {},
+    );
+    assert_eq!(r.report.stop, StopReason::Completed, "{:?}", r.report.stop);
+    let items = r.ledger.items(&r.report.conversation_id).unwrap();
+    let operations = r.ledger.operations(&r.report.conversation_id).unwrap();
+    let kinds: Vec<OperationKind> = operations.iter().map(|o| o.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![OperationKind::BranchOpen, OperationKind::BranchClose],
+        "{operations:?}"
+    );
+    assert!(operations
+        .iter()
+        .all(|o| o.decided_by == segmentation::decider::EXPLORATION));
+    let all = branch::branches(&operations);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].status, Status::Closed(Outcome::Resolved));
+    let members: Vec<_> = items
+        .iter()
+        .filter(|i| all[0].items.contains(&i.id))
+        .collect();
+    let calls: Vec<ToolCall> = members
+        .iter()
+        .filter(|m| m.kind == ItemKind::ToolCall)
+        .flat_map(|m| serde_json::from_str::<Vec<ToolCall>>(&m.content).unwrap())
+        .collect();
+    assert_eq!(calls.len(), 3);
+    assert!(calls.iter().all(|c| c.function_name == "read_file"));
+    assert_eq!(
+        members
+            .iter()
+            .filter(|m| m.kind == ItemKind::ToolResult)
+            .count(),
+        3,
+        "every read's result is in the branch"
+    );
+    assert!(members.iter().all(|m| !m.content.contains("edit_file")));
+    // Branch operations change no item's state: nothing is folded yet.
+    assert!(operations.iter().all(|o| o.kind != OperationKind::Fold));
 }
 
 #[test]
@@ -606,7 +678,7 @@ fn cancelling_mid_tool_stops_the_run() {
         |_| {},
         cancel,
         &[],
-        None,
+        ContextPolicy::none(),
         &watch,
     );
     assert_eq!(r.report.stop, StopReason::Cancelled, "{:?}", r.report);
