@@ -24,6 +24,7 @@ use crate::copy::plain;
 const MARKERS: &[(&str, &str)] = &[
     (".exp-suite", "suite directory"),
     ("experiments/exp-1", "subjects directory"),
+    ("catalysta-exp1-hidden", "hidden material directory"),
 ];
 
 /// One tool call that mentioned hidden material.

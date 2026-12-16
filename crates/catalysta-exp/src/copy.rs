@@ -36,6 +36,8 @@ pub struct DisposableCopy {
     path: PathBuf,
     marker: PathBuf,
     token: String,
+    /// The copy's snapshot commit: what the run started from.
+    snapshot: Option<String>,
     /// Set once the copy was kept or removed explicitly.
     settled: bool,
 }
@@ -44,6 +46,12 @@ impl DisposableCopy {
     /// The copy's directory (the workspace root for the run).
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The commit the run started from, whatever the agent commits on top
+    /// of it (K-032).
+    pub fn snapshot_commit(&self) -> Option<&str> {
+        self.snapshot.as_deref()
     }
 
     pub(crate) fn marker(&self) -> &Path {
@@ -113,8 +121,9 @@ fn run(mut command: Command, what: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Turn `dir` into a repository with one commit of its current files.
-fn init_snapshot(dir: &Path, message: &str) -> Result<()> {
+/// Turn `dir` into a repository with one commit of its current files and
+/// return that commit's id.
+fn init_snapshot(dir: &Path, message: &str) -> Result<String> {
     let mut init = git(dir);
     init.args(["init", "-q", "-b", "main"]);
     run(init, "initialize the copy")?;
@@ -137,7 +146,9 @@ fn init_snapshot(dir: &Path, message: &str) -> Result<()> {
         message,
     ]);
     run(commit, "commit the snapshot")?;
-    Ok(())
+    let mut head = git(dir);
+    head.args(["rev-parse", "HEAD"]);
+    run(head, "read the snapshot commit")
 }
 
 /// The full commit id of `commit` in `repo`.
@@ -187,14 +198,15 @@ impl WorkingCopies {
             path: std::fs::canonicalize(&path)?,
             marker,
             token,
+            snapshot: None,
             settled: false,
         })
     }
 
     /// An empty repository (W2).
     pub fn create_empty(&self, name: &str) -> Result<DisposableCopy> {
-        let copy = self.fresh(name)?;
-        init_snapshot(copy.path(), "empty repository")?;
+        let mut copy = self.fresh(name)?;
+        copy.snapshot = Some(init_snapshot(copy.path(), "empty repository")?);
         Ok(copy)
     }
 
@@ -211,7 +223,7 @@ impl WorkingCopies {
         let mut git_dir = git(repo);
         git_dir.args(["rev-parse", "--absolute-git-dir"]);
         let git_dir = run(git_dir, "find the repository")?;
-        let copy = self.fresh(name)?;
+        let mut copy = self.fresh(name)?;
         let index = self.root.join(format!("{name}.index"));
 
         let indexed = |args: &[&str], what: &str| -> Result<String> {
@@ -228,8 +240,20 @@ impl WorkingCopies {
             let mut excluded: Vec<&str> = vec![ALWAYS_EXCLUDED];
             excluded.extend(exclude.iter().map(String::as_str));
             for path in excluded {
+                // `-f`: the index is the temporary one read from `commit`, so
+                // git's check against the source repository's HEAD does not
+                // apply (it refuses a file that changed since `commit`).
                 indexed(
-                    &["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", path],
+                    &[
+                        "rm",
+                        "-r",
+                        "-q",
+                        "-f",
+                        "--cached",
+                        "--ignore-unmatch",
+                        "--",
+                        path,
+                    ],
                     &format!("leave out {path}"),
                 )?;
             }
@@ -238,7 +262,10 @@ impl WorkingCopies {
         })();
         let _ = std::fs::remove_file(&index);
         result?;
-        init_snapshot(copy.path(), &format!("subject snapshot of {sha}"))?;
+        copy.snapshot = Some(init_snapshot(
+            copy.path(),
+            &format!("subject snapshot of {sha}"),
+        )?);
         Ok(copy)
     }
 }
@@ -268,6 +295,94 @@ pub(crate) mod tests {
         std::fs::write(repo.join("experiments/exp-1/suite.txt"), "HIDDEN\n").unwrap();
         init_snapshot(&repo, "source").unwrap();
         repo
+    }
+
+    #[test]
+    fn diff_stat_counts_changes_the_agent_committed() {
+        let repo = source_repo();
+        let copies = WorkingCopies::new(temp("copies-diffstat")).unwrap();
+        let copy = copies
+            .create_snapshot("run-1", &repo, "HEAD", &["docs".to_string()])
+            .unwrap();
+        let snapshot = copy
+            .snapshot_commit()
+            .expect("snapshot recorded")
+            .to_string();
+        // The agent commits one change and leaves another uncommitted (K-032).
+        std::fs::write(copy.path().join("src/lib.rs"), "pub fn b() {}\n").unwrap();
+        let mut add = git(copy.path());
+        add.args(["add", "-A"]);
+        run(add, "add").unwrap();
+        let mut commit = git(copy.path());
+        commit.args([
+            "-c",
+            "user.name=agent",
+            "-c",
+            "user.email=agent@t.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--no-verify",
+            "-m",
+            "agent work",
+        ]);
+        run(commit, "commit").unwrap();
+        std::fs::write(copy.path().join("src/new.rs"), "pub fn c() {}\n").unwrap();
+
+        let stat = crate::score::diff_stat(copy.path(), &snapshot).unwrap();
+        assert!(stat.starts_with("2 files changed"), "{stat}");
+        let empty = copies.create_empty("run-2").unwrap();
+        assert!(empty.snapshot_commit().is_some());
+    }
+
+    #[test]
+    fn an_excluded_file_that_changed_since_the_commit_is_left_out() {
+        let repo = source_repo();
+        std::fs::write(repo.join("notes.txt"), "names E:/source\n").unwrap();
+        std::fs::write(repo.join("out1.txt"), "log\n").unwrap();
+        let commit_all = |message: &str| {
+            let mut add = git(&repo);
+            add.args(["add", "-A"]);
+            run(add, "add").unwrap();
+            let mut commit = git(&repo);
+            commit.args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "--no-verify",
+                "-m",
+                message,
+            ]);
+            run(commit, "commit").unwrap();
+        };
+        commit_all("pin");
+        let mut pin = git(&repo);
+        pin.args(["rev-parse", "HEAD"]);
+        let pin = run(pin, "rev-parse").unwrap().trim().to_string();
+        // The file changes after the pinned commit, as PROJECT_CONTEXT.md does.
+        std::fs::write(repo.join("notes.txt"), "changed later\n").unwrap();
+        commit_all("later");
+        let copies = WorkingCopies::new(temp("copies-changed")).unwrap();
+        let copy = copies
+            .create_snapshot(
+                "run-1",
+                &repo,
+                &pin,
+                &["notes.txt".to_string(), "out*.txt".to_string()],
+            )
+            .unwrap();
+        assert!(copy.path().join("src/lib.rs").exists());
+        assert!(!copy.path().join("notes.txt").exists());
+        assert!(
+            !copy.path().join("out1.txt").exists(),
+            "globs are pathspecs"
+        );
     }
 
     #[test]

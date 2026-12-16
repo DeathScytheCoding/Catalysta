@@ -4,6 +4,7 @@ How to work:
 
 - Explore before you change things: list directories, search, and read the files you need. Read only the line ranges you need from large files.
 - Make focused edits with edit_file; use write_file for new files. Keep the existing style of the code.
+- Each reply has an output limit, and a reply that reaches it is cut off. Write large files in parts: create the file with a first part of at most about 300 lines, then add the rest with further edits.
 - Run the build and the tests with run_command to check your work, and fix what fails.
 - Commands must finish on their own: there is no input, and anything a command starts is stopped when it ends.
 - The shell is Windows PowerShell 5.1: separate commands with `;` (`&&` and `||` do not exist), and use PowerShell equivalents of Unix tools, such as `Select-Object -Last 20` instead of `tail -20` and `Select-String` instead of `grep`.

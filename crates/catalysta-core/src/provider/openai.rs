@@ -69,6 +69,15 @@ pub struct OpenAiCompatibleProvider {
     reasoning_option_rejected: std::sync::atomic::AtomicBool,
     /// Set once the endpoint rejects `chat_template_kwargs`; later requests omit it.
     thinking_option_rejected: std::sync::atomic::AtomicBool,
+    /// Set once the endpoint rejects `seed`; later requests omit it (K-024).
+    seed_option_rejected: std::sync::atomic::AtomicBool,
+    /// Set once the endpoint rejects `reasoning_budget_tokens`; later
+    /// requests omit it.
+    reasoning_budget_rejected: std::sync::atomic::AtomicBool,
+    /// The streaming client, built once so connections are reused across
+    /// requests (a new client per request opened a new connection each time,
+    /// which exhausted local ports in long runs, K-034).
+    streaming: std::sync::OnceLock<Client>,
     runtime: Runtime,
 }
 
@@ -84,6 +93,9 @@ impl OpenAiCompatibleProvider {
             usage_option_rejected: std::sync::atomic::AtomicBool::new(false),
             reasoning_option_rejected: std::sync::atomic::AtomicBool::new(false),
             thinking_option_rejected: std::sync::atomic::AtomicBool::new(false),
+            seed_option_rejected: std::sync::atomic::AtomicBool::new(false),
+            reasoning_budget_rejected: std::sync::atomic::AtomicBool::new(false),
+            streaming: std::sync::OnceLock::new(),
             runtime,
         }
     }
@@ -160,10 +172,15 @@ impl OpenAiCompatibleProvider {
     /// wait for the next chunk with the request timeout, so a stalled server
     /// still fails (D-033, D-038).
     fn streaming_client(&self) -> anyhow::Result<Client> {
-        Client::builder()
+        if let Some(client) = self.streaming.get() {
+            return Ok(client.clone());
+        }
+        let client = Client::builder()
             .connect_timeout(self.timeout())
             .build()
-            .map_err(|e| anyhow::anyhow!("failed to build HTTP client: {e}"))
+            .map_err(|e| anyhow::anyhow!("failed to build HTTP client: {e}"))?;
+        // Another thread may have built one first; either works.
+        Ok(self.streaming.get_or_init(|| client).clone())
     }
 
     /// Normalize the base URL: strip a trailing slash so `/v1` is appended cleanly.
@@ -203,7 +220,9 @@ impl OpenAiCompatibleProvider {
             .map_err(|e| anyhow::anyhow!("failed to read response body: {e}"))
     }
 
-    /// Build the streaming chat request.
+    /// Build the streaming chat request. Each optional field arrives already
+    /// filtered by what the endpoint has rejected.
+    #[allow(clippy::too_many_arguments)]
     fn build_chat_request(
         &self,
         messages: &[Message],
@@ -211,6 +230,8 @@ impl OpenAiCompatibleProvider {
         include_usage: bool,
         reasoning_effort: Option<&str>,
         disable_thinking: bool,
+        seed: Option<u64>,
+        reasoning_budget: Option<u32>,
     ) -> anyhow::Result<reqwest::RequestBuilder> {
         let wire: Vec<serde_json::Value> = messages.iter().map(wire_message).collect();
         let mut body = serde_json::json!({
@@ -230,6 +251,14 @@ impl OpenAiCompatibleProvider {
         if let Some(effort) = reasoning_effort {
             body["reasoning_effort"] = serde_json::json!(effort);
         }
+        if let Some(seed) = seed {
+            body["seed"] = serde_json::json!(seed);
+        }
+        if let Some(budget) = reasoning_budget {
+            // The thinking budget PolyStrata and llama.cpp read: thinking
+            // stops there and the reply keeps the rest of `max_tokens` (D-058).
+            body["reasoning_budget_tokens"] = serde_json::json!(budget);
+        }
         if disable_thinking {
             // The chat-template switch Qwen-style models use, honored by
             // llama.cpp, vLLM, and LM Studio (D-035).
@@ -241,6 +270,8 @@ impl OpenAiCompatibleProvider {
             model = %self.model_id(),
             max_tokens = ?options.max_tokens,
             reasoning_effort = ?reasoning_effort,
+            seed = ?seed,
+            reasoning_budget = ?reasoning_budget,
             thinking = if disable_thinking { "off (enable_thinking=false)" } else { "server default" },
             include_usage,
             "chat request"
@@ -290,12 +321,24 @@ impl OpenAiCompatibleProvider {
                 && !self
                     .thinking_option_rejected
                     .load(std::sync::atomic::Ordering::SeqCst);
+            let seed = options.seed.filter(|_| {
+                !self
+                    .seed_option_rejected
+                    .load(std::sync::atomic::Ordering::SeqCst)
+            });
+            let reasoning_budget = options.reasoning_budget.filter(|_| {
+                !self
+                    .reasoning_budget_rejected
+                    .load(std::sync::atomic::Ordering::SeqCst)
+            });
             let request = match self.build_chat_request(
                 &messages,
                 options,
                 include_usage,
                 reasoning_effort,
                 disable_thinking,
+                seed,
+                reasoning_budget,
             ) {
                 Ok(request) => request,
                 Err(e) => return Err(ProviderError::from(e)),
@@ -317,9 +360,30 @@ impl OpenAiCompatibleProvider {
                 Ok(response) => {
                     let status = response.status();
                     if status.is_success() {
-                        return self
-                            .consume_stream(response, started, cancel, on_event)
-                            .await;
+                        match self
+                            .consume_stream(response, started, cancel.clone(), on_event)
+                            .await
+                        {
+                            Ok(response) => return Ok(response),
+                            // An error event before any output is retried like
+                            // a 5xx: nothing has reached the caller yet.
+                            Err(StreamFailure {
+                                error: ProviderError::Server(message),
+                                before_output: true,
+                            }) if attempt < MAX_RETRIES => {
+                                attempt += 1;
+                                let delay = retry_delay(None, attempt);
+                                tracing::warn!(
+                                    "the stream reported an error before any output ({message}); \
+                                     retrying in {delay:?} (attempt {attempt}/{MAX_RETRIES})"
+                                );
+                                if sleep_or_cancel(delay, cancel.as_ref()).await {
+                                    return Err(Self::cancelled_error());
+                                }
+                                continue;
+                            }
+                            Err(failure) => return Err(failure.error),
+                        }
                     }
                     let retry_after = retry_after_header(&response);
                     // A server asking for a longer wait than we are willing to
@@ -355,6 +419,22 @@ impl OpenAiCompatibleProvider {
                     {
                         tracing::info!("endpoint rejected reasoning_effort; retrying without it");
                         self.reasoning_option_rejected
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        continue;
+                    }
+                    if reasoning_budget.is_some()
+                        && rejects_field(status, &body, "reasoning_budget_tokens")
+                    {
+                        tracing::info!(
+                            "endpoint rejected reasoning_budget_tokens; retrying without it"
+                        );
+                        self.reasoning_budget_rejected
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        continue;
+                    }
+                    if seed.is_some() && rejects_field(status, &body, "seed") {
+                        tracing::info!("endpoint rejected seed; retrying without it");
+                        self.seed_option_rejected
                             .store(true, std::sync::atomic::Ordering::SeqCst);
                         continue;
                     }
@@ -407,7 +487,11 @@ impl OpenAiCompatibleProvider {
         started: std::time::Instant,
         cancel: Option<CancellationHandle>,
         on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
-    ) -> Result<NormalizedResponse, ProviderError> {
+    ) -> Result<NormalizedResponse, StreamFailure> {
+        let fail = |error: ProviderError| StreamFailure {
+            error,
+            before_output: false,
+        };
         // Diagnostic: record how the endpoint actually answered so a non-SSE or
         // error body can be distinguished from a malformed SSE line.
         let status = response.status();
@@ -426,6 +510,8 @@ impl OpenAiCompatibleProvider {
         let mut state = ChatStreamState::default();
         // When the last chunk arrived, or `None` before the first.
         let mut last_chunk: Option<std::time::Instant> = None;
+        // The last few payloads, logged if the stream yields nothing (K-030).
+        let mut recent: std::collections::VecDeque<String> = std::collections::VecDeque::new();
 
         loop {
             // Check cancellation between chunks without blocking: the wait for the
@@ -434,7 +520,7 @@ impl OpenAiCompatibleProvider {
             if let Some(cancel) = &cancel {
                 if cancel.is_cancelled() {
                     tracing::info!("stream cancelled by caller");
-                    return Err(Self::cancelled_error());
+                    return Err(fail(Self::cancelled_error()));
                 }
             }
 
@@ -447,17 +533,17 @@ impl OpenAiCompatibleProvider {
                         None => {
                             let limit = self.response_start_timeout();
                             if !limit.is_zero() && started.elapsed() > limit {
-                                return Err(self.start_timeout_error());
+                                return Err(fail(self.start_timeout_error()));
                             }
                         }
                         Some(at) => {
                             let limit = self.timeout();
                             if !limit.is_zero() && at.elapsed() > limit {
-                                return Err(ProviderError::Connection(format!(
+                                return Err(fail(ProviderError::Connection(format!(
                                     "the server stopped sending the reply for more than {} ms \
                                      (the request timeout in the provider settings)",
                                     limit.as_millis()
-                                )));
+                                ))));
                             }
                         }
                     }
@@ -469,14 +555,27 @@ impl OpenAiCompatibleProvider {
                 Some(chunk) => {
                     last_chunk = Some(std::time::Instant::now());
                     let bytes = chunk.map_err(|e| {
-                        ProviderError::Connection(format!("failed to read stream chunk: {e}"))
+                        fail(ProviderError::Connection(format!(
+                            "failed to read stream chunk: {e}"
+                        )))
                     })?;
                     parser.feed(&bytes);
                     while let Some(event) = parser.pop_next() {
                         match event {
-                            SseEvent::Done => return Ok(state.finalize()),
+                            SseEvent::Done => return Ok(finish(&state, &recent)),
                             SseEvent::Data(payload) => {
-                                let response = parse_chunk(&payload, &mut state)?;
+                                if recent.len() == 5 {
+                                    recent.pop_front();
+                                }
+                                recent.push_back(payload.chars().take(500).collect());
+                                let before_output = !state.has_output();
+                                let response =
+                                    parse_chunk(&payload, &mut state).map_err(|error| {
+                                        StreamFailure {
+                                            error,
+                                            before_output,
+                                        }
+                                    })?;
                                 if on_event(response).is_err() {
                                     // The caller declined this event; stop the stream.
                                     return Ok(state.finalize());
@@ -487,7 +586,7 @@ impl OpenAiCompatibleProvider {
                 }
                 // The stream ended without the `[DONE]` sentinel; finalize with
                 // whatever was accumulated.
-                None => return Ok(state.finalize()),
+                None => return Ok(finish(&state, &recent)),
             }
         }
     }
@@ -609,6 +708,16 @@ impl Provider for OpenAiCompatibleProvider {
         self.thinking_option_rejected
             .load(std::sync::atomic::Ordering::SeqCst)
     }
+
+    fn reasoning_budget_rejected(&self) -> bool {
+        self.reasoning_budget_rejected
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn seed_option_rejected(&self) -> bool {
+        self.seed_option_rejected
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 /// The maximum number of retries for a transient chat failure.
@@ -657,6 +766,10 @@ struct ChatChunk {
     /// endpoints. Optional because not every endpoint reports usage per chunk.
     #[serde(default)]
     usage: Option<ChatUsage>,
+    /// An error the server reports inside the stream (`data: {"error": …}`),
+    /// for example when generation fails after the response started.
+    #[serde(default)]
+    error: Option<serde_json::Value>,
 }
 
 /// The first (and only) choice of a streamed chat-completion chunk.
@@ -811,6 +924,9 @@ struct ChatStreamState {
     reasoning: String,
     /// Whether the stream emitted the `[DONE]` sentinel.
     ended: bool,
+    /// Whether a chunk reported `finish_reason: "length"`: the server stopped
+    /// at `max_tokens`.
+    cut_off: bool,
     /// The most recent `usage` block seen on the stream.
     usage: Option<crate::conversation::Usage>,
     /// Tool calls assembled so far, in the order their first fragment arrived.
@@ -819,6 +935,11 @@ struct ChatStreamState {
 
 impl ChatStreamState {
     /// The fully-accumulated response, whether or not the stream ended cleanly.
+    /// Whether any text, reasoning, or tool call has arrived.
+    fn has_output(&self) -> bool {
+        !self.content.is_empty() || !self.reasoning.is_empty() || !self.tool_calls.is_empty()
+    }
+
     fn finalize(&self) -> NormalizedResponse {
         let (answer, reasoning) = self.split(false);
         let mut response = NormalizedResponse::text(answer);
@@ -828,6 +949,7 @@ impl ChatStreamState {
             response.usage_reported = true;
         }
         response.tool_calls = self.normalized_tool_calls();
+        response.cut_off = self.cut_off;
         response
     }
 
@@ -955,6 +1077,39 @@ fn hold_back_partial<'a>(text: &'a str, tag: &str, streaming: bool) -> &'a str {
 /// Accumulates incremental content and the latest `usage` block into `state`,
 /// and returns the current normalized snapshot. Returns an error if the payload
 /// is not a valid chat-completion chunk.
+/// A failed stream, and whether it failed before any output reached the
+/// caller (so the request can be retried).
+struct StreamFailure {
+    error: ProviderError,
+    before_output: bool,
+}
+
+/// The finished response; an empty one (no text, reasoning, calls, or usage)
+/// is logged with the stream's last payloads, to diagnose K-030.
+fn finish(
+    state: &ChatStreamState,
+    recent: &std::collections::VecDeque<String>,
+) -> NormalizedResponse {
+    let response = state.finalize();
+    if !state.has_output() && state.usage.is_none() {
+        tracing::warn!(
+            last_payloads = ?recent,
+            "the chat stream ended with no text, reasoning, tool calls, or usage"
+        );
+    }
+    response
+}
+
+/// The message of an in-stream error object, whatever its shape.
+fn stream_error_message(error: &serde_json::Value) -> String {
+    error
+        .get("message")
+        .and_then(|m| m.as_str())
+        .map(str::to_string)
+        .or_else(|| error.as_str().map(str::to_string))
+        .unwrap_or_else(|| error.to_string())
+}
+
 fn parse_chunk(
     payload: &str,
     state: &mut ChatStreamState,
@@ -975,6 +1130,17 @@ fn parse_chunk(
             });
         }
     };
+    if let Some(error) = &chunk.error {
+        let message = stream_error_message(error);
+        let body = error.to_string();
+        return Err(if is_context_overflow(StatusCode::BAD_REQUEST, &body) {
+            ProviderError::ContextOverflow(message)
+        } else {
+            ProviderError::Server(format!(
+                "the server reported an error in the stream: {message}"
+            ))
+        });
+    }
     // The streaming contract carries incremental content inside `choices[0]`.
     if let Some(choice) = chunk.choices.first() {
         if let Some(content) = &choice.delta.content {
@@ -992,6 +1158,9 @@ fn parse_chunk(
         ) {
             state.ended = true;
         }
+        if choice.finish_reason.as_deref() == Some("length") {
+            state.cut_off = true;
+        }
     }
     if let Some(usage) = chunk.usage {
         state.usage = Some(usage.into_normalized());
@@ -1003,6 +1172,7 @@ fn parse_chunk(
         usage: state.usage.clone().unwrap_or_default(),
         reasoning,
         usage_reported: state.usage.is_some(),
+        cut_off: state.cut_off,
     })
 }
 
@@ -1326,6 +1496,7 @@ mod tests {
                 reasoning_level: Default::default(),
                 uncalibrated_margin_percent: 25,
                 safety_margin_percent: 10,
+                thinking_budget_tokens: None,
             },
             capabilities: crate::settings::CapabilityFlags::default(),
         }
@@ -1384,6 +1555,24 @@ mod tests {
         let provider = OpenAiCompatibleProvider::new(profile);
         let result = provider.check_connectivity();
         assert!(matches!(result, ProviderConnectivity::Disconnected { .. }));
+    }
+
+    #[test]
+    fn a_length_finish_reason_marks_the_reply_cut_off() {
+        let mut state = ChatStreamState::default();
+        let first = parse_chunk(
+            r#"{"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}"#,
+            &mut state,
+        )
+        .unwrap();
+        assert!(!first.cut_off);
+        let last = parse_chunk(
+            r#"{"choices":[{"delta":{},"finish_reason":"length"}]}"#,
+            &mut state,
+        )
+        .unwrap();
+        assert!(last.cut_off, "finish_reason length is a cut-off (K-036)");
+        assert!(state.finalize().cut_off);
     }
 
     #[test]

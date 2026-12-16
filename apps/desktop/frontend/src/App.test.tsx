@@ -17,8 +17,12 @@ describe('App', () => {
   });
 
   const flushEvent = async () => {
-    // Invoke the callback the app registered via listen(), then settle state.
-    const cb = listenMock.mock.calls[0][1] as unknown as (event: {
+    // Invoke the callback the event log registered via listen(), then settle state.
+    const call = listenMock.mock.calls.find(([name]) => name === 'demo-event');
+    if (!call) {
+      throw new Error('the event log did not listen for demo-event');
+    }
+    const cb = call[1] as unknown as (event: {
       payload: { id: number; kind: string; payload: unknown; createdAt: number };
     }) => void;
     await act(async () => {
@@ -33,11 +37,23 @@ describe('App', () => {
     expect(screen.getByText('Catalysta')).toBeInTheDocument();
   });
 
+  it('opens Chat first and switches screens from the rail', () => {
+    render(<App />);
+    const rail = screen.getByRole('navigation', { name: 'Sections' });
+    expect(screen.getByRole('button', { name: 'Chat' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('heading', { name: 'Chat' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Providers' }));
+    expect(screen.getByRole('heading', { name: 'Provider settings' })).toBeInTheDocument();
+    expect(rail).toContainElement(screen.getByRole('button', { name: /Event log/ }));
+  });
+
   it('records a note and shows the emitted event', async () => {
     render(<App />);
+    // The event log is a development-only screen (D-051); tests run as development.
+    fireEvent.click(screen.getByRole('button', { name: /Event log/ }));
     const input = screen.getByLabelText('note text') as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'hello' } });
-    fireEvent.submit(screen.getByRole('button'));
+    fireEvent.submit(screen.getByRole('button', { name: 'Record' }));
 
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith('record', { text: 'hello' });

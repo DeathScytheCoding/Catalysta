@@ -1,6 +1,6 @@
 # Catalysta — Project Context
 
-> Last updated: 2026-12-11 (Sprint 5 implemented; America/Indianapolis, UTC-5).
+> Last updated: 2026-12-14 (Sprint 6 implemented except the EXP-1 freeze; D-055 docs; America/Indianapolis, UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
 > exact build/test commands, and what hurt while working here.
 
@@ -34,10 +34,46 @@ scrum-style Backlog/Sprint/Task views over project memory.
 **Sprint 4 (Context core I: PB-011, PB-012, PB-042) is Done**: merged to `main` through PR 5 on 2026-12-11
 after the review fixes (D-038 to D-040). Plan and review: [`plans/sprint-4.md`](plans/sprint-4.md).
 
-**Sprint 5 (Tool loop and EXP-1 harness: PB-015, PB-057, PB-024, PB-043, PB-055; 34 points) is authorized and in
-progress** (2026-12-11, D-041, S5-Q1–Q10 approved as recommended). Plan: [`plans/sprint-5.md`](plans/sprint-5.md),
-on branch `sprint/sprint-5`. **Workflow:** each feature or fix on its own branch, squash-merged into
-`sprint/sprint-5` (one commit per feature or fix); nothing is pushed until the PO approves after review.
+**Sprint 5 (Tool loop and EXP-1 harness: PB-015, PB-057, PB-024, PB-043, PB-055) is Done**: merged to `main`
+through PR 6 on 2026-12-11. Plan: [`plans/sprint-5.md`](plans/sprint-5.md).
+
+**Sprint 6 (Truncation, compaction, pilot: PB-020, PB-058, PB-022, PB-059, PB-060, PB-054, PB-061; 35 points) is
+authorized (2026-12-12, D-045; S6-Q1–Q12 approved, D-046) and implemented except the EXP-1 freeze** on branch
+`sprint/sprint-6`. Plan and task statuses: [`plans/sprint-6.md`](plans/sprint-6.md). **Workflow:** each feature or
+fix on its own branch, squash-merged into `sprint/sprint-6` (one commit per task); nothing is pushed until the PO
+approves after review. Sprint 7 needs explicit authorization.
+
+### Sprint 6 at a glance (where things live)
+
+- `crates/catalysta-core/src/context/`: everything goes through one pipeline (`pipeline.rs`: `run_step`, shared
+  `relieve()` for preflight and the server-overflow retry, `compact_now`), configured per conversation by
+  `ContextPolicy` (`policy.rs`: `product()` for the app, `none()` for Arm R; the sliding window is experiment-only).
+  `truncation.rs` holds the Tier-1 rules (b) superseded, (c) duplicate, (d) stale, (f) retry, (g) command reduce,
+  (h) `CX-9` attachment; recency and staleness count **steps** (one request/response, the ledger `run_id`), not user
+  turns. `pressure.rs` is the ladder (50/70/85%). `compaction.rs` selects, summarizes, validates the digest (one
+  retry), falls back to a deterministic summary, and commits atomically or rolls back and refuses. `view.rs` renders
+  truncated items as stubs with `ctx_` handles and pins the head of a user message over 2,000 tokens
+  (`USER_PIN_CAP_TOKENS`). Summary items are sent as **user** messages at the first replaced item (Qwen's template
+  refuses a later system message). `store.rs` appends operations atomically (`append_operations`, `append_compaction`).
+- `crates/catalysta-core/src/agent/`: `RunConfig.policy`, `context_tools.rs` (`context_release`, `context_recall`;
+  recall appends the original as a new tool result, keeping the prefix stable). Empty replies are dropped and asked
+  again up to 2 times (K-030).
+- `crates/catalysta-core/src/provider/openai.rs`: one cached streaming client (K-034, port exhaustion); the block
+  seed is sent, with a fallback when a server rejects it; in-stream `{"error":…}` events are errors.
+- `apps/desktop/src-tauri/src/chat.rs`: the chat runs `ContextPolicy::product()` and emits `chat-compacted`.
+- Frontend (PB-061, Tidewater, D-053): tokens for light and dark in `src/styles/`, the shell with a navigation rail in
+  `components/shell/`, Chat split into `components/chat/` (`MessageList`, `Composer`, `ContextTide` meter,
+  `ChatControls`, `SafeMarkdown`, `Typewriter`, `CopyButton`), the event log in development builds only. Design
+  concepts: `docs/design/pb-061/`.
+- `crates/catalysta-exp/`: arms R, A, B, D as policies (`plan.rs` `arm`), night batching with `--max-hours` and
+  resume (`night.rs`, `main.rs`), `progress` command and `progress.json`, M5/M8 metrics, `diffStat` against the
+  copy's snapshot commit (K-032). Hidden suites, needles, and reference solutions live **outside** the repo in
+  `E:\Software Projects\Catalysta-exp1-hidden\` (own git repo). Live runs write to `E:\Software Projects\Catalysta-pilot\`
+  from frozen binaries (`bin` = `c5a889a` for the re-pilot, `bin-smoke` = `e5b7c4a` for the A/B/D smoke).
+- `experiments/exp-1/`: `plan.json` (Qwen4 at reasoning `high`, subjects t1, t2, t3, t5, t6 and the W2 apps),
+  `pilot-2.json`, `smoke-abd.json`, `run-tonight.ps1` (both night jobs, background), `watch-progress.ps1`.
+- Tests: `tests/context_soak.rs` (two soaks, one at a time behind a lock), `tests/agent_loop.rs` (its helper takes an
+  event watcher), `tests/dry_run.rs` (all four arms on the mock).
 
 ### Sprint 5 at a glance (where things live)
 
@@ -140,6 +176,18 @@ Previously reported "70 tests"; the count grew as S3-06/07 added retry/cancellat
 
 ## Recent Decisions
 
+- **Sprint 6 (D-045–D-054, 2026-12-12/13).** Sprint 6 authorized and its plan approved (D-045, D-046); EXP-1 runs
+  on Qwen4 35B-A3B at reasoning `high` (D-047); subjects revised: t4 dropped, t5 and t6 added, ledgerly 36
+  requirements (D-048); scored runs fit 10-hour nights: 2 repeats, Arm R reused from the pilot, whole blocks per
+  night (D-049, weakens a threshold, logged); the `CX-9` cap added as PB-060 (D-050); the frontend design
+  foundation added as PB-061 (D-051) with Tidewater chosen (D-053); a refactor sprint inserted after the EXP-1 gate
+  as Sprint 8 (D-052); loading messages added as PB-066 (D-054).
+- **System prompts and completion (D-055, 2026-12-14; docs only).** Nine prompts (Plan, Code, Debug in Small,
+  Medium, Large), the size set per provider profile; `SP-4` becomes size targets with warnings; prompt overrides
+  live only in the app's data directory; trusted instruction files are protected paths; `attempt_final` submits
+  work for review (`TL-7`). EXP-1 keeps its frozen prompt and completion rule. PB-067–PB-070 added, unscheduled.
+  Plan mode may also write Markdown files and project memory (D-056).
+
 - **MVP rescoped to a context-first scope (D-019, 2026-12-09).** Orchestration/subagents, the full knowledge
   base, and mobile supervision deferred; project memory, an embedded editor, and Git tools added. Related:
   D-020 (embed CodeMirror 6, recommended), D-021 (project memory schema), D-022 (EXP-1 gate), D-023 (Git
@@ -170,6 +218,18 @@ Previously reported "70 tests"; the count grew as S3-06/07 added retry/cancellat
 - `RequestBuilder::clone()` → `E0599` not cloneable; rebuild the request instead.
 
 ## Pitfalls & Workarounds
+
+**Experiment scripts on this machine (Sprint 6):** the execution policy refuses unsigned scripts, so start them with
+`powershell -NoProfile -ExecutionPolicy Bypass -File <script>`; never change the machine's policy. In Windows
+PowerShell 5.1 never redirect a long-running native command's stderr with `2> file` under
+`$ErrorActionPreference = 'Stop'`: PowerShell stops reading it, the pipe fills, and the program blocks for good
+(K-035, a lost night). Use `Start-Process -RedirectStandardError <file> -RedirectStandardOutput <file>`.
+
+**Many requests in a row (Sprint 6):** a new HTTP client per request plus a server that closes each connection
+exhausted Windows' ~16k dynamic ports (K-034). Reuse one client; the mock sends `Content-Length` to keep connections.
+
+**Do not run heavy builds or tests while EXP-1 runs are going:** they share the CPU with the model server and skew
+timings (S6-Q11); load-sensitive tests were made event-driven (K-031).
 
 **Toolchain is pinned to `1.100.1` (msvc host)** in `rust-toolchain.toml`; rustup installs it on first
 use, and plain `cargo` from Git Bash worked on 2026-12-09. Bump the pin deliberately, then re-run
@@ -256,18 +316,21 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 5 is done on `sprint/sprint-5` (2026-12-11); every task is complete.** The PO reviewed and pushed it through
-`513a14c`. Later local commits wait for the PO's review: the endpoint's reasoning level in runs (`eb78c4d`), the plan
-pointed at Polystrata (`10204f1`), the PowerShell exit-code fix (`f067353`, K-027), the shell hint in the EXP-1
-system prompt (`ef75a26`), and the notes recording S5-00 and the smoke. S5-00 passed (PO). The live Arm R smoke
-(S5-16) worked end to end: W1 env-scrub passed its oracle; W2 ledgerly was cut off by the smoke's 80-step cap; 0
-overflows; 16 to 25 s and 28k to 40k tokens per step (details in `plans/sprint-5.md`). Gates: fmt and clippy clean; 211
-core unit + 8 agent-loop + 30 contract + 1 soak + 17 mock + 16 harness unit + 1 dry-run tests pass. Next: the PO
-pushes, the PR is merged with a merge commit (the W1 pin `3a9f1c4` must stay reachable), then the PO decides on
-Sprint 6. Fix K-024 (send the seed) before scored runs.
+**Sprint 6 is implemented on `sprint/sprint-6` except S6-13 (A/B/D live smoke results), S6-14 (the freeze), and the
+Sprint Review (2026-12-13).** Nothing is pushed. The next session starts by reading the results of the night runs
+started with `run-tonight.ps1`: the re-pilot (`pilot-2.json`, Arm R, t5 and t6 ×2, ledgerly and mdsite ×1) in
+`Catalysta-pilot\out-2` and the A/B/D smoke (`smoke-abd.json`, ledgerly once per arm at 32k) in `out-smoke`; logs
+`pilot-2.log`, `smoke-abd.log`, and `*.out.log` beside them. The first attempt (`out-2-attempt-1`) was lost to K-035
+after one run (t6 r0 passed). Then: apply the W1 filter (≥ 1 of 2 Arm R passes; ≥ 4 tasks kept) and the size bars
+(W1 ledger > 1.5 × W = 49,152; W2 code + session ≥ 98,304), record results in the plan, write
+`experiments/exp-1/freeze.md` and a Decisions Log entry (PO review first), then the Sprint Review.
+`HANDOFF.md` (untracked) holds the same state in more detail.
 
-**EXP-1 endpoint (from the PO):** `http://127.0.0.1:8080`, model `tiel-coder-35b-a3b-ud-q3_k_xl`, 131,072-token
-context, one slot, no API key, thinking and reasoning levels supported (set in `experiments/exp-1/plan.json`).
+**Open for the PO:** whether the spec should bound total pinned user content (K-033); a manual look at the
+"Context compacted" note and the Tidewater frontend in the desktop app (S6-10, S6-17); Sprint 7 authorization.
+
+**EXP-1 endpoint (from the PO):** `http://127.0.0.1:8080` (PolyStrata), model `qwen4-35b-a3b-ud-q3_k_xl` at reasoning
+`high` (D-047; was Tiel Coder), 131,072-token context, one slot, no API key (set in `experiments/exp-1/plan.json`).
 
 *Sprint 4 (merged 2026-12-11, PR 5):* gates on
 that date: fmt and clippy clean; 127 core unit + 21 provider-contract + 1 soak + 12 mock Rust tests;
@@ -299,7 +362,7 @@ model (Tiel Coder 35B-A3B) with Arm R at 128k as the reference; DCG = destructiv
 Git CLI with no mutating model tools; memory in SQLite only; three modes; D-020–D-024 accepted. **No PO
 decisions are open.** Backlog total 259 points (PB-055 added).
 
-**Do NOT:** start Sprint 6 work without authorization; push before the PO approves; expose the agent loop or auto-approve in the app; expose the tool
+**Do NOT:** start Sprint 7 work without authorization; push before the PO approves; expose the agent loop or auto-approve in the app; expose the tool
 loop through Tauri or the chat page before PB-016; let experiment auto-approve exist outside `catalysta-exp`; implement orchestration, subagents, the knowledge
 base, or scrum views (all deferred); build a chat path that bypasses `context::pipeline::run_turn` (the
 queue and the preflight guard); store an API key anywhere but the credential store; commit to `main`.
@@ -309,5 +372,5 @@ queue and the preflight guard); store an API key anywhere but the credential sto
 
 ## Git Status
 
-Branch `sprint/sprint-5` (from `main` at `b5b1a22`, after PR 5 merged Sprint 4) holds all Sprint 5 work, local only.
-Feature branches are squash-merged into it and deleted. Sprint branches now use the `sprint/` prefix (earlier ones were `feature/sprint-N`).
+Branch `sprint/sprint-6` (from `main` at `5ceaa6e`) holds all Sprint 6 work, local only, one squash commit per task;
+task branches are deleted after merging. `HANDOFF.md` and `.claude/` are untracked.

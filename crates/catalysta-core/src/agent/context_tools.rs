@@ -1,0 +1,364 @@
+//! `context_release` and `context_recall` (`CX-5a`, `CX-4d`, `CX-5c`), PB-058.
+//!
+//! These are harness tools: they read and change the conversation's working
+//! context, so the agent loop runs them itself instead of the tool registry,
+//! whose tools see only the workspace. They are offered only when a run turns
+//! them on (EXP-1 Arms B and C, and the product; D-046(6)).
+//!
+//! * `context_release(handles, reason)` truncates the named items, recorded
+//!   as a `truncate` operation decided by `model:context_release`. Pinned
+//!   items (system and user messages) cannot be released.
+//! * `context_recall(handle, start_line?, max_lines?)` returns the original
+//!   text behind a `ctx_…` handle (a truncated, reduced, or compacted item) or
+//!   a `blob_…` handle (a capped tool output) as a new tool result, under the
+//!   ingestion cap. Nothing old is shown again, so the prompt prefix stays as
+//!   it was (`CX-10`); the agent loop holds the recall's result against
+//!   truncation for a few steps (`CX-5c`).
+
+use serde_json::{json, Value};
+
+use crate::context::view::{self, ItemState};
+use crate::context::{item_id_for_handle, ItemKind, LedgerStore, OperationKind};
+use crate::tools::blob::BlobStore;
+use crate::tools::{ErrorKind, ToolResult};
+
+pub const RELEASE: &str = "context_release";
+pub const RECALL: &str = "context_recall";
+
+/// Who decided a release, as recorded on its operation.
+pub const RELEASE_DECIDER: &str = "model:context_release";
+
+/// Lines a recall returns when `max_lines` is not given.
+pub const DEFAULT_RECALL_LINES: usize = 400;
+
+/// The OpenAI tool definitions for both tools.
+pub fn tool_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": RELEASE,
+                "description": "Drop items you no longer need from your context to make room. \
+                    Pass the handles shown in tool output or stubs (ctx_...). The originals stay \
+                    recallable with context_recall.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "handles": { "type": "array", "items": { "type": "string" }, "description": "Handles of the items to release." },
+                        "reason": { "type": "string", "description": "Why they are no longer needed." }
+                    },
+                    "required": ["handles", "reason"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": RECALL,
+                "description": "Bring back the original text behind a handle from an elided stub \
+                    or a capped output (ctx_... or blob_...). Use start_line and max_lines to read \
+                    a long original in parts.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "handle": { "type": "string", "description": "The handle to recall." },
+                        "start_line": { "type": "integer", "minimum": 1, "description": "First line to return (1-based, default 1)." },
+                        "max_lines": { "type": "integer", "minimum": 1, "description": "Most lines to return (default 400)." }
+                    },
+                    "required": ["handle"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+    ]
+}
+
+/// The JSON schema of a tool's arguments, for validation.
+pub fn parameters(name: &str) -> Option<Value> {
+    tool_definitions()
+        .into_iter()
+        .find(|d| d["function"]["name"] == name)
+        .map(|d| d["function"]["parameters"].clone())
+}
+
+/// Run `context_release`.
+pub fn release(ledger: &dyn LedgerStore, conversation_id: &str, args: &Value) -> ToolResult {
+    let handles: Vec<String> = args["handles"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|h| h.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let reason = args["reason"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if handles.is_empty() {
+        return ToolResult::error(ErrorKind::InvalidArguments, "no handles given");
+    }
+    let (items, operations) = match (
+        ledger.items(conversation_id),
+        ledger.operations(conversation_id),
+    ) {
+        (Ok(i), Ok(o)) => (i, o),
+        (Err(e), _) | (_, Err(e)) => return ToolResult::error(ErrorKind::Io, e.to_string()),
+    };
+    let current = view::compute(&items, &operations);
+    let mut ids = Vec::new();
+    let mut tokens = 0u32;
+    let mut problems = Vec::new();
+    for handle in &handles {
+        let Some(id) = item_id_for_handle(handle) else {
+            problems.push(format!("{handle} is not a context handle (ctx_...)"));
+            continue;
+        };
+        match current.iter().find(|v| v.item.id == id) {
+            None => problems.push(format!("{handle} names no item in this conversation")),
+            // A large user message releases only the part after its pinned
+            // head (`CX-9`); other pinned items cannot be released.
+            Some(v) if v.state == ItemState::Pinned && view::has_attachment(&v.item) => {
+                tokens = tokens.saturating_add(v.item.token_estimate);
+                ids.push(id);
+            }
+            Some(v) if v.state == ItemState::Pinned => {
+                problems.push(format!("{handle} is pinned and cannot be released"))
+            }
+            Some(v) if matches!(v.state, ItemState::Live | ItemState::Reduced) => {
+                tokens = tokens.saturating_add(v.item.token_estimate);
+                ids.push(id);
+            }
+            Some(_) => problems.push(format!("{handle} is already out of the context")),
+        }
+    }
+    if ids.is_empty() {
+        return ToolResult::error(ErrorKind::InvalidArguments, problems.join("; "));
+    }
+    let reason = if reason.is_empty() {
+        "released by the model".to_string()
+    } else {
+        reason
+    };
+    let released = ids.len();
+    if let Err(e) = ledger.append_operation(
+        conversation_id,
+        OperationKind::Truncate,
+        &ids,
+        &reason,
+        RELEASE_DECIDER,
+    ) {
+        return ToolResult::error(ErrorKind::Io, e.to_string());
+    }
+    let mut text = format!("released {released} item(s), about {tokens} tokens");
+    if !problems.is_empty() {
+        text.push_str(&format!("; not released: {}", problems.join("; ")));
+    }
+    ToolResult::ok(text)
+}
+
+/// Run `context_recall`. The caller caps the result like any tool output.
+pub fn recall(
+    ledger: &dyn LedgerStore,
+    blobs: &dyn BlobStore,
+    conversation_id: &str,
+    args: &Value,
+) -> ToolResult {
+    let handle = args["handle"].as_str().unwrap_or_default().trim();
+    let start = args["start_line"].as_u64().unwrap_or(1).max(1) as usize;
+    let max = args["max_lines"]
+        .as_u64()
+        .map(|n| n as usize)
+        .unwrap_or(DEFAULT_RECALL_LINES)
+        .max(1);
+    let (label, text) = if let Some(id) = item_id_for_handle(handle) {
+        let items = match ledger.items(conversation_id) {
+            Ok(items) => items,
+            Err(e) => return ToolResult::error(ErrorKind::Io, e.to_string()),
+        };
+        match items.into_iter().find(|i| i.id == id) {
+            Some(item) if item.kind != ItemKind::UsageReport => (
+                format!("{} {handle}", item.kind.as_str().replace('_', " ")),
+                item.content,
+            ),
+            _ => {
+                return ToolResult::error(
+                    ErrorKind::NotFound,
+                    format!("{handle} names no item in this conversation"),
+                )
+            }
+        }
+    } else if handle.starts_with("blob_") {
+        match blobs.get_blob(handle) {
+            Ok(Some(text)) => (format!("output {handle}"), text),
+            Ok(None) => {
+                return ToolResult::error(ErrorKind::NotFound, format!("no stored output {handle}"))
+            }
+            Err(e) => return ToolResult::error(ErrorKind::Io, e.to_string()),
+        }
+    } else {
+        return ToolResult::error(
+            ErrorKind::InvalidArguments,
+            format!("{handle:?} is not a handle (ctx_... or blob_...)"),
+        );
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let total = lines.len().max(1);
+    if start > total {
+        return ToolResult::error(
+            ErrorKind::InvalidArguments,
+            format!("start_line {start} is past the end ({total} lines)"),
+        );
+    }
+    let end = (start - 1 + max).min(lines.len());
+    let mut body = format!("recalled {label}, lines {start}-{end} of {total}:\n");
+    body.push_str(&lines[start - 1..end].join("\n"));
+    if end < lines.len() {
+        body.push_str(&format!(
+            "\n[{} more lines; continue with start_line={}]",
+            lines.len() - end,
+            end + 1
+        ));
+    }
+    ToolResult::ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::{handle_for, MemoryLedgerStore, NewItem};
+
+    fn ledger_with(kind: ItemKind, content: &str) -> (MemoryLedgerStore, String, String) {
+        let ledger = MemoryLedgerStore::default();
+        let c = ledger.create_conversation("c").unwrap();
+        ledger
+            .append_item(NewItem::new(&c.id, "r0", 1, ItemKind::UserMessage, "task"))
+            .unwrap();
+        let item = ledger
+            .append_item(NewItem::new(&c.id, "r1", 1, kind, content))
+            .unwrap();
+        (ledger, c.id, item.id)
+    }
+
+    #[test]
+    fn release_truncates_named_items_and_refuses_pinned_ones() {
+        let (ledger, conv, id) = ledger_with(ItemKind::ToolResult, &"line\n".repeat(200));
+        let user = ledger.items(&conv).unwrap()[0].id.clone();
+        let r = release(
+            &ledger,
+            &conv,
+            &json!({"handles": [handle_for(&id), handle_for(&user), "nope"], "reason": "done with it"}),
+        );
+        assert_eq!(r.error_kind, None, "{}", r.content);
+        assert!(r.content.starts_with("released 1 item(s)"), "{}", r.content);
+        assert!(r.content.contains("pinned"), "{}", r.content);
+        let ops = ledger.operations(&conv).unwrap();
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].kind, OperationKind::Truncate);
+        assert_eq!(ops[0].item_ids, vec![id.clone()]);
+        assert_eq!(ops[0].decided_by, RELEASE_DECIDER);
+        assert_eq!(ops[0].reason, "done with it");
+        // Releasing it again names nothing new.
+        let again = release(
+            &ledger,
+            &conv,
+            &json!({"handles": [handle_for(&id)], "reason": "x"}),
+        );
+        assert_eq!(again.error_kind, Some(ErrorKind::InvalidArguments));
+    }
+
+    #[test]
+    fn recall_returns_the_original_in_parts() {
+        let text: String = (1..=10).map(|n| format!("line {n}\n")).collect();
+        let (ledger, conv, id) = ledger_with(ItemKind::ToolResult, &text);
+        let blobs = MemoryLedgerStore::default();
+        let h = handle_for(&id);
+        let r = recall(
+            &ledger,
+            &blobs,
+            &conv,
+            &json!({"handle": h, "start_line": 3, "max_lines": 4}),
+        );
+        assert_eq!(r.error_kind, None, "{}", r.content);
+        assert!(r.content.starts_with(&format!(
+            "recalled tool result {h}, lines 3-6 of 10:\nline 3\n"
+        )));
+        assert!(r.content.contains("continue with start_line=7"));
+        let past = recall(
+            &ledger,
+            &blobs,
+            &conv,
+            &json!({"handle": h, "start_line": 11}),
+        );
+        assert_eq!(past.error_kind, Some(ErrorKind::InvalidArguments));
+    }
+
+    #[test]
+    fn recall_reads_capped_outputs_and_refuses_unknown_handles() {
+        let (ledger, conv, _) = ledger_with(ItemKind::ToolResult, "x");
+        let blobs = MemoryLedgerStore::default();
+        let handle = blobs.put_blob("full output\nsecond line").unwrap();
+        let r = recall(&ledger, &blobs, &conv, &json!({"handle": handle}));
+        assert_eq!(r.error_kind, None, "{}", r.content);
+        assert!(r.content.ends_with("full output\nsecond line"));
+        for bad in ["ctx_0000000000000000", "blob_missing_1"] {
+            let r = recall(&ledger, &blobs, &conv, &json!({"handle": bad}));
+            assert_eq!(r.error_kind, Some(ErrorKind::NotFound), "{bad}");
+        }
+        let r = recall(&ledger, &blobs, &conv, &json!({"handle": "src/lib.rs"}));
+        assert_eq!(r.error_kind, Some(ErrorKind::InvalidArguments));
+    }
+
+    #[test]
+    fn both_definitions_validate_their_own_examples() {
+        use crate::tools::schema::validate;
+        validate(
+            &parameters(RELEASE).unwrap(),
+            &json!({"handles": ["ctx_1"], "reason": "r"}),
+        )
+        .unwrap();
+        validate(
+            &parameters(RECALL).unwrap(),
+            &json!({"handle": "ctx_1", "max_lines": 5}),
+        )
+        .unwrap();
+        assert!(validate(
+            &parameters(RECALL).unwrap(),
+            &json!({"handle": "ctx_1", "x": 1})
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_large_user_message_can_be_released_but_a_small_one_cannot() {
+        let ledger = MemoryLedgerStore::default();
+        let c = ledger.create_conversation("c").unwrap();
+        let big = ledger
+            .append_item(NewItem::new(
+                &c.id,
+                "r0",
+                1,
+                ItemKind::UserMessage,
+                "word ".repeat(3_000),
+            ))
+            .unwrap();
+        let small = ledger
+            .append_item(NewItem::new(&c.id, "r1", 2, ItemKind::UserMessage, "short"))
+            .unwrap();
+        let r = release(
+            &ledger,
+            &c.id,
+            &json!({"handles": [handle_for(&big.id), handle_for(&small.id)], "reason": "pasted log no longer needed"}),
+        );
+        assert_eq!(r.error_kind, None, "{}", r.content);
+        assert!(
+            r.content.contains("pinned"),
+            "the small one is refused: {}",
+            r.content
+        );
+        let ops = ledger.operations(&c.id).unwrap();
+        assert_eq!(ops[0].item_ids, vec![big.id.clone()]);
+    }
+}

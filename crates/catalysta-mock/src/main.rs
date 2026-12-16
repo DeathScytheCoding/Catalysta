@@ -54,6 +54,12 @@
 //!   requests that carry `reasoning_effort` with a 400.
 //! * `--reject-chat-template-kwargs` / `MOCK_REJECT_CHAT_TEMPLATE_KWARGS=1` —
 //!   reject requests that carry `chat_template_kwargs` (the thinking switch).
+//! * `--reject-seed` / `MOCK_REJECT_SEED=1` — reject requests that carry
+//!   `seed` with a 400.
+//! * `--reject-reasoning-budget` / `MOCK_REJECT_REASONING_BUDGET=1` — reject
+//!   requests that carry `reasoning_budget_tokens` with a 400.
+//! * `--stream-error N` — answer the first N streamed chat requests with a
+//!   200 stream whose only event is `data: {"error": …}` (K-030).
 //!
 //! Streams report usage only when the request asks for it with
 //! `stream_options: {"include_usage": true}`, as OpenAI-compatible servers do.
@@ -80,6 +86,8 @@ const CHAT_PATH: &str = "/v1/chat/completions";
 
 /// The number of chat-completion requests seen so far in this process.
 static REQUEST_COUNT: AtomicU32 = AtomicU32::new(0);
+/// Streamed requests answered so far, for `--stream-error`.
+static STREAM_ERRORS_SENT: AtomicU32 = AtomicU32::new(0);
 
 struct Args {
     host: String,
@@ -117,6 +125,12 @@ struct Args {
     reject_reasoning_effort: bool,
     /// Reject `chat_template_kwargs` with a 400.
     reject_chat_template_kwargs: bool,
+    /// Reject `seed` with a 400.
+    reject_seed: bool,
+    /// Reject `reasoning_budget_tokens` with a 400.
+    reject_reasoning_budget: bool,
+    /// Answer this many streamed requests with an in-stream error event.
+    stream_errors: u32,
     /// Scripted replies (`--script FILE`): the reply follows the request's
     /// assistant-message count. Implies streaming.
     script: Option<Script>,
@@ -148,6 +162,9 @@ fn parse_args() -> Args {
         reject_stream_options: false,
         reject_reasoning_effort: false,
         reject_chat_template_kwargs: false,
+        reject_seed: false,
+        reject_reasoning_budget: false,
+        stream_errors: 0,
         script: None,
     };
 
@@ -203,6 +220,11 @@ fn parse_args() -> Args {
             "--reject-stream-options" => args.reject_stream_options = true,
             "--reject-reasoning-effort" => args.reject_reasoning_effort = true,
             "--reject-chat-template-kwargs" => args.reject_chat_template_kwargs = true,
+            "--reject-seed" => args.reject_seed = true,
+            "--reject-reasoning-budget" => args.reject_reasoning_budget = true,
+            "--stream-error" => {
+                args.stream_errors = iter.next().and_then(|v| v.parse().ok()).unwrap_or(1)
+            }
             "--context-window" => {
                 args.context_window = Some(parse_or_exit(iter.next(), "--context-window"))
             }
@@ -226,7 +248,7 @@ fn parse_args() -> Args {
                 }));
             }
             "-h" | "--help" => {
-                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--script FILE] [--context-window N] [--token-skew F] [--code-skew F] [--start-delay-ms MS] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs]");
+                println!("usage: catalysta-mock [--host HOST] [--port PORT] [--fail-models] [--fail-auth] [--fail-once] [--retry-after SECONDS] [--stream] [--slow] [--token-delay-ms MS] [--tool-calls] [--script FILE] [--context-window N] [--token-skew F] [--code-skew F] [--start-delay-ms MS] [--prompt-overhead N] [--usage-factor F] [--no-usage] [--reject-stream-options] [--reject-reasoning-effort] [--reject-chat-template-kwargs] [--reject-seed] [--reject-reasoning-budget] [--stream-error N]");
                 std::process::exit(0);
             }
             other => {
@@ -300,6 +322,12 @@ fn parse_args() -> Args {
     }
     if is_truthy(env::var("MOCK_REJECT_CHAT_TEMPLATE_KWARGS").ok()) {
         args.reject_chat_template_kwargs = true;
+    }
+    if is_truthy(env::var("MOCK_REJECT_REASONING_BUDGET").ok()) {
+        args.reject_reasoning_budget = true;
+    }
+    if is_truthy(env::var("MOCK_REJECT_SEED").ok()) {
+        args.reject_seed = true;
     }
     if is_truthy(env::var("MOCK_TOOL_CALLS").ok()) {
         args.tool_calls = true;
@@ -423,11 +451,19 @@ fn request_wants_stream(body: &str) -> bool {
 /// contract tests can observe incremental arrival.
 fn stream_chat_completion(mut writer: Box<dyn Write + Send>, args: &Args, body: String) {
     let slow = args.slow;
-    let preamble = "HTTP/1.1 200 OK\r\n\
-        Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n\
-        Cache-Control: no-cache\r\n\
-        Connection: keep-alive\r\n\
-        Content-Type: text/event-stream\r\n\r\n";
+    // The whole body is known before it is streamed, so its length is sent
+    // and the client can reuse the connection for its next request (without
+    // it every reply closed its connection, which exhausted local ports in
+    // long soaks, K-034). Each line is written with a CRLF.
+    let length: usize = body.lines().map(|line| line.len() + 2).sum();
+    let preamble = format!(
+        "HTTP/1.1 200 OK\r\n\
+         Date: Thu, 01 Jan 1970 00:00:00 GMT\r\n\
+         Cache-Control: no-cache\r\n\
+         Connection: keep-alive\r\n\
+         Content-Type: text/event-stream\r\n\
+         Content-Length: {length}\r\n\r\n"
+    );
     if writer.write_all(preamble.as_bytes()).is_err() {
         return;
     }
@@ -460,6 +496,22 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         tracing::warn!("rejecting chat_template_kwargs (MOCK_REJECT_CHAT_TEMPLATE_KWARGS)");
         let _ = req.respond(json_response(
             unrecognized_argument_body("chat_template_kwargs"),
+            StatusCode(400),
+        ));
+        return;
+    }
+    if args.reject_reasoning_budget && request.get("reasoning_budget_tokens").is_some() {
+        tracing::warn!("rejecting reasoning_budget_tokens (MOCK_REJECT_REASONING_BUDGET)");
+        let _ = req.respond(json_response(
+            unrecognized_argument_body("reasoning_budget_tokens"),
+            StatusCode(400),
+        ));
+        return;
+    }
+    if args.reject_seed && request.get("seed").is_some() {
+        tracing::warn!("rejecting seed (MOCK_REJECT_SEED)");
+        let _ = req.respond(json_response(
+            unrecognized_argument_body("seed"),
             StatusCode(400),
         ));
         return;
@@ -503,6 +555,15 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         .unwrap_or(false);
     let usage = (usage_requested && !args.no_usage)
         .then(|| (f64::from(true_prompt) * args.usage_factor).round() as u32);
+    if STREAM_ERRORS_SENT.fetch_add(1, Ordering::SeqCst) < args.stream_errors {
+        tracing::warn!("sending an in-stream error event (--stream-error)");
+        let body = format!(
+            "data: {}\n\ndata: [DONE]\n\n",
+            serde_json::json!({"error": {"message": "generation failed", "type": "server_error"}})
+        );
+        stream_chat_completion(req.into_writer(), args, body);
+        return;
+    }
     let body = if let Some(script) = &args.script {
         let (index, step) = script.step_for(&request);
         script_stream_body(index, step, usage.map(usage_block))

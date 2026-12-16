@@ -101,8 +101,10 @@ pub fn command_succeeds(shell: &Shell, dir: &Path, command: &str, timeout_secs: 
     )
 }
 
-/// `git diff --shortstat` of everything in `dir` against its snapshot commit.
-pub fn diff_stat(dir: &Path) -> Result<String> {
+/// `git diff --shortstat` of everything in `dir` against `snapshot`, the
+/// commit the run started from, so changes the agent committed itself are
+/// counted too (K-032).
+pub fn diff_stat(dir: &Path, snapshot: &str) -> Result<String> {
     let add = std::process::Command::new("git")
         .current_dir(dir)
         .args(["-c", "core.fsmonitor=false", "add", "-A"])
@@ -118,6 +120,8 @@ pub fn diff_stat(dir: &Path) -> Result<String> {
             "diff",
             "--cached",
             "--shortstat",
+            snapshot,
+            "--",
         ])
         .output()?;
     Ok(String::from_utf8_lossy(&stat.stdout).trim().to_string())

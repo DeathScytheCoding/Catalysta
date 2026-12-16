@@ -287,6 +287,8 @@ describe('Chat', () => {
     fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'cancel me' } });
     fireEvent.submit(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(sendChatMock).toHaveBeenCalledTimes(1));
+    // Until the reply starts, the line under it says so (D-053).
+    expect(screen.getByText('Waiting for the reply…')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(cancelChatMock).toHaveBeenCalledWith(7));
@@ -297,7 +299,7 @@ describe('Chat', () => {
     });
 
     await waitFor(() => expect(screen.getByText('User cancelled.')).toBeInTheDocument());
-    expect(document.querySelector('.chat__cursor')).toBeNull();
+    expect(document.querySelector('.chat__live')).toBeNull();
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
   });
 
@@ -310,9 +312,27 @@ describe('Chat', () => {
 
   it('shows the core estimate against the input budget', async () => {
     render(<Chat />);
-    await waitFor(() => expect(screen.getByText(/~120 of 1000 input tokens/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/~120 of 1,000 input tokens/)).toBeInTheDocument());
     expect(getContextUsageMock).toHaveBeenCalledWith('p1', 'c1');
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '12');
+    // The meter says the state in words (D-053).
+    expect(screen.getByText('Room for about 880 more tokens')).toBeInTheDocument();
+    expect(screen.getByText('Plenty of room')).toBeInTheDocument();
+  });
+
+  it('sends with Enter, adds a line with Shift+Enter, and keeps Send off while empty', async () => {
+    render(<Chat />);
+    await waitFor(() => expect(screen.getByLabelText('provider profile')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+
+    const box = screen.getByLabelText('chat message');
+    fireEvent.change(box, { target: { value: 'two\nlines' } });
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(sendChatMock).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(sendChatMock).toHaveBeenCalledWith('p1', 'c1', 'two\nlines'));
   });
 
   it('returns a refused message to the input box', async () => {
@@ -550,9 +570,12 @@ describe('Chat', () => {
     sendChatMock.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
     render(<Chat />);
     await startTurn();
-    // While a reply streams, Enter queues the message (there is no Send button).
-    fireEvent.change(screen.getByLabelText('chat message'), { target: { value: 'next one' } });
-    fireEvent.submit(screen.getByLabelText('chat message').closest('form') as HTMLFormElement);
+    // While a reply streams, the box stays editable and Enter queues the
+    // message (there is no Send button; Codex review on PR 8).
+    const box = screen.getByLabelText('chat message');
+    expect(box).toBeEnabled();
+    fireEvent.change(box, { target: { value: 'next one' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
     expect(await screen.findByText('next one')).toBeInTheDocument();
     expect(sendChatMock).toHaveBeenCalledTimes(1);
 
@@ -611,6 +634,53 @@ describe('Chat', () => {
       });
     });
     expect(screen.getByText('No usage reported.')).toBeInTheDocument();
+  });
+
+  it('marks a compaction before the turn it made room for', async () => {
+    render(<Chat />);
+    await startTurn();
+    await waitFor(() => expect(terminalCallbacks['chat-compacted']).toBeDefined());
+    await act(async () => {
+      terminalCallbacks['chat-compacted']({
+        payload: { entryId: 1, replaced: 12, fallback: false, summaryTokens: 300 },
+      });
+    });
+    const note = screen.getByText(/Context compacted: 12 earlier items were summarized/);
+    expect(note).toBeInTheDocument();
+    expect(note.closest('li')).toHaveAttribute('role', 'status');
+    // The note sits before the user's pending message.
+    const items = Array.from(document.querySelectorAll('li.chat__message'));
+    const noteAt = items.findIndex((li) => li.textContent?.startsWith('Context compacted'));
+    const userAt = items.findIndex((li) => li.textContent === 'hi');
+    expect(noteAt).toBeGreaterThanOrEqual(0);
+    expect(noteAt).toBeLessThan(userAt);
+  });
+
+  it('ignores a compaction from another turn', async () => {
+    render(<Chat />);
+    await startTurn();
+    await waitFor(() => expect(terminalCallbacks['chat-compacted']).toBeDefined());
+    await act(async () => {
+      terminalCallbacks['chat-compacted']({
+        payload: { entryId: 99, replaced: 3, fallback: false, summaryTokens: 10 },
+      });
+    });
+    expect(screen.queryByText(/Context compacted/)).not.toBeInTheDocument();
+  });
+
+  it('shows a marker for each summary in resumed history', async () => {
+    resumeChatMock.mockResolvedValue([
+      item(1, 1, 'user_message', 'first'),
+      item(2, 1, 'assistant_message', 'answer'),
+      { ...item(3, 2, 'summary', '[Context summary: ...]'), refs: ['itm_1', 'itm_2'] },
+      item(4, 2, 'user_message', 'second'),
+    ]);
+    render(<Chat />);
+    expect(
+      await screen.findByText(/Context compacted: 2 earlier items were summarized/),
+    ).toBeInTheDocument();
+    // The digest itself is not shown as a message.
+    expect(screen.queryByText('[Context summary: ...]')).not.toBeInTheDocument();
   });
 
   it('starts a new conversation on request', async () => {

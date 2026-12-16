@@ -5,7 +5,6 @@
 //! ledger, the built-in tools, and a temporary workspace. Run
 //! `cargo build --workspace` first so the mock binary is current (K-019).
 
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -14,8 +13,9 @@ use catalysta_core::agent::{
     run_loop, AgentDeps, AgentEvent, Decision, Limit, ReadOnlyPolicy, RunConfig, RunLimits,
     RunReport, StopReason, ToolPolicy,
 };
-use catalysta_core::context::pipeline::TurnDeps;
-use catalysta_core::context::{ItemKind, LedgerStore, MemoryLedgerStore};
+use catalysta_core::context::pipeline::{TurnDeps, TurnEvent};
+use catalysta_core::context::truncation::TruncationSettings;
+use catalysta_core::context::{ItemKind, LedgerStore, MemoryLedgerStore, OperationKind};
 use catalysta_core::conversation::models::ToolCall;
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
 use catalysta_core::request_queue::{CancellationHandle, RequestQueue};
@@ -53,20 +53,20 @@ fn mock_binary() -> PathBuf {
         .join(format!("catalysta-mock{}", std::env::consts::EXE_SUFFIX))
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 /// A temporary directory removed on drop.
 struct Temp(PathBuf);
 
 impl Temp {
+    /// A fresh folder per call: the process id and a counter, never reused
+    /// while the tests run. Free port numbers were used before, and the OS
+    /// hands the same port out again, so two parallel tests could share a
+    /// folder and overwrite each other's mock script.
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("catalysta-agent-{name}-{}", free_port()));
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path =
+            std::env::temp_dir().join(format!("catalysta-agent-{name}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -151,6 +151,31 @@ fn run_with_mock_args(
     cancel: CancellationHandle,
     mock_args: &[&str],
 ) -> Run {
+    run_full(
+        script,
+        limits,
+        window,
+        policy,
+        setup,
+        cancel,
+        mock_args,
+        None,
+        &|_| {},
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_full(
+    script: serde_json::Value,
+    limits: RunLimits,
+    window: u32,
+    policy: &dyn ToolPolicy,
+    setup: impl FnOnce(&std::path::Path),
+    cancel: CancellationHandle,
+    mock_args: &[&str],
+    truncation: Option<TruncationSettings>,
+    watch: &dyn Fn(&AgentEvent),
+) -> Run {
     let dir = Temp::new("run");
     let workspace_dir = dir.0.join("ws");
     std::fs::create_dir_all(&workspace_dir).unwrap();
@@ -182,9 +207,17 @@ fn run_with_mock_args(
         system_prompt: Some("You are a coding agent. Use the tools."),
         prompt: "Do the task.",
         limits,
+        seed: None,
+        policy: catalysta_core::context::policy::ContextPolicy {
+            truncation,
+            ..catalysta_core::context::policy::ContextPolicy::none()
+        },
     };
     let mut events = Vec::new();
-    let report = run_loop(&deps, &config, &cancel, &mut |e| events.push(e));
+    let report = run_loop(&deps, &config, &cancel, &mut |e| {
+        watch(&e);
+        events.push(e)
+    });
     Run {
         report,
         ledger,
@@ -261,6 +294,87 @@ fn a_run_reads_edits_and_completes() {
             .filter(|t| t.state == ExecutionState::Completed)
             .count(),
         2
+    );
+}
+
+#[test]
+fn tier1_truncation_runs_after_each_step_when_enabled() {
+    // PB-020 evidence: a scripted run reads a file, rewrites it, then idles;
+    // the superseded read is truncated in one batch, and later requests carry
+    // its stub, not its text.
+    let body = "fn add(a: i32, b: i32) -> i32 { a - b }\n".repeat(80);
+    let idle = serde_json::json!({"content": "checking", "tool_calls": [{"name": "list_dir", "arguments": {}}]});
+    let mut steps = vec![
+        serde_json::json!({"content": "", "tool_calls": [{"name": "read_file", "arguments": {"path": "lib.rs"}}]}),
+        serde_json::json!({"content": "", "tool_calls": [{"name": "write_file", "arguments": {"path": "lib.rs", "content": "fn add(a: i32, b: i32) -> i32 { a + b }\n"}}]}),
+    ];
+    steps.extend(std::iter::repeat(idle).take(4));
+    steps.push(serde_json::json!({"content": "Done."}));
+    let script = serde_json::json!({ "steps": steps });
+    let file = body.clone();
+    let r = run_full(
+        script,
+        quick_limits(),
+        32_768,
+        &AllowAll,
+        move |ws| std::fs::write(ws.join("lib.rs"), &file).unwrap(),
+        CancellationHandle::new(),
+        &[],
+        Some(TruncationSettings::default()),
+        &|_| {},
+    );
+    assert_eq!(r.report.stop, StopReason::Completed, "{:?}", r.report.stop);
+    let items = r.ledger.items(&r.report.conversation_id).unwrap();
+    let operations = r.ledger.operations(&r.report.conversation_id).unwrap();
+    let read = items
+        .iter()
+        .find(|i| i.kind == ItemKind::ToolResult && i.content.contains("a - b"))
+        .unwrap();
+    let superseded: Vec<_> = operations
+        .iter()
+        .filter(|o| o.decided_by == catalysta_core::context::truncation::decider::SUPERSEDED)
+        .collect();
+    assert_eq!(superseded.len(), 1, "{operations:?}");
+    assert_eq!(superseded[0].item_ids, vec![read.id.clone()]);
+    let recorded = r
+        .events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                AgentEvent::Step {
+                    event: TurnEvent::ContextOperations(_),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(recorded, 1, "one batch, at one step's end");
+    // The ledger still holds the original (AC-CX-3).
+    assert!(read.content.contains("a - b"));
+}
+
+#[test]
+fn without_truncation_nothing_is_truncated() {
+    let body = "x".repeat(4_000);
+    let mut steps = vec![
+        serde_json::json!({"content": "", "tool_calls": [{"name": "read_file", "arguments": {"path": "a.txt"}}]}),
+        serde_json::json!({"content": "", "tool_calls": [{"name": "write_file", "arguments": {"path": "a.txt", "content": "y"}}]}),
+    ];
+    steps.extend(std::iter::repeat(serde_json::json!({"content": "", "tool_calls": [{"name": "list_dir", "arguments": {}}]})).take(4));
+    steps.push(serde_json::json!({"content": "Done."}));
+    let r = run(
+        serde_json::json!({ "steps": steps }),
+        quick_limits(),
+        32_768,
+        &AllowAll,
+        move |ws| std::fs::write(ws.join("a.txt"), &body).unwrap(),
+        CancellationHandle::new(),
+    );
+    let operations = r.ledger.operations(&r.report.conversation_id).unwrap();
+    assert!(
+        operations.iter().all(|o| o.kind == OperationKind::Drop),
+        "{operations:?}"
     );
 }
 
@@ -459,21 +573,52 @@ fn a_denied_call_is_reported_to_the_model() {
 #[cfg(windows)]
 #[test]
 fn cancelling_mid_tool_stops_the_run() {
+    // Cancel once the command is running, not on a fixed timer: under load a
+    // timer could fire before the tool started, and the run then stopped
+    // cancelled with no interrupted execution (K-031).
     let script = serde_json::json!({"steps": [
         {"content": "", "tool_calls": [{"name": "run_command", "arguments": {"command": "Start-Sleep -Seconds 30"}}]},
         {"content": "never"}
     ]});
     let cancel = CancellationHandle::new();
-    let canceller = cancel.clone();
-    let thread = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(2));
-        canceller.cancel();
-    });
-    let started = std::time::Instant::now();
-    let r = run(script, quick_limits(), 16_384, &AllowAll, |_| {}, cancel);
-    thread.join().unwrap();
-    assert_eq!(r.report.stop, StopReason::Cancelled);
-    assert!(started.elapsed() < Duration::from_secs(15));
+    let cancelled_at = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let watch = {
+        let (cancel, cancelled_at) = (cancel.clone(), cancelled_at.clone());
+        move |event: &AgentEvent| {
+            if let AgentEvent::Tool(t) = event {
+                if t.state == ExecutionState::Running {
+                    let (cancel, cancelled_at) = (cancel.clone(), cancelled_at.clone());
+                    // Let the command get going, then cancel it mid-run.
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(500));
+                        *cancelled_at.lock().unwrap() = Some(std::time::Instant::now());
+                        cancel.cancel();
+                    });
+                }
+            }
+        }
+    };
+    let r = run_full(
+        script,
+        quick_limits(),
+        16_384,
+        &AllowAll,
+        |_| {},
+        cancel,
+        &[],
+        None,
+        &watch,
+    );
+    assert_eq!(r.report.stop, StopReason::Cancelled, "{:?}", r.report);
+    let cancelled_at = cancelled_at
+        .lock()
+        .unwrap()
+        .expect("the command reached running");
+    assert!(
+        cancelled_at.elapsed() < Duration::from_secs(15),
+        "the run stopped {:?} after the cancel",
+        cancelled_at.elapsed()
+    );
     let transitions = r.ledger.transitions(&r.report.run_id).unwrap();
     assert_eq!(
         transitions.last().map(|t| t.state),

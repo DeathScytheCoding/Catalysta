@@ -349,6 +349,17 @@ mod tests {
         std::fs::remove_dir(&link).unwrap();
     }
 
+    /// Skip a test this machine cannot run, unless
+    /// `CATALYSTA_REQUIRE_CONFINEMENT_TESTS` is set (CI sets it, so a
+    /// runner that cannot create symlinks or 8.3 names fails instead of
+    /// passing without testing anything; K-025).
+    fn skip(reason: &str) {
+        if std::env::var_os("CATALYSTA_REQUIRE_CONFINEMENT_TESTS").is_some() {
+            panic!("required test cannot run here: {reason}");
+        }
+        eprintln!("skipped: {reason}");
+    }
+
     #[test]
     fn a_symlink_to_outside_is_refused() {
         let (root, out, ws) = setup();
@@ -359,7 +370,7 @@ mod tests {
         let made = std::os::unix::fs::symlink(out.path().join("secret.txt"), &link);
         if made.is_err() {
             // Creating symlinks on Windows needs Developer Mode or admin rights.
-            eprintln!("skipped: cannot create symlinks here ({made:?})");
+            skip(&format!("cannot create symlinks here ({made:?})"));
             return;
         }
         assert!(is_outside(ws.resolve("link.txt")));
@@ -372,9 +383,12 @@ mod tests {
         root.write("a long directory name/file.txt", "x");
         std::fs::create_dir_all(out.path().join("another long name")).unwrap();
         let short = |p: &Path| -> Option<String> {
+            // `raw_arg`: `arg` would escape the inner quotes as `\"`, which
+            // cmd does not understand, so the path never resolved and the
+            // test always reported 8.3 names as disabled (K-025).
+            use std::os::windows::process::CommandExt;
             let output = std::process::Command::new("cmd")
-                .arg("/C")
-                .arg(format!("for %I in (\"{}\") do @echo %~sI", p.display()))
+                .raw_arg(format!("/C for %I in (\"{}\") do @echo %~sI", p.display()))
                 .output()
                 .ok()?;
             let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -382,7 +396,7 @@ mod tests {
         };
         let inside = ws.display_root().join("a long directory name");
         let Some(inside_short) = short(&inside) else {
-            eprintln!("skipped: 8.3 names are disabled on this volume");
+            skip("8.3 names are disabled on this volume");
             return;
         };
         let resolved = ws.resolve(&format!("{inside_short}\\file.txt")).unwrap();

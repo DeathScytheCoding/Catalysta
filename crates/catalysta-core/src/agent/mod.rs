@@ -19,12 +19,14 @@
 
 use std::time::{Duration, Instant};
 
+pub mod context_tools;
+
 use serde::Serialize;
 
 use crate::context::pipeline::{
     self, GuardRefusal, NewToolResult, StepInput, TurnDeps, TurnError, TurnEvent,
 };
-use crate::context::{ItemKind, NewItem};
+use crate::context::{ItemKind, NewItem, OperationKind};
 use crate::conversation::models::ToolCall;
 use crate::request_queue::{CancellationHandle, Priority};
 use crate::tools::blob::BlobStore;
@@ -78,6 +80,13 @@ pub enum Limit {
     TotalTokens,
     WallClock,
 }
+
+/// Empty replies (no text, no tool calls) re-asked in a row before the run
+/// fails.
+pub const MAX_EMPTY_REPLIES: u32 = 2;
+
+/// Who decided to hide an empty reply, as recorded on the operation.
+pub const EMPTY_REPLY_DECIDER: &str = "harness:empty-reply";
 
 /// Why a run ended.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -138,6 +147,11 @@ pub struct RunConfig<'a> {
     pub system_prompt: Option<&'a str>,
     pub prompt: &'a str,
     pub limits: RunLimits,
+    /// A sampling seed sent with every request (EXP-1 block seed, K-024).
+    pub seed: Option<u64>,
+    /// The context machinery the run uses (truncation, ladder, compaction,
+    /// context tools; the sliding window for EXP-1 Arm D).
+    pub policy: crate::context::policy::ContextPolicy,
 }
 
 /// Progress reported while a run works.
@@ -178,6 +192,18 @@ pub struct RunReport {
     pub wall_clock: Duration,
     /// The last reply's text.
     pub final_text: String,
+    /// Replies with neither text nor tool calls (re-asked, see
+    /// [`MAX_EMPTY_REPLIES`]).
+    pub empty_replies: u32,
+    /// Successful `context_recall` calls (EXP-1 M8).
+    pub recalls: u32,
+    /// Full compactions (EXP-1 M5), those that used the fallback digest, and
+    /// those whose first summary passed validation (AC-EX-6).
+    pub compactions: u32,
+    pub compaction_fallbacks: u32,
+    pub compaction_first_pass_valid: u32,
+    /// `read_file` calls on a path whose earlier read was truncated (M8).
+    pub rereads_of_elided: u32,
     /// Whether the run ended because the server rejected a request as longer
     /// than its context window (`ProviderError::ContextOverflow`, EXP-1 M2).
     pub server_overflow: bool,
@@ -218,6 +244,12 @@ pub fn run_loop(
         wall_clock: Duration::ZERO,
         final_text: String::new(),
         server_overflow: false,
+        empty_replies: 0,
+        recalls: 0,
+        compactions: 0,
+        compaction_fallbacks: 0,
+        compaction_first_pass_valid: 0,
+        rereads_of_elided: 0,
     };
     let finish = |mut report: RunReport, stop: StopReason| {
         report.stop = stop;
@@ -256,7 +288,17 @@ pub fn run_loop(
         }
     }
 
-    let tools = deps.registry.openai_tools();
+    let mut tools = deps.registry.openai_tools();
+    if config.policy.context_tools {
+        tools.extend(context_tools::tool_definitions());
+    }
+    let hold_steps = config
+        .policy
+        .truncation
+        .map(|t| t.recall_hold_steps)
+        .unwrap_or(crate::context::truncation::TruncationSettings::default().recall_hold_steps);
+    // Recall results held against truncation: (call id, last step held).
+    let mut holds: Vec<(String, u32)> = Vec::new();
     let cap = report
         .input_budget
         .map(IngestionCap::for_budget)
@@ -285,6 +327,7 @@ pub fn run_loop(
         }
     };
     let mut input = StepInput::User(config.prompt);
+    let mut empty_in_a_row = 0u32;
 
     loop {
         if cancel.is_cancelled() {
@@ -315,12 +358,32 @@ pub fn run_loop(
             }
         };
         let step = report.steps + 1;
+        holds.retain(|(_, until)| *until >= step);
+        let held = match held_items(deps.turn.ledger, config.conversation_id, &holds) {
+            Ok(held) => held,
+            Err(e) => {
+                return finish(
+                    report,
+                    StopReason::Failed {
+                        error: e.to_string(),
+                    },
+                )
+            }
+        };
         let mut approved = 0;
         let outcome = pipeline::run_step(
             &deps.turn,
             config.conversation_id,
             std::mem::replace(&mut input, StepInput::ToolResults(Vec::new())),
-            &tools,
+            pipeline::StepOptions {
+                tools: &tools,
+                seed: config.seed,
+                truncation: config.policy.truncation.as_ref(),
+                held: Some(&held),
+                ladder: config.policy.ladder.as_ref(),
+                compaction: config.policy.compaction.as_ref(),
+                sliding_window: config.policy.sliding_window.as_ref(),
+            },
             entry.id,
             step_cancel.clone(),
             &mut |event| {
@@ -353,6 +416,14 @@ pub fn run_loop(
         };
         report.steps = step;
         report.peak_estimate = report.peak_estimate.max(approved);
+        if let Some(c) = &outcome.compaction {
+            report.compactions += 1;
+            report.compaction_fallbacks += u32::from(c.fallback);
+            report.compaction_first_pass_valid += u32::from(c.first_pass_valid);
+            // Summarizer tokens count toward the run's total (M3).
+            report.prompt_tokens += c.prompt_tokens;
+            report.completion_tokens += c.completion_tokens;
+        }
         let response = &outcome.response;
         if response.usage_reported {
             report.prompt_tokens += u64::from(response.usage.prompt_tokens);
@@ -362,6 +433,47 @@ pub fn run_loop(
             report.prompt_tokens += u64::from(approved);
             report.completion_tokens += u64::from(estimated_completion_tokens(response));
         }
+        if response.tool_calls.is_empty() && response.message.content.trim().is_empty() {
+            // Neither an answer nor a call: not the model declaring itself
+            // done (seen live as a stream with no content and no usage). Hide
+            // the empty reply and ask again with the same context.
+            report.empty_replies += 1;
+            empty_in_a_row += 1;
+            let empty: Vec<String> = outcome
+                .items
+                .iter()
+                .filter(|i| i.kind == ItemKind::AssistantMessage)
+                .map(|i| i.id.clone())
+                .collect();
+            if let Err(e) = deps.turn.ledger.append_operation(
+                config.conversation_id,
+                OperationKind::Drop,
+                &empty,
+                "empty reply",
+                EMPTY_REPLY_DECIDER,
+            ) {
+                return finish(
+                    report,
+                    StopReason::Failed {
+                        error: e.to_string(),
+                    },
+                );
+            }
+            if empty_in_a_row > MAX_EMPTY_REPLIES {
+                return finish(
+                    report,
+                    StopReason::Failed {
+                        error: format!(
+                            "the model sent {empty_in_a_row} empty replies in a row \
+                             (no text and no tool calls)"
+                        ),
+                    },
+                );
+            }
+            input = StepInput::ToolResults(Vec::new());
+            continue;
+        }
+        empty_in_a_row = 0;
         report.final_text = response.message.content.clone();
         if response.tool_calls.is_empty() {
             return finish(report, StopReason::Completed);
@@ -373,45 +485,70 @@ pub fn run_loop(
                 return finish(report, interrupted());
             }
             report.tool_calls += 1;
-            let result = match deps.registry.get(&call.function_name) {
-                Some(spec) => match deps.policy.decide(spec, call) {
-                    Decision::Allow => {
-                        // The run's deadline reaches the tool only through the
-                        // watchdog's cancel, so a tool stopped by the
-                        // wall-clock limit always ends `interrupted`; a second
-                        // deadline here would race the cancel and sometimes
-                        // record a timeout (a failed call) instead.
-                        let deadline = Instant::now() + limits.tool_timeout;
-                        let ctx = ToolContext {
-                            workspace: deps.workspace,
-                            cancel: &step_cancel,
-                            deadline,
-                        };
-                        match executor.execute(&report.run_id, call, &ctx, &mut |t| {
-                            on_event(AgentEvent::Tool(t.clone()))
-                        }) {
-                            Ok(result) => result,
-                            Err(e) => {
-                                return finish(
-                                    report,
-                                    StopReason::Failed {
-                                        error: e.to_string(),
-                                    },
-                                )
+            let name = call.function_name.as_str();
+            if name == "read_file"
+                && reads_elided_path(deps.turn.ledger, config.conversation_id, call)
+            {
+                report.rereads_of_elided += 1;
+            }
+            let context_tool = config.policy.context_tools
+                && matches!(name, context_tools::RELEASE | context_tools::RECALL);
+            let result = if context_tool {
+                run_context_tool(deps, config.conversation_id, call, cap)
+            } else {
+                match deps.registry.get(&call.function_name) {
+                    Some(spec) => match deps.policy.decide(spec, call) {
+                        Decision::Allow => {
+                            // The run's deadline reaches the tool only through the
+                            // watchdog's cancel, so a tool stopped by the
+                            // wall-clock limit always ends `interrupted`; a second
+                            // deadline here would race the cancel and sometimes
+                            // record a timeout (a failed call) instead.
+                            let deadline = Instant::now() + limits.tool_timeout;
+                            let ctx = ToolContext {
+                                workspace: deps.workspace,
+                                cancel: &step_cancel,
+                                deadline,
+                            };
+                            match executor.execute(&report.run_id, call, &ctx, &mut |t| {
+                                on_event(AgentEvent::Tool(t.clone()))
+                            }) {
+                                Ok(result) => result,
+                                Err(e) => {
+                                    return finish(
+                                        report,
+                                        StopReason::Failed {
+                                            error: e.to_string(),
+                                        },
+                                    )
+                                }
                             }
                         }
-                    }
-                    Decision::Deny(reason) => {
-                        report.denied_tool_calls += 1;
-                        ToolResult::error(ErrorKind::Denied, reason)
-                    }
-                },
-                // Unknown tools are reported by the registry with the list.
-                None => executor.registry.call(
-                    call,
-                    &ToolContext::new(deps.workspace, cancel, Duration::from_secs(1)),
-                ),
+                        Decision::Deny(reason) => {
+                            report.denied_tool_calls += 1;
+                            ToolResult::error(ErrorKind::Denied, reason)
+                        }
+                    },
+                    // Unknown tools are reported by the registry with the list.
+                    None => executor.registry.call(
+                        call,
+                        &ToolContext::new(deps.workspace, cancel, Duration::from_secs(1)),
+                    ),
+                }
             };
+            // A call whose arguments were cut off by the reply limit reads as
+            // invalid JSON; say what happened so the model writes in parts
+            // instead of guessing (K-036).
+            let result =
+                if response.cut_off && result.error_kind == Some(ErrorKind::InvalidArguments) {
+                    ToolResult::error(ErrorKind::InvalidArguments, cut_off_message(deps))
+                } else {
+                    result
+                };
+            if context_tool && name == context_tools::RECALL && result.error_kind.is_none() {
+                report.recalls += 1;
+                holds.push((call.id.clone(), step + hold_steps));
+            }
             match result.error_kind {
                 Some(ErrorKind::InvalidArguments | ErrorKind::UnknownTool) => {
                     report.malformed_tool_calls += 1
@@ -438,6 +575,118 @@ pub fn run_loop(
         }
         input = StepInput::ToolResults(results);
     }
+}
+
+/// Run a context tool for `call`: validate, execute, and cap a recall.
+/// What a call whose arguments the reply limit cut off is told (K-036).
+pub fn cut_off_message(deps: &AgentDeps<'_>) -> String {
+    let limit = crate::context::pipeline::profile_budget(deps.turn.profile)
+        .map(|budget| format!("{} tokens", budget.reserve))
+        .unwrap_or_else(|_| "its limit".to_string());
+    format!(
+        "your reply reached the output limit ({limit}, thinking included) and was cut off, so \
+         this call's arguments are incomplete and nothing was done. Write large files in parts: \
+         create the file with a first part of at most about 300 lines, then add the rest with \
+         further calls"
+    )
+}
+
+fn run_context_tool(
+    deps: &AgentDeps<'_>,
+    conversation_id: &str,
+    call: &ToolCall,
+    cap: IngestionCap,
+) -> ToolResult {
+    let name = call.function_name.as_str();
+    let schema = context_tools::parameters(name).expect("a context tool");
+    if let Err(e) = crate::tools::schema::validate(&schema, &call.arguments) {
+        return ToolResult::error(ErrorKind::InvalidArguments, e);
+    }
+    if name == context_tools::RELEASE {
+        return context_tools::release(deps.turn.ledger, conversation_id, &call.arguments);
+    }
+    let result = context_tools::recall(
+        deps.turn.ledger,
+        deps.blobs,
+        conversation_id,
+        &call.arguments,
+    );
+    match crate::tools::cap::apply(result.clone(), name, cap, deps.blobs) {
+        Ok(capped) => capped,
+        Err(_) => result,
+    }
+}
+
+/// The ledger ids of the results of held recall calls.
+fn held_items(
+    ledger: &dyn crate::context::LedgerStore,
+    conversation_id: &str,
+    holds: &[(String, u32)],
+) -> anyhow::Result<std::collections::HashSet<String>> {
+    if holds.is_empty() {
+        return Ok(Default::default());
+    }
+    Ok(ledger
+        .items(conversation_id)?
+        .into_iter()
+        .filter(|i| i.kind == ItemKind::ToolResult)
+        .filter(|i| {
+            i.refs
+                .first()
+                .is_some_and(|id| holds.iter().any(|(held, _)| held == id))
+        })
+        .map(|i| i.id)
+        .collect())
+}
+
+/// Whether a `read_file` call names a path whose earlier read is truncated
+/// in the current view (EXP-1 M8, a re-read of elided content).
+fn reads_elided_path(
+    ledger: &dyn crate::context::LedgerStore,
+    conversation_id: &str,
+    call: &ToolCall,
+) -> bool {
+    let norm = |p: &str| {
+        p.trim()
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .to_lowercase()
+    };
+    let Some(path) = call
+        .arguments
+        .get("path")
+        .and_then(|p| p.as_str())
+        .map(norm)
+    else {
+        return false;
+    };
+    let (Ok(items), Ok(ops)) = (
+        ledger.items(conversation_id),
+        ledger.operations(conversation_id),
+    ) else {
+        return false;
+    };
+    let reads: std::collections::HashMap<String, String> = items
+        .iter()
+        .filter(|i| i.kind == ItemKind::ToolCall)
+        .flat_map(|i| serde_json::from_str::<Vec<ToolCall>>(&i.content).unwrap_or_default())
+        .filter(|c| c.function_name == "read_file")
+        .filter_map(|c| {
+            let p = c.arguments.get("path")?.as_str()?.to_string();
+            Some((c.id, norm(&p)))
+        })
+        .collect();
+    crate::context::view::compute(&items, &ops).iter().any(|v| {
+        matches!(
+            v.state,
+            crate::context::view::ItemState::Truncated | crate::context::view::ItemState::Compacted
+        ) && v.item.kind == ItemKind::ToolResult
+            && v.item
+                .refs
+                .first()
+                .and_then(|id| reads.get(id))
+                .is_some_and(|p| *p == path)
+    })
 }
 
 /// Cancels its handle when the outer handle is cancelled or the deadline
@@ -580,5 +829,433 @@ mod tests {
         assert_eq!(limits.max_steps, 200);
         assert_eq!(limits.max_total_tokens, 20_000_000);
         assert_eq!(limits.max_wall_clock, Duration::from_secs(14_400));
+    }
+    /// Replies in order, then repeats the last one.
+    #[derive(Debug)]
+    struct Replies(std::sync::Mutex<Vec<crate::conversation::NormalizedResponse>>);
+
+    impl crate::provider::traits::Provider for Replies {
+        fn id(&self) -> &str {
+            "replies"
+        }
+        fn display_name(&self) -> &str {
+            "Replies"
+        }
+        fn check_connectivity(&self) -> crate::provider::openai::ProviderConnectivity {
+            crate::provider::openai::ProviderConnectivity::Connected {
+                message: "ok".into(),
+            }
+        }
+        fn discover_models(&self) -> Vec<crate::provider::openai::ModelInfo> {
+            Vec::new()
+        }
+        fn probe_capabilities(&self) -> crate::provider::capabilities::ModelCapabilities {
+            Default::default()
+        }
+        fn chat(
+            &self,
+            _messages: Vec<crate::conversation::Message>,
+            _cancel: Option<CancellationHandle>,
+            _on_event: &mut dyn FnMut(
+                crate::conversation::NormalizedResponse,
+            )
+                -> Result<(), crate::provider::errors::ProviderError>,
+        ) -> Result<crate::conversation::NormalizedResponse, crate::provider::errors::ProviderError>
+        {
+            let mut replies = self.0.lock().unwrap();
+            let reply = if replies.len() > 1 {
+                replies.remove(0)
+            } else {
+                replies[0].clone()
+            };
+            Ok(reply)
+        }
+    }
+
+    fn run_replies(texts: &[&str]) -> (RunReport, crate::context::MemoryLedgerStore, String) {
+        use crate::context::LedgerStore;
+        let replies = Replies(std::sync::Mutex::new(
+            texts
+                .iter()
+                .map(|t| {
+                    let mut r = crate::conversation::NormalizedResponse::text(*t);
+                    r.usage_reported = true;
+                    r.usage.prompt_tokens = 50;
+                    r
+                })
+                .collect(),
+        ));
+        let ledger = crate::context::MemoryLedgerStore::default();
+        let queue = crate::request_queue::RequestQueue::default();
+        let mut profile = crate::settings::ProviderProfile::with_id("p");
+        profile.model.context_window = Some(16_384);
+        profile.model.max_output_tokens = Some(256);
+        profile.model.thinking_enabled = false;
+        let registry = ToolRegistry::default();
+        let dir = std::env::temp_dir().join(crate::context::new_id("agent-empty"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let workspace = Workspace::new(&dir).unwrap();
+        let conversation = ledger.create_conversation("c").unwrap();
+        let deps = AgentDeps {
+            turn: TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &replies,
+                profile: &profile,
+            },
+            blobs: &ledger,
+            executions: &ledger,
+            registry: &registry,
+            policy: &ReadOnlyPolicy,
+            workspace: &workspace,
+        };
+        let config = RunConfig {
+            conversation_id: &conversation.id,
+            system_prompt: None,
+            prompt: "do it",
+            limits: RunLimits {
+                max_steps: 20,
+                max_total_tokens: 1_000_000,
+                max_wall_clock: Duration::from_secs(60),
+                tool_timeout: Duration::from_secs(10),
+            },
+            seed: None,
+            policy: crate::context::policy::ContextPolicy::none(),
+        };
+        let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |_| {});
+        let _ = std::fs::remove_dir_all(&dir);
+        (report, ledger, conversation.id)
+    }
+
+    #[test]
+    fn an_empty_reply_is_asked_again_not_taken_as_done() {
+        use crate::context::{view, LedgerStore};
+        let (report, ledger, conversation) = run_replies(&["", "  ", "all done"]);
+        assert_eq!(report.stop, StopReason::Completed);
+        assert_eq!(report.final_text, "all done");
+        assert_eq!(report.empty_replies, 2);
+        assert_eq!(report.steps, 3);
+        // The empty replies are in the ledger but not in the view.
+        let items = ledger.items(&conversation).unwrap();
+        let ops = ledger.operations(&conversation).unwrap();
+        let v = view::compute(&items, &ops);
+        let sent: Vec<String> = view::sent_items(&v)
+            .iter()
+            .filter(|s| s.kind == ItemKind::AssistantMessage)
+            .map(|s| s.content.to_string())
+            .collect();
+        assert_eq!(sent, vec!["all done".to_string()]);
+        assert!(ops.iter().any(|o| o.decided_by == EMPTY_REPLY_DECIDER));
+    }
+
+    #[test]
+    fn too_many_empty_replies_in_a_row_fail_the_run() {
+        let (report, _, _) = run_replies(&[""]);
+        assert!(
+            matches!(&report.stop, StopReason::Failed { error } if error.contains("empty replies")),
+            "{:?}",
+            report.stop
+        );
+        assert_eq!(report.empty_replies, MAX_EMPTY_REPLIES + 1);
+    }
+    /// Decides a reply from the messages sent.
+    type Decide = dyn Fn(&[crate::conversation::Message]) -> crate::conversation::NormalizedResponse
+        + Send
+        + Sync;
+
+    /// A provider that decides each reply from the messages it is sent.
+    struct Reactive(Box<Decide>);
+
+    impl std::fmt::Debug for Reactive {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Reactive")
+        }
+    }
+
+    impl crate::provider::traits::Provider for Reactive {
+        fn id(&self) -> &str {
+            "reactive"
+        }
+        fn display_name(&self) -> &str {
+            "Reactive"
+        }
+        fn check_connectivity(&self) -> crate::provider::openai::ProviderConnectivity {
+            crate::provider::openai::ProviderConnectivity::Connected {
+                message: "ok".into(),
+            }
+        }
+        fn discover_models(&self) -> Vec<crate::provider::openai::ModelInfo> {
+            Vec::new()
+        }
+        fn probe_capabilities(&self) -> crate::provider::capabilities::ModelCapabilities {
+            Default::default()
+        }
+        fn chat(
+            &self,
+            messages: Vec<crate::conversation::Message>,
+            _cancel: Option<CancellationHandle>,
+            _on_event: &mut dyn FnMut(
+                crate::conversation::NormalizedResponse,
+            )
+                -> Result<(), crate::provider::errors::ProviderError>,
+        ) -> Result<crate::conversation::NormalizedResponse, crate::provider::errors::ProviderError>
+        {
+            let mut r = (self.0)(&messages);
+            r.usage_reported = true;
+            r.usage.prompt_tokens = 100;
+            Ok(r)
+        }
+    }
+
+    fn call_reply(name: &str, args: serde_json::Value) -> crate::conversation::NormalizedResponse {
+        let mut r = crate::conversation::NormalizedResponse::text("");
+        r.tool_calls = vec![ToolCall {
+            id: String::new(),
+            function_name: name.into(),
+            arguments: args,
+        }];
+        r
+    }
+
+    /// Run a two-step loop whose first reply is a read call with raw,
+    /// unparseable arguments, cut off or not; return the call's result text.
+    fn malformed_call_result(cut_off: bool) -> String {
+        use crate::context::LedgerStore;
+        let provider = Reactive(Box::new(move |messages| {
+            let steps = messages
+                .iter()
+                .filter(|m| m.role == crate::conversation::models::Role::Assistant)
+                .count();
+            if steps == 0 {
+                let mut r = call_reply(
+                    "read_file",
+                    serde_json::Value::String(r#"{"path": "a.txt", "start_li"#.into()),
+                );
+                r.cut_off = cut_off;
+                return r;
+            }
+            crate::conversation::NormalizedResponse::text("done")
+        }));
+        let dir = std::env::temp_dir().join(crate::context::new_id("agent-cutoff"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger = crate::context::MemoryLedgerStore::default();
+        let queue = crate::request_queue::RequestQueue::default();
+        let mut profile = crate::settings::ProviderProfile::with_id("p");
+        profile.model.context_window = Some(32_768);
+        profile.model.max_output_tokens = Some(256);
+        profile.model.thinking_enabled = false;
+        let registry =
+            crate::tools::builtin_registry(crate::tools::command::Shell::platform_default());
+        let workspace = Workspace::new(&dir).unwrap();
+        let conversation = ledger.create_conversation("c").unwrap();
+        let deps = AgentDeps {
+            turn: TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &provider,
+                profile: &profile,
+            },
+            blobs: &ledger,
+            executions: &ledger,
+            registry: &registry,
+            policy: &ReadOnlyPolicy,
+            workspace: &workspace,
+        };
+        let config = RunConfig {
+            conversation_id: &conversation.id,
+            system_prompt: None,
+            prompt: "do it",
+            limits: RunLimits {
+                max_steps: 5,
+                max_total_tokens: 10_000_000,
+                max_wall_clock: Duration::from_secs(60),
+                tool_timeout: Duration::from_secs(10),
+            },
+            seed: None,
+            policy: crate::context::policy::ContextPolicy::none(),
+        };
+        let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |_| {});
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(report.stop, StopReason::Completed, "{:?}", report.stop);
+        assert_eq!(report.malformed_tool_calls, 1, "still counted as malformed");
+        ledger
+            .items(&conversation.id)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.kind == ItemKind::ToolResult)
+            .expect("the call was answered")
+            .content
+    }
+
+    #[test]
+    fn a_call_cut_off_by_the_reply_limit_is_told_so() {
+        // K-036: the model hears that its reply was cut off and how to write
+        // instead, not only that the arguments are not valid JSON.
+        let cut = malformed_call_result(true);
+        assert!(
+            cut.contains("reached the output limit (256 tokens"),
+            "{cut}"
+        );
+        assert!(cut.contains("Write large files in parts"), "{cut}");
+        let plain = malformed_call_result(false);
+        assert!(plain.contains("not valid JSON"), "{plain}");
+        assert!(!plain.contains("output limit"), "{plain}");
+    }
+
+    #[test]
+    fn a_recalled_item_is_held_and_counted() {
+        use crate::context::{view, LedgerStore};
+        // Reads a big file, idles until the read is elided, recalls it from
+        // the stub's handle, then idles and finishes.
+        let provider = Reactive(Box::new(|messages| {
+            let all: String = messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let recalled = messages.iter().any(|m| {
+                m.tool_calls
+                    .iter()
+                    .any(|c| c.function_name == context_tools::RECALL)
+            });
+            let steps = messages
+                .iter()
+                .filter(|m| m.role == crate::conversation::models::Role::Assistant)
+                .count();
+            if steps == 0 {
+                return call_reply("read_file", json!({"path": "big.txt"}));
+            }
+            if !recalled {
+                if let Some(at) = all.find("handle=ctx_") {
+                    let handle: String = all[at + 7..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect();
+                    return call_reply(context_tools::RECALL, json!({"handle": handle}));
+                }
+            }
+            if steps < 30 {
+                return call_reply("list_dir", json!({}));
+            }
+            crate::conversation::NormalizedResponse::text("done")
+        }));
+        let dir = std::env::temp_dir().join(crate::context::new_id("agent-recall"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("big.txt"), "some file content here\n".repeat(150)).unwrap();
+        let ledger = crate::context::MemoryLedgerStore::default();
+        let queue = crate::request_queue::RequestQueue::default();
+        let mut profile = crate::settings::ProviderProfile::with_id("p");
+        profile.model.context_window = Some(32_768);
+        profile.model.max_output_tokens = Some(256);
+        profile.model.thinking_enabled = false;
+        let registry =
+            crate::tools::builtin_registry(crate::tools::command::Shell::platform_default());
+        let workspace = Workspace::new(&dir).unwrap();
+        let conversation = ledger.create_conversation("c").unwrap();
+        let deps = AgentDeps {
+            turn: TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &provider,
+                profile: &profile,
+            },
+            blobs: &ledger,
+            executions: &ledger,
+            registry: &registry,
+            policy: &ReadOnlyPolicy,
+            workspace: &workspace,
+        };
+        let settings = crate::context::truncation::TruncationSettings {
+            recency_steps: 1,
+            stale_steps: 2,
+            stale_min_tokens: 100,
+            reduce_min_tokens: 300,
+            recall_hold_steps: 5,
+        };
+        let config = RunConfig {
+            conversation_id: &conversation.id,
+            system_prompt: None,
+            prompt: "do it",
+            limits: RunLimits {
+                max_steps: 40,
+                max_total_tokens: 10_000_000,
+                max_wall_clock: Duration::from_secs(60),
+                tool_timeout: Duration::from_secs(10),
+            },
+            seed: None,
+            policy: crate::context::policy::ContextPolicy {
+                truncation: Some(settings),
+                context_tools: true,
+                ..crate::context::policy::ContextPolicy::none()
+            },
+        };
+        // The step at which each item was first truncated.
+        let mut truncated_at: std::collections::HashMap<String, u32> = Default::default();
+        let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |e| {
+            if let AgentEvent::Step {
+                step,
+                event: crate::context::pipeline::TurnEvent::ContextOperations(ops),
+            } = e
+            {
+                for op in ops.iter().filter(|o| o.kind == OperationKind::Truncate) {
+                    for id in &op.item_ids {
+                        truncated_at.entry(id.clone()).or_insert(step);
+                    }
+                }
+            }
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(report.stop, StopReason::Completed, "{:?}", report.stop);
+        assert_eq!(report.recalls, 1);
+        let items = ledger.items(&conversation.id).unwrap();
+        let ops = ledger.operations(&conversation.id).unwrap();
+        let recall_result = items
+            .iter()
+            .find(|i| {
+                i.kind == ItemKind::ToolResult
+                    && i.refs.get(1).map(String::as_str) == Some(context_tools::RECALL)
+            })
+            .expect("a recall result");
+        assert!(recall_result
+            .content
+            .starts_with("recalled tool result ctx_"));
+        // The recall's call is in step `recall_step`; its result is held
+        // through step recall_step + 5, then the doubled stale threshold
+        // (2 x 2) applies.
+        let mut runs: Vec<&str> = Vec::new();
+        for it in &items {
+            if !runs.contains(&it.run_id.as_str()) {
+                runs.push(it.run_id.as_str());
+            }
+        }
+        let recall_call = items
+            .iter()
+            .find(|i| i.kind == ItemKind::ToolCall && i.content.contains(context_tools::RECALL))
+            .unwrap();
+        let recall_step = runs.iter().position(|r| *r == recall_call.run_id).unwrap() as u32;
+        if let Some(at) = truncated_at.get(&recall_result.id) {
+            assert!(
+                *at > recall_step + 5,
+                "truncated at step {at} during the hold (recall at {recall_step})"
+            );
+        }
+        let truncations_of_recall = ops
+            .iter()
+            .filter(|o| o.kind == OperationKind::Truncate && o.item_ids.contains(&recall_result.id))
+            .count();
+        assert!(truncations_of_recall <= 1, "no oscillation");
+        let v = view::compute(&items, &ops);
+        let _ = view::to_messages(&view::sent_items(&v));
+    }
+
+    #[test]
+    fn context_tools_are_offered_only_when_enabled() {
+        let (report, _, _) = run_replies(&["done"]);
+        assert_eq!(report.recalls, 0);
+        let defs = context_tools::tool_definitions();
+        assert_eq!(defs.len(), 2);
     }
 }

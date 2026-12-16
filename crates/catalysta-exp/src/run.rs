@@ -13,6 +13,7 @@ use catalysta_core::context::pipeline::{TurnDeps, TurnEvent, TurnWarning};
 use catalysta_core::context::{LedgerStore, SqliteLedgerStore};
 use catalysta_core::credentials::Secret;
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
+use catalysta_core::provider::traits::Provider;
 use catalysta_core::request_queue::{CancellationHandle, RequestQueue};
 use catalysta_core::settings::ProviderProfile;
 use catalysta_core::tools::builtin_registry;
@@ -100,6 +101,10 @@ pub struct RunRecord {
     /// with any is reviewed before its score is used.
     #[serde(default)]
     pub hidden_material_flags: Vec<HiddenMaterialFlag>,
+    /// Whether the server rejected `seed`, so the block seed was not sent
+    /// after the first rejection (K-024).
+    #[serde(default)]
+    pub seed_rejected: bool,
     /// The hidden suite's verdict (see [`crate::score`]).
     pub score: Option<crate::score::Score>,
     /// M1–M13 for this run (see [`crate::metrics`]).
@@ -143,12 +148,20 @@ impl<'a> Runner<'a> {
     /// repository, the plan directory, and the output directory.
     fn hidden_material(&self, subject: &Subject, workspace: &Path) -> HiddenMaterial {
         let repo = subject.repo.as_deref().map(|r| self.plan.path(r));
+        let suite_dir = subject
+            .suite
+            .as_ref()
+            .and_then(|s| s.dir.as_deref())
+            .map(|d| self.plan.path(d));
         let mut paths: Vec<(&str, &Path)> = vec![
             ("plan directory", self.plan.base_dir.as_path()),
             ("run output directory", self.options.out_dir.as_path()),
         ];
         if let Some(repo) = &repo {
             paths.push(("source repository", repo.as_path()));
+        }
+        if let Some(suite_dir) = &suite_dir {
+            paths.push(("hidden suite source", suite_dir.as_path()));
         }
         HiddenMaterial::new(&paths, workspace)
     }
@@ -187,8 +200,31 @@ impl<'a> Runner<'a> {
         )
     }
 
+    /// What [`crate::progress`] needs to know about `run`.
+    pub fn planned(&self, run: &ScheduledRun) -> Result<crate::progress::PlannedRun> {
+        let subject = self.subject(&run.subject)?;
+        let limits = subject.limits();
+        Ok(crate::progress::PlannedRun {
+            index: run.index,
+            subject: run.subject.clone(),
+            arm: run.arm.clone(),
+            workload: subject.workload,
+            max_steps: limits.max_steps,
+            max_wall_clock: limits.max_wall_clock,
+        })
+    }
+
     /// Execute `run` and write its record. Returns the record.
     pub fn execute(&self, run: &ScheduledRun) -> Result<RunRecord> {
+        self.execute_with_progress(run, &mut |_| {})
+    }
+
+    /// [`Self::execute`], calling `on_step` with each new step number.
+    pub fn execute_with_progress(
+        &self,
+        run: &ScheduledRun,
+        on_step: &mut dyn FnMut(u32),
+    ) -> Result<RunRecord> {
         let subject = self.subject(&run.subject)?;
         let arm = arm(&run.arm)?;
         let name = Self::run_name(run);
@@ -261,6 +297,8 @@ impl<'a> Runner<'a> {
             system_prompt: self.system_prompt.as_deref(),
             prompt: &prompt,
             limits: subject.limits(),
+            seed: Some(run.block_seed),
+            policy: arm.policy,
         };
 
         let started_at_ms = catalysta_core::event::Event::now_ms();
@@ -278,6 +316,9 @@ impl<'a> Runner<'a> {
         let cancel = CancellationHandle::new();
         let report = run_loop(&deps, &config, &cancel, &mut |event| match event {
             AgentEvent::Step { step, event } => {
+                if step != current_step {
+                    on_step(step);
+                }
                 current_step = step;
                 match event {
                     TurnEvent::Started { estimate, .. } => step_estimates.push(estimate),
@@ -328,7 +369,10 @@ impl<'a> Runner<'a> {
                 item.content_hash != catalysta_core::context::content_hash(item.kind, &item.content)
             })
             .count() as u32;
-        let diff_stat = crate::score::diff_stat(copy.path()).unwrap_or_default();
+        let diff_stat = copy
+            .snapshot_commit()
+            .and_then(|snapshot| crate::score::diff_stat(copy.path(), snapshot).ok())
+            .unwrap_or_default();
 
         let mut record = RunRecord {
             experiment: self.plan.experiment.clone(),
@@ -339,6 +383,7 @@ impl<'a> Runner<'a> {
             dry_run: self.options.dry_run,
             started_at_ms,
             report,
+            seed_rejected: provider.seed_option_rejected(),
             step_estimates,
             truncation_warnings,
             server_overflow_errors,
@@ -398,6 +443,7 @@ pub fn profile_for(endpoint: &crate::plan::Endpoint, arm: &Arm, base_url: &str) 
     profile.model.context_window = Some(arm.window);
     profile.model.max_output_tokens = Some(endpoint.max_output_tokens);
     profile.model.thinking_enabled = endpoint.thinking;
+    profile.model.thinking_budget_tokens = endpoint.thinking_budget_tokens;
     profile.model.response_start_timeout_ms = endpoint.response_start_timeout_secs * 1000;
     if endpoint.thinking {
         profile.capabilities.can_think = Some(true);
@@ -441,6 +487,28 @@ mod tests {
         assert_eq!(plan.reserve, Some(ReasoningLevel::High));
         assert!(!plan.disable_thinking);
         assert_eq!(profile.model.context_window, Some(131_072));
+    }
+
+    #[test]
+    fn a_fixed_thinking_budget_gives_every_arm_the_same_reply_budget() {
+        // D-059: R at 128k and the 32k arms reserve the same 8,192 tokens.
+        let mut endpoint = endpoint(true, Some(ReasoningLevel::High));
+        endpoint.thinking_budget_tokens = Some(4_096);
+        let budgets: Vec<_> = ["R", "A", "B", "D"]
+            .iter()
+            .map(|id| {
+                let arm = crate::plan::arm(id).unwrap();
+                catalysta_core::context::pipeline::profile_budget(&profile_for(
+                    &endpoint, &arm, "u",
+                ))
+                .unwrap()
+            })
+            .collect();
+        assert!(budgets
+            .iter()
+            .all(|b| b.reserve == 8_192 && b.reasoning_reserve == 4_096));
+        assert_eq!(budgets[0].input_budget, 110_592);
+        assert_eq!(budgets[1].input_budget, 22_118);
     }
 
     #[test]

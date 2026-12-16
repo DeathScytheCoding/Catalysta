@@ -119,6 +119,11 @@ pub struct NormalizedResponse {
     /// counts (`PR-10`).
     #[serde(default)]
     pub usage_reported: bool,
+    /// Whether the server stopped the reply at `max_tokens`
+    /// (`finish_reason: "length"`), so its text or tool-call arguments may be
+    /// incomplete (K-036).
+    #[serde(default)]
+    pub cut_off: bool,
 }
 
 impl NormalizedResponse {
@@ -130,6 +135,7 @@ impl NormalizedResponse {
             usage: Usage::default(),
             reasoning: String::new(),
             usage_reported: false,
+            cut_off: false,
         }
     }
 }
@@ -186,6 +192,7 @@ mod tests {
             },
             reasoning: "thinking".to_string(),
             usage_reported: true,
+            cut_off: false,
         };
         let json = serde_json::to_string(&response).unwrap();
         let decoded: NormalizedResponse = serde_json::from_str(&json).unwrap();

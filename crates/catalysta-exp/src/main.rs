@@ -4,8 +4,10 @@
 //! catalysta-exp schedule  --plan PLAN
 //! catalysta-exp run       --plan PLAN --out DIR [--dry-run] [--only SUBJECT]
 //!                         [--max-runs N] [--keep-copies] [--copies DIR] [--mock PATH]
-//!                         [--shell powershell|cmd|sh]
+//!                         [--shell powershell|cmd|sh] [--max-hours H]
+//!                         [--expect-w1-mins M] [--expect-w2-mins M]
 //! catalysta-exp summarize --out DIR
+//! catalysta-exp progress  --out DIR
 //! catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]
 //! ```
 
@@ -15,6 +17,7 @@ use anyhow::{bail, Context, Result};
 use catalysta_core::tools::command::Shell;
 use catalysta_exp::metrics::{read_metrics, write_outputs};
 use catalysta_exp::plan::Plan;
+use catalysta_exp::progress::Progress;
 use catalysta_exp::run::{Runner, RunnerOptions};
 use catalysta_exp::schedule::schedule;
 
@@ -22,7 +25,9 @@ const USAGE: &str = "usage:
   catalysta-exp schedule  --plan PLAN
   catalysta-exp run       --plan PLAN --out DIR [--dry-run] [--only SUBJECT] [--max-runs N]
                           [--keep-copies] [--copies DIR] [--mock PATH] [--shell powershell|cmd|sh]
+                          [--max-hours H] [--expect-w1-mins M] [--expect-w2-mins M]
   catalysta-exp summarize --out DIR
+  catalysta-exp progress  --out DIR
   catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]";
 
 #[derive(Default)]
@@ -32,6 +37,9 @@ struct Args {
     dry_run: bool,
     only: Option<String>,
     max_runs: Option<usize>,
+    max_hours: Option<f64>,
+    expect_w1_mins: Option<f64>,
+    expect_w2_mins: Option<f64>,
     keep_copies: bool,
     copies: Option<PathBuf>,
     mock: Option<PathBuf>,
@@ -52,6 +60,9 @@ fn parse(mut rest: impl Iterator<Item = String>) -> Result<Args> {
             "--dry-run" => args.dry_run = true,
             "--only" => args.only = Some(value()?),
             "--max-runs" => args.max_runs = Some(value()?.parse()?),
+            "--max-hours" => args.max_hours = Some(value()?.parse()?),
+            "--expect-w1-mins" => args.expect_w1_mins = Some(value()?.parse()?),
+            "--expect-w2-mins" => args.expect_w2_mins = Some(value()?.parse()?),
             "--keep-copies" => args.keep_copies = true,
             "--copies" => args.copies = Some(value()?.into()),
             "--mock" => args.mock = Some(value()?.into()),
@@ -75,6 +86,25 @@ fn shell(name: Option<&str>) -> Result<Shell> {
     })
 }
 
+/// Write the core's log (requests, retries, empty streams) to `path` at info
+/// level, or as `RUST_LOG` says.
+fn log_to(path: &std::path::Path) -> Result<()> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("opening {}", path.display()))?;
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(false)
+        .with_writer(std::sync::Mutex::new(file))
+        .try_init()
+        .map_err(|e| anyhow::anyhow!("logging: {e}"))?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut argv = std::env::args().skip(1);
     let Some(command) = argv.next() else {
@@ -95,6 +125,8 @@ fn main() -> Result<()> {
             let copies = args
                 .copies
                 .unwrap_or_else(|| std::env::temp_dir().join("catalysta-exp-copies"));
+            std::fs::create_dir_all(&out)?;
+            log_to(&out.join("runner.log"))?;
             let runner = Runner::new(
                 &plan,
                 RunnerOptions {
@@ -127,12 +159,95 @@ fn main() -> Result<()> {
                 .filter(|r| args.only.as_ref().map_or(true, |only| &r.subject == only))
                 .take(args.max_runs.unwrap_or(usize::MAX))
                 .collect();
+            // Resume (D-049): runs with a record are done; an unfinished run's
+            // database is moved aside so the run can start again.
+            let runs_dir = out.join("runs");
+            let total = runs.len();
+            let runs: Vec<_> = runs
+                .into_iter()
+                .filter(|run| {
+                    !runs_dir
+                        .join(format!("{}.json", Runner::run_name(run)))
+                        .exists()
+                })
+                .collect();
+            if runs.len() < total {
+                eprintln!(
+                    "{} of {total} runs already have records; resuming",
+                    total - runs.len()
+                );
+            }
             for run in &runs {
+                let db = runs_dir.join(format!("{}.sqlite", Runner::run_name(run)));
+                if db.exists() {
+                    let stamp = catalysta_core::event::Event::now_ms();
+                    for suffix in ["", "-wal", "-shm"] {
+                        let from = PathBuf::from(format!("{}{suffix}", db.display()));
+                        if from.exists() {
+                            let to = PathBuf::from(format!(
+                                "{}.incomplete-{stamp}{suffix}",
+                                db.display()
+                            ));
+                            std::fs::rename(&from, &to)
+                                .with_context(|| format!("moving aside {}", from.display()))?;
+                        }
+                    }
+                    eprintln!("moved aside the unfinished run's database {}", db.display());
+                }
+            }
+            let night_budget = args
+                .max_hours
+                .map(|h| std::time::Duration::from_secs_f64(h * 3600.0));
+            let mut expectation = catalysta_exp::night::Expectation::new(
+                std::time::Duration::from_secs_f64(args.expect_w1_mins.unwrap_or(25.0) * 60.0),
+                std::time::Duration::from_secs_f64(args.expect_w2_mins.unwrap_or(55.0) * 60.0),
+            );
+            let night_started = std::time::Instant::now();
+            let block_starts: std::collections::HashMap<usize, usize> =
+                catalysta_exp::night::blocks(&runs)
+                    .into_iter()
+                    .map(|range| (range.start, range.len()))
+                    .collect();
+            let planned = runs
+                .iter()
+                .map(|run| runner.planned(run))
+                .collect::<Result<Vec<_>>>()?;
+            let mut progress = Progress::new(planned);
+            let _ = progress.write(&out);
+            for (position, run) in runs.iter().enumerate() {
+                let workload = runner.planned(run)?.workload;
+                if let (Some(budget), Some(len)) = (night_budget, block_starts.get(&position)) {
+                    if !catalysta_exp::night::block_fits(
+                        night_started.elapsed(),
+                        budget,
+                        workload,
+                        *len,
+                        &expectation,
+                    ) {
+                        eprintln!(
+                            "the night's budget is reached; {} runs are left for the next night \
+                             (run the same command with the same --out)",
+                            runs.len() - position
+                        );
+                        break;
+                    }
+                }
+                let run_started = std::time::Instant::now();
                 eprintln!(
                     "run {}: {} r{} arm {}",
                     run.index, run.subject, run.repeat, run.arm
                 );
-                match runner.execute(run) {
+                progress.start_run(position);
+                let _ = progress.write(&out);
+                let result = runner.execute_with_progress(run, &mut |step| {
+                    progress.step(step);
+                    eprintln!("  {}", progress.line());
+                    let _ = progress.write(&out);
+                });
+                progress.finish_run(result.as_ref().map_or(0, |r| r.report.steps));
+                expectation.record(workload, run_started.elapsed());
+                let _ = progress.write(&out);
+                match result {
                     Ok(record) => {
                         eprintln!(
                             "  -> {:?}, {} steps, score {:?}",
@@ -150,9 +265,26 @@ fn main() -> Result<()> {
                     // A failed run is reported and the next one starts.
                     Err(e) => eprintln!("  -> runner error: {e:#}"),
                 }
+                eprintln!("  {}", progress.line());
             }
             write_outputs(&out, &read_metrics(&out)?)?;
             eprintln!("wrote {}", out.display());
+        }
+        "progress" => {
+            let out = args.out.context("--out is required")?;
+            let path = out.join("progress.json");
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {} (has the run started?)", path.display()))?;
+            let snapshot: catalysta_exp::progress::Snapshot = serde_json::from_str(&text)?;
+            let age = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs())
+                .saturating_sub(snapshot.updated_at);
+            println!(
+                "{} (updated {} ago)",
+                catalysta_exp::progress::format_line(&snapshot),
+                catalysta_exp::progress::duration_text(age)
+            );
         }
         "summarize" => {
             let out = args.out.context("--out is required")?;

@@ -1,0 +1,141 @@
+/* App shell: the rail on the left, the stage on the right. Below 1000 px wide
+ * the rail narrows to icons. The app always fills its window, so the
+ * breakpoints are plain media queries. */
+
+.shell {
+  height: 100%;
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-5) var(--space-3) var(--space-4);
+}
+
+.rail__mark {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-2) var(--space-5);
+  color: var(--color-tide);
+}
+
+.rail__name {
+  color: var(--color-text);
+  font-size: 18px;
+  font-weight: var(--weight-bold);
+}
+
+.rail__list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rail__bottom {
+  margin-top: auto;
+}
+
+.rail__item {
+  --icon-fill: var(--color-bg);
+  width: 100%;
+  justify-content: flex-start;
+  gap: var(--space-3);
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+
+.rail__item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-accent-soft) 55%, transparent);
+  color: var(--color-text);
+}
+
+.rail__item[aria-current='page'] {
+  --icon-fill: var(--color-accent-soft);
+  background: var(--color-accent-soft);
+  color: var(--color-text);
+  font-weight: var(--weight-bold);
+}
+
+.rail__item svg {
+  width: 20px;
+  height: 20px;
+}
+
+.rail__tag {
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+/* The stage. The named areas are for the IDE panes of Sprints 10 and 11; their
+ * tracks are zero until those panes set --pane-explorer, --pane-chat, and
+ * --pane-bottom. Today's screens span every area. */
+.stage {
+  display: grid;
+  grid-template-areas:
+    'explorer editor chat'
+    'explorer bottom chat';
+  grid-template-columns: var(--pane-explorer, 0px) minmax(0, 1fr) var(--pane-chat, 0px);
+  grid-template-rows: minmax(0, 1fr) var(--pane-bottom, 0px);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-3) var(--space-3) var(--space-3) 0;
+}
+
+/* A screen: one sheet on the stage that scrolls inside itself. */
+.screen {
+  grid-area: 1 / 1 / -1 / -1;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: 0 0 0 1px var(--color-line-soft);
+  overflow: hidden;
+}
+
+@media (max-width: 1000px) {
+  .shell {
+    grid-template-columns: var(--rail-width-compact) minmax(0, 1fr);
+  }
+
+  .rail {
+    padding-inline: var(--space-2);
+  }
+
+  .rail__mark {
+    justify-content: center;
+    margin-inline: 0;
+  }
+
+  .rail__item {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .rail__name,
+  .rail__label,
+  .rail__tag {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}

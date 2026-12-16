@@ -108,6 +108,18 @@ pub trait Provider: Send + Sync + std::fmt::Debug {
     fn thinking_option_rejected(&self) -> bool {
         false
     }
+
+    /// Whether the endpoint rejected the `seed` parameter, so later requests
+    /// go without it (K-024).
+    fn seed_option_rejected(&self) -> bool {
+        false
+    }
+
+    /// Whether the endpoint rejected `reasoning_budget_tokens`, so later
+    /// requests go without it.
+    fn reasoning_budget_rejected(&self) -> bool {
+        false
+    }
 }
 
 /// Options for one chat request.
@@ -127,6 +139,13 @@ pub struct ChatOptions {
     /// Tool definitions offered to the model (the OpenAI `tools` array,
     /// `TL-1`). Empty means no tools are offered.
     pub tools: Vec<serde_json::Value>,
+    /// A sampling seed (`seed`), so repeats of an EXP-1 block sample alike
+    /// where the server honors it (K-024). `None` leaves it to the server.
+    pub seed: Option<u64>,
+    /// The most tokens the model may think (`reasoning_budget_tokens`), so
+    /// thinking cannot use up the reply's share of `max_tokens` (D-058).
+    /// `None` leaves it to the server.
+    pub reasoning_budget: Option<u32>,
 }
 
 /// A provider that can be constructed from a provider profile.

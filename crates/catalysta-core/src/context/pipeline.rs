@@ -15,14 +15,20 @@
 //! The escalation ladder (truncation, folding, compaction) has no rungs until
 //! Sprints 6–7, so a guard failure aborts the turn with an actionable error.
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 use super::budget::{self, Budget, BudgetError};
 use super::calibration::{Calibration, CalibrationStore, UsageObservation};
+use super::compaction::{self, CompactionSettings};
+use super::policy::{SlidingWindowSettings, SLIDING_WINDOW_DECIDER};
+use super::pressure::{self, LadderSettings, Level};
 use super::store::{next_turn, LedgerStore};
+use super::truncation::{self, TruncationSettings};
 use super::view;
-use super::{estimate, new_id, ItemKind, LedgerItem, NewItem, OperationKind};
-use crate::conversation::NormalizedResponse;
+use super::{estimate, new_id, ContextOperation, ItemKind, LedgerItem, NewItem, OperationKind};
+use crate::conversation::{Message, NormalizedResponse};
 use crate::provider::errors::ProviderError;
 use crate::provider::traits::{ChatOptions, Provider};
 use crate::request_queue::{CancellationHandle, QueueEntryId, RequestQueue};
@@ -30,6 +36,32 @@ use crate::settings::ProviderProfile;
 
 /// Who decided the reasoning drop, as recorded on the operation.
 pub const REASONING_DROP_DECIDER: &str = "harness:PR-7";
+
+/// Per-step request options that are not part of the profile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StepOptions<'a> {
+    /// Tool definitions offered to the model (the OpenAI `tools` array). They
+    /// count toward the guard's estimate.
+    pub tools: &'a [serde_json::Value],
+    /// A sampling seed to send (K-024); dropped once the server rejects it.
+    pub seed: Option<u64>,
+    /// Tier-1 truncation applied after the step's reply (`CX-5`), or `None`
+    /// for none (EXP-1 Arms R, A, D).
+    pub truncation: Option<&'a TruncationSettings>,
+    /// Items a recall protects from truncation (`CX-5c`).
+    pub held: Option<&'a HashSet<String>>,
+    /// The pressure ladder (`CX-6`): with `truncation`, the step-end batch
+    /// uses the current level's settings, and levels 1–2 run before the guard
+    /// refuses. `None` for no ladder (EXP-1 Arms R, A, D).
+    pub ladder: Option<&'a LadderSettings>,
+    /// Last-resort compaction (`CX-7`) when the request is still over the
+    /// level-3 threshold or the guard would refuse; `None` for none (EXP-1
+    /// Arms R and D).
+    pub compaction: Option<&'a CompactionSettings>,
+    /// The experiment-only sliding window (EXP-1 Arm D); see
+    /// [`super::policy::SlidingWindowSettings`].
+    pub sliding_window: Option<&'a SlidingWindowSettings>,
+}
 
 /// What a turn needs.
 pub struct TurnDeps<'a> {
@@ -78,6 +110,13 @@ pub enum TurnEvent {
     Delta(NormalizedResponse),
     /// Something the user should know about the endpoint.
     Warning(TurnWarning),
+    /// Context operations recorded after the reply (Tier-1 truncation).
+    ContextOperations(Vec<ContextOperation>),
+    /// The view was compacted before the request (`CX-7`): a notable event.
+    Compacted {
+        summary: LedgerItem,
+        report: CompactionReport,
+    },
 }
 
 /// A non-fatal finding about the endpoint.
@@ -94,6 +133,9 @@ pub enum TurnWarning {
     ThinkingOptionRejected,
     /// Reported prompt tokens are far below the estimate (`PR-11`).
     SuspectedTruncation { reported: u32, estimated: u32 },
+    /// The server rejected a request the guard had passed as too long; the
+    /// view was shrunk and the request sent once more (`CX-8`, K-020).
+    ServerOverflowRetried { limit: Option<u32> },
 }
 
 impl TurnWarning {
@@ -123,6 +165,16 @@ impl TurnWarning {
                  (for example LM Studio's context length or llama.cpp's --ctx-size) and disable \
                  context shifting."
             ),
+            TurnWarning::ServerOverflowRetried { limit } => match limit {
+                Some(limit) => format!(
+                    "The model server rejected a request as longer than its {limit}-token context, \
+                     although Catalysta estimated it would fit. Catalysta shrank the context and \
+                     sent it again. Check that the profile's context window matches the server."
+                ),
+                None => "The model server rejected a request as too long, although Catalysta \
+                    estimated it would fit. Catalysta shrank the context and sent it again."
+                    .to_string(),
+            },
         }
     }
 }
@@ -206,6 +258,30 @@ pub struct TurnOutcome {
     pub items: Vec<LedgerItem>,
     /// The conversation's context usage after the turn.
     pub usage: ContextUsage,
+    /// The compaction this step ran before its request, if any (`CX-7`).
+    pub compaction: Option<CompactionReport>,
+}
+
+/// What a compaction did (EXP-1 M5 and M3; first-pass validity for AC-EX-6).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactionReport {
+    /// Items replaced by the summary.
+    pub replaced: usize,
+    /// Whether the deterministic fallback digest was used.
+    pub fallback: bool,
+    /// Summarizer requests made (0 when the transcript could not fit).
+    pub attempts: u32,
+    /// Whether the first summarizer reply passed validation.
+    pub first_pass_valid: bool,
+    /// Tokens the summarizer requests used.
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    /// The summary item's raw token estimate.
+    pub summary_tokens: u32,
+    /// Whether a summarizer request was rejected as too long by the server
+    /// (counted as a server overflow, AC-CX-1).
+    pub summarizer_overflow: bool,
 }
 
 /// How full a conversation's context is, for the context meter.
@@ -284,12 +360,20 @@ pub fn thinking_plan(profile: &ProviderProfile) -> ThinkingPlan {
     }
 }
 
+/// The thinking budget to send: the reasoning reserve whenever the model
+/// thinks, so the server stops thinking there and the reply keeps its share of
+/// `max_tokens` (D-058). `None` when nothing is reserved for thinking.
+pub fn thinking_budget(thinking: &ThinkingPlan, budget: &Budget) -> Option<u32> {
+    (thinking.reserve.is_some() && budget.reasoning_reserve > 0).then_some(budget.reasoning_reserve)
+}
+
 /// The profile's budget.
 pub fn profile_budget(profile: &ProviderProfile) -> Result<Budget, BudgetError> {
-    budget::compute(
+    budget::compute_with_thinking(
         profile.model.context_window,
         profile.model.max_output_tokens,
         thinking_plan(profile).reserve,
+        profile.model.thinking_budget_tokens,
         f64::from(profile.model.safety_margin_percent.min(100)) / 100.0,
     )
 }
@@ -416,19 +500,27 @@ fn unique_call_ids(calls: &mut [crate::conversation::models::ToolCall], items: &
     }
 }
 
-/// Run one step of the agent loop: record `input`, offer `tools`, and send.
-/// Like [`run_turn`], but for any [`StepInput`].
+/// Run one step of the agent loop: record `input`, offer the tools in
+/// `options`, and send. Like [`run_turn`], but for any [`StepInput`].
 pub fn run_step(
     deps: &TurnDeps<'_>,
     conversation_id: &str,
     input: StepInput<'_>,
-    tools: &[serde_json::Value],
+    options: StepOptions<'_>,
     entry_id: QueueEntryId,
     cancel: CancellationHandle,
     on_event: &mut dyn FnMut(TurnEvent),
 ) -> Result<TurnOutcome, TurnError> {
     let slot = wait_for_slot(deps.queue, entry_id, &cancel)?;
-    run_step_in_slot(deps, slot, conversation_id, input, tools, cancel, on_event)
+    run_step_in_slot(
+        deps,
+        slot,
+        conversation_id,
+        input,
+        options,
+        cancel,
+        on_event,
+    )
 }
 
 /// Run one chat turn. See the module documentation for the steps.
@@ -461,7 +553,29 @@ pub fn run_turn_in_slot(
         slot,
         conversation_id,
         StepInput::User(text),
-        &[],
+        StepOptions::default(),
+        cancel,
+        on_event,
+    )
+}
+
+/// [`run_turn_in_slot`] with step options, for a conversation that runs a
+/// [`super::policy::ContextPolicy`] (the desktop chat, D-046(7)).
+pub fn run_turn_in_slot_with(
+    deps: &TurnDeps<'_>,
+    slot: TurnSlot<'_>,
+    conversation_id: &str,
+    text: &str,
+    options: StepOptions<'_>,
+    cancel: CancellationHandle,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<TurnOutcome, TurnError> {
+    run_step_in_slot(
+        deps,
+        slot,
+        conversation_id,
+        StepInput::User(text),
+        options,
         cancel,
         on_event,
     )
@@ -475,19 +589,22 @@ pub fn run_step_in_slot(
     slot: TurnSlot<'_>,
     conversation_id: &str,
     input: StepInput<'_>,
-    tools: &[serde_json::Value],
+    options: StepOptions<'_>,
     cancel: CancellationHandle,
     on_event: &mut dyn FnMut(TurnEvent),
 ) -> Result<TurnOutcome, TurnError> {
     let _slot = slot;
+    let tools = options.tools;
 
     let budget = profile_budget(deps.profile).map_err(TurnError::Budget)?;
     let mut calibration = deps
         .calibration
         .load_calibration(&calibration_key(deps.profile))
         .map_err(storage)?;
-    let items = deps.ledger.items(conversation_id).map_err(storage)?;
-    let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+    let mut items = deps.ledger.items(conversation_id).map_err(storage)?;
+    let mut operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+    let none_held = HashSet::new();
+    let held = options.held.unwrap_or(&none_held);
 
     let run_id = new_id("run");
     let (turn, new_items) = match &input {
@@ -519,15 +636,34 @@ pub fn run_step_in_slot(
         .iter()
         .map(|item| item.token_estimate)
         .fold(estimate::tools_tokens(tools), u32::saturating_add);
-    let (raw_estimate, estimate) = preflight(
+    let margin = deps.profile.model.uncalibrated_margin_percent;
+    let mut guarded = preflight(
         &items,
         &operations,
         new_tokens,
         &calibration,
-        deps.profile.model.uncalibrated_margin_percent,
+        margin,
         &budget,
-    )
-    .map_err(|refusal| {
+    );
+    let relief = Relief {
+        deps,
+        conversation_id,
+        run_id: &run_id,
+        turn,
+        options: &options,
+        held,
+        calibration: calibration.clone(),
+        margin,
+        cancel: &cancel,
+    };
+    // The request loop below reloads the items, so only the operations
+    // and the guard's result are kept here.
+    let (_, relieved_ops, relieved, mut compaction_report) = relieve(
+        &relief, items, operations, new_tokens, &budget, guarded, false, on_event,
+    )?;
+    operations = relieved_ops;
+    guarded = relieved;
+    let (mut raw_estimate, mut estimate) = guarded.map_err(|refusal| {
         tracing::info!(
             estimate = refusal.estimate,
             input_budget = refusal.input_budget,
@@ -535,6 +671,9 @@ pub fn run_step_in_slot(
         );
         TurnError::Guard(refusal)
     })?;
+    let sent_level = options
+        .ladder
+        .map(|l| l.level(pressure::utilization(estimate, budget.input_budget)));
 
     let mut appended = Vec::with_capacity(new_items.len());
     for item in new_items {
@@ -553,60 +692,123 @@ pub fn run_step_in_slot(
         }),
     }
 
-    let items = deps.ledger.items(conversation_id).map_err(storage)?;
-    let view = view::compute(&items, &operations);
-    let messages = view::to_messages(&view::sent_items(&view));
-    let thinking = thinking_plan(deps.profile);
-    let options = ChatOptions {
-        max_tokens: Some(budget.reserve),
-        include_usage: !calibration.usage_option_rejected,
-        reasoning_effort: thinking
-            .reasoning_effort
-            .filter(|_| !calibration.reasoning_option_rejected)
-            .map(str::to_string),
-        disable_thinking: thinking.disable_thinking && !calibration.thinking_option_rejected,
-        tools: tools.to_vec(),
-    };
-    let result =
-        deps.provider
-            .chat_with_options(messages, &options, Some(cancel.clone()), &mut |delta| {
+    let mut overflow_retried = false;
+    let mut response = loop {
+        items = deps.ledger.items(conversation_id).map_err(storage)?;
+        let view = view::compute(&items, &operations);
+        let messages = view::to_messages(&view::sent_items(&view));
+        let thinking = thinking_plan(deps.profile);
+        let chat_options = ChatOptions {
+            max_tokens: Some(budget.reserve),
+            include_usage: !calibration.usage_option_rejected,
+            reasoning_effort: thinking
+                .reasoning_effort
+                .filter(|_| !calibration.reasoning_option_rejected)
+                .map(str::to_string),
+            disable_thinking: thinking.disable_thinking && !calibration.thinking_option_rejected,
+            tools: tools.to_vec(),
+            seed: options.seed,
+            reasoning_budget: thinking_budget(&thinking, &budget),
+        };
+        let result = deps.provider.chat_with_options(
+            messages,
+            &chat_options,
+            Some(cancel.clone()),
+            &mut |delta| {
                 on_event(TurnEvent::Delta(delta));
                 Ok(())
-            });
+            },
+        );
 
-    if deps.provider.usage_option_rejected() && !calibration.usage_option_rejected {
-        calibration.usage_option_rejected = true;
-        on_event(TurnEvent::Warning(TurnWarning::UsageOptionRejected));
-    }
-    if deps.provider.reasoning_option_rejected() && !calibration.reasoning_option_rejected {
-        calibration.reasoning_option_rejected = true;
-        on_event(TurnEvent::Warning(TurnWarning::ReasoningOptionRejected));
-    }
-    if deps.provider.thinking_option_rejected() && !calibration.thinking_option_rejected {
-        calibration.thinking_option_rejected = true;
-        on_event(TurnEvent::Warning(TurnWarning::ThinkingOptionRejected));
-    }
+        if deps.provider.usage_option_rejected() && !calibration.usage_option_rejected {
+            calibration.usage_option_rejected = true;
+            on_event(TurnEvent::Warning(TurnWarning::UsageOptionRejected));
+        }
+        if deps.provider.reasoning_option_rejected() && !calibration.reasoning_option_rejected {
+            calibration.reasoning_option_rejected = true;
+            on_event(TurnEvent::Warning(TurnWarning::ReasoningOptionRejected));
+        }
+        if deps.provider.thinking_option_rejected() && !calibration.thinking_option_rejected {
+            calibration.thinking_option_rejected = true;
+            on_event(TurnEvent::Warning(TurnWarning::ThinkingOptionRejected));
+        }
 
-    let mut response = match result {
-        Ok(response) => response,
-        Err(e) => {
-            // Usage-option state may have changed even on failure.
-            let _ = deps
-                .calibration
-                .save_calibration(&calibration_key(deps.profile), &calibration);
-            if cancel.is_cancelled() {
-                return Err(TurnError::Cancelled);
-            }
-            if let ProviderError::ContextOverflow(message) = &e {
-                // The guard should make this impossible: record it as a defect.
+        match result {
+            Ok(response) => break response,
+            Err(ProviderError::ContextOverflow(message))
+                if !overflow_retried && !cancel.is_cancelled() =>
+            {
                 tracing::error!(
                     target: "catalysta::defect",
                     estimate,
                     input_budget = budget.input_budget,
                     "server reported a context overflow after the guard passed: {message}"
                 );
+                overflow_retried = true;
+                let limit = overflow_limit(&message);
+                let target = overflow_target(limit, &budget, estimate);
+                let operations_now = deps.ledger.operations(conversation_id).map_err(storage)?;
+                // The step's input items are already in the ledger; the tool
+                // definitions are not, and they are sent again.
+                let tools_cost = estimate::tools_tokens(tools);
+                let check = preflight(
+                    &items,
+                    &operations_now,
+                    tools_cost,
+                    &calibration,
+                    margin,
+                    &target,
+                );
+                let (_, relieved_ops, relieved, report) = relieve(
+                    &relief,
+                    items.clone(),
+                    operations_now,
+                    tools_cost,
+                    &target,
+                    check,
+                    true,
+                    on_event,
+                )?;
+                operations = relieved_ops;
+                if report.is_some() {
+                    compaction_report = report;
+                }
+                // The retry is a new, smaller request: its estimates replace
+                // the rejected one's for calibration and the usage record.
+                match relieved {
+                    Ok((raw, relieved_estimate)) => {
+                        raw_estimate = raw;
+                        estimate = relieved_estimate;
+                    }
+                    Err(_) => {
+                        tracing::warn!("the view could not be shrunk below the server's limit");
+                        return Err(TurnError::Provider(ProviderError::ContextOverflow(message)));
+                    }
+                }
+                on_event(TurnEvent::Warning(TurnWarning::ServerOverflowRetried {
+                    limit,
+                }));
+                continue;
             }
-            return Err(TurnError::Provider(e));
+            Err(e) => {
+                // Usage-option state may have changed even on failure.
+                let _ = deps
+                    .calibration
+                    .save_calibration(&calibration_key(deps.profile), &calibration);
+                if cancel.is_cancelled() {
+                    return Err(TurnError::Cancelled);
+                }
+                if let ProviderError::ContextOverflow(message) = &e {
+                    // The guard should make this impossible: record it as a defect.
+                    tracing::error!(
+                        target: "catalysta::defect",
+                        estimate,
+                        input_budget = budget.input_budget,
+                        "server reported a context overflow after the guard passed: {message}"
+                    );
+                }
+                return Err(TurnError::Provider(e));
+            }
         }
     };
 
@@ -653,6 +855,8 @@ pub fn run_step_in_slot(
             "total_tokens": response.usage.total_tokens,
             "raw_estimate": raw_estimate,
             "estimate": estimate,
+            "utilization": (pressure::utilization(estimate, budget.input_budget) * 10_000.0).round() / 10_000.0,
+            "pressure_level": sent_level.map(Level::number),
         })
         .to_string(),
         Vec::new(),
@@ -668,6 +872,33 @@ pub fn run_step_in_slot(
                 REASONING_DROP_DECIDER,
             )
             .map_err(storage)?;
+    }
+
+    if let Some(base) = options.truncation {
+        // One batch at the step's end (`CX-10`), at the current level.
+        let items = deps.ledger.items(conversation_id).map_err(storage)?;
+        let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+        let current = view::compute(&items, &operations);
+        let settings = match options.ladder {
+            Some(ladder) => {
+                let raw = view::raw_estimate(&view::sent_items(&current))
+                    .saturating_add(estimate::tools_tokens(tools));
+                let level = ladder.level(pressure::utilization(
+                    calibration.apply(raw, margin),
+                    budget.input_budget,
+                ));
+                pressure::adjusted(base, level)
+            }
+            None => *base,
+        };
+        let batch = truncation::plan(&items, &current, &settings, held);
+        if !batch.is_empty() {
+            let recorded = deps
+                .ledger
+                .append_operations(conversation_id, &batch)
+                .map_err(storage)?;
+            on_event(TurnEvent::ContextOperations(recorded));
+        }
     }
 
     match calibration.observe(raw_estimate, reported) {
@@ -691,7 +922,504 @@ pub fn run_step_in_slot(
         response,
         items: appended,
         usage,
+        compaction: compaction_report,
     })
+}
+
+/// What the relief steps need from their step.
+struct Relief<'a, 'd> {
+    deps: &'a TurnDeps<'d>,
+    conversation_id: &'a str,
+    run_id: &'a str,
+    turn: u32,
+    options: &'a StepOptions<'a>,
+    held: &'a HashSet<String>,
+    calibration: Calibration,
+    margin: u32,
+    cancel: &'a CancellationHandle,
+}
+
+/// What relief leaves: items, operations, the guard's result, and the
+/// compaction report if one ran.
+type Relieved = (
+    Vec<LedgerItem>,
+    Vec<ContextOperation>,
+    Result<(u32, u32), GuardRefusal>,
+    Option<CompactionReport>,
+);
+
+/// Bring a request within `budget` if it is not (`CX-6`, `CX-7`, `CX-8`):
+/// levels 1 and 2 of the ladder, then compaction above its threshold or on a
+/// refusal. `force` treats the request as over budget (after a server
+/// overflow). Returns the items, operations, and guard result afterwards,
+/// and the compaction report if one ran.
+#[allow(clippy::too_many_arguments)]
+fn relieve(
+    r: &Relief<'_, '_>,
+    items: Vec<LedgerItem>,
+    mut operations: Vec<ContextOperation>,
+    new_tokens: u32,
+    budget: &Budget,
+    mut guarded: Result<(u32, u32), GuardRefusal>,
+    force: bool,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<Relieved, TurnError> {
+    let deps = r.deps;
+    let mut items = items;
+    if guarded.is_err() || force {
+        if let (Some(base), Some(_)) = (r.options.truncation, r.options.ladder) {
+            for level in [Level::L1, Level::L2] {
+                let batch = truncation::plan(
+                    &items,
+                    &view::compute(&items, &operations),
+                    &pressure::adjusted(base, level),
+                    r.held,
+                );
+                if !batch.is_empty() {
+                    let recorded = deps
+                        .ledger
+                        .append_operations(r.conversation_id, &batch)
+                        .map_err(storage)?;
+                    on_event(TurnEvent::ContextOperations(recorded));
+                    operations = deps.ledger.operations(r.conversation_id).map_err(storage)?;
+                }
+                guarded = preflight(
+                    &items,
+                    &operations,
+                    new_tokens,
+                    &r.calibration,
+                    r.margin,
+                    budget,
+                );
+                if guarded.is_ok() {
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(window) = r.options.sliding_window {
+        let over = force
+            || match &guarded {
+                Err(_) => true,
+                Ok((_, est)) => {
+                    pressure::utilization(*est, budget.input_budget) * 100.0
+                        > f64::from(window.trigger_percent)
+                }
+            };
+        if over {
+            let current = view::compute(&items, &operations);
+            let steps = items
+                .iter()
+                .map(|i| i.run_id.as_str())
+                .collect::<HashSet<_>>()
+                .len() as u32;
+            // Keep as many recent steps as possible, at least one.
+            let mut chosen: Option<Vec<String>> = None;
+            for keep in (1..steps).rev() {
+                let ids = compaction::select(&items, &current, keep);
+                if ids.is_empty() {
+                    continue;
+                }
+                let mut trial = operations.clone();
+                trial.push(ContextOperation {
+                    id: new_id("op"),
+                    seq: operations.last().map_or(1, |o| o.seq + 1),
+                    conversation_id: r.conversation_id.to_string(),
+                    kind: OperationKind::Drop,
+                    item_ids: ids.clone(),
+                    reason: String::new(),
+                    decided_by: SLIDING_WINDOW_DECIDER.into(),
+                    created_at: 0,
+                });
+                let fits = matches!(
+                    preflight(&items, &trial, new_tokens, &r.calibration, r.margin, budget),
+                    Ok((_, est)) if pressure::utilization(est, budget.input_budget) * 100.0
+                        <= f64::from(window.target_percent)
+                );
+                chosen = Some(ids);
+                if fits {
+                    break;
+                }
+            }
+            if let Some(ids) = chosen {
+                let recorded = deps
+                    .ledger
+                    .append_operations(
+                        r.conversation_id,
+                        &[super::NewOperation::new(
+                            OperationKind::Drop,
+                            ids,
+                            "sliding window: oldest steps dropped",
+                            SLIDING_WINDOW_DECIDER,
+                        )],
+                    )
+                    .map_err(storage)?;
+                on_event(TurnEvent::ContextOperations(recorded));
+                operations = deps.ledger.operations(r.conversation_id).map_err(storage)?;
+                guarded = preflight(
+                    &items,
+                    &operations,
+                    new_tokens,
+                    &r.calibration,
+                    r.margin,
+                    budget,
+                );
+            }
+        }
+    }
+    let mut report = None;
+    if let Some(settings) = r.options.compaction {
+        let over = match &guarded {
+            Err(_) => true,
+            Ok((_, est)) => {
+                pressure::utilization(*est, budget.input_budget) * 100.0
+                    > f64::from(settings.trigger_percent)
+            }
+        };
+        if over {
+            let ctx = CompactionContext {
+                deps,
+                conversation_id: r.conversation_id,
+                run_id: r.run_id,
+                turn: r.turn,
+                budget,
+                calibration: &r.calibration,
+                margin: r.margin,
+                new_tokens,
+                cancel: r.cancel,
+            };
+            if let Some(done) = compact_now(&ctx, &items, &operations, settings, on_event)? {
+                items = deps.ledger.items(r.conversation_id).map_err(storage)?;
+                operations = deps.ledger.operations(r.conversation_id).map_err(storage)?;
+                guarded = preflight(
+                    &items,
+                    &operations,
+                    new_tokens,
+                    &r.calibration,
+                    r.margin,
+                    budget,
+                );
+                report = Some(done);
+            }
+        }
+    }
+    Ok((items, operations, guarded, report))
+}
+
+/// The context limit a server's overflow error reports, if it names one
+/// (OpenAI, vLLM, and llama.cpp wordings).
+pub fn overflow_limit(message: &str) -> Option<u32> {
+    let lower = message.to_lowercase();
+    let number_after = |marker: &str| -> Option<u32> {
+        let at = lower.find(marker)? + marker.len();
+        let digits: String = lower[at..]
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        digits.parse().ok().filter(|n| *n > 0)
+    };
+    number_after("maximum context length is")
+        .or_else(|| number_after("context size ("))
+        .or_else(|| number_after("n_ctx"))
+        .or_else(|| number_after("context window of"))
+        .or_else(|| number_after("context length of"))
+}
+
+/// The budget to shrink to after a server overflow: the reported limit's
+/// budget when known, and never more than 90% of the rejected request's
+/// estimate (75% when no limit is known), so the retry always sends less.
+pub fn overflow_target(limit: Option<u32>, budget: &Budget, rejected_estimate: u32) -> Budget {
+    let mut target = *budget;
+    let from_limit = limit.map(|window| {
+        let usable = window.saturating_sub(budget.reserve);
+        (f64::from(usable) * (1.0 - budget.margin)).floor() as u32
+    });
+    let ceiling = match from_limit {
+        Some(_) => (u64::from(rejected_estimate) * 9 / 10) as u32,
+        None => (u64::from(rejected_estimate) * 3 / 4) as u32,
+    };
+    target.input_budget = from_limit
+        .map_or(ceiling, |b| b.min(ceiling))
+        .min(budget.input_budget);
+    if let Some(window) = limit {
+        target.window = target.window.min(window);
+    }
+    target
+}
+
+/// What a compaction needs from its step.
+struct CompactionContext<'a, 'd> {
+    deps: &'a TurnDeps<'d>,
+    conversation_id: &'a str,
+    run_id: &'a str,
+    turn: u32,
+    budget: &'a Budget,
+    calibration: &'a Calibration,
+    margin: u32,
+    new_tokens: u32,
+    cancel: &'a CancellationHandle,
+}
+
+/// The calibrated estimate of a summarizer request.
+fn summarizer_estimate(ctx: &CompactionContext<'_, '_>, messages: &[Message]) -> u32 {
+    let raw = estimate::request_tokens(messages.iter().map(|m| estimate::item_tokens(&m.content)));
+    ctx.calibration.apply(raw, ctx.margin)
+}
+
+/// Compact the oldest part of the view (`CX-7`). Returns `None`, with
+/// nothing committed, when there is nothing to compact or the result would
+/// still not fit: the caller then refuses (or sends, if the request already
+/// fit). Summarizer failures fall back to the deterministic digest (`AC-CX-9`).
+fn compact_now(
+    ctx: &CompactionContext<'_, '_>,
+    items: &[LedgerItem],
+    operations: &[ContextOperation],
+    settings: &CompactionSettings,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<Option<CompactionReport>, TurnError> {
+    let deps = ctx.deps;
+    let current = view::compute(items, operations);
+    let cap = (u64::from(ctx.budget.input_budget) * u64::from(settings.summary_cap_percent) / 100)
+        .max(64) as u32;
+    // Keep the configured number of recent steps whole, or fewer when those
+    // alone would not fit next to a summary at its cap: a fixed tail refused
+    // once one large step filled a small window (D-060). The newest step is
+    // always kept. When no tail fits even then, summarize with the newest
+    // step alone and let the real summary's size decide below.
+    let mut keep = settings.keep_steps.max(1);
+    // An empty selection (no step older than the tail) also tries a
+    // shorter tail: a short conversation over budget can still be helped by
+    // summarizing all but its newest step.
+    let replaced = loop {
+        let replaced = compaction::select(items, &current, keep);
+        if keep == 1
+            || (!replaced.is_empty() && trial_fits(ctx, items, operations, &replaced, "", cap))
+        {
+            break replaced;
+        }
+        keep -= 1;
+    };
+    if keep < settings.keep_steps {
+        tracing::info!(
+            kept_steps = keep,
+            configured = settings.keep_steps,
+            "compaction keeps fewer recent steps so the request can fit"
+        );
+    }
+    if replaced.is_empty() {
+        return Ok(None);
+    }
+    let modified = compaction::modified_files(items, &replaced);
+
+    // The summarizer request is fresh and minimal, and the guard applies to
+    // it too (`CX-13`): shrink each item until the transcript fits.
+    let mut item_cap = 1_500u32;
+    let mut messages = loop {
+        let messages = vec![
+            Message::system(compaction::SUMMARIZER_PROMPT),
+            Message::user(compaction::transcript(items, &current, &replaced, item_cap)),
+        ];
+        if summarizer_estimate(ctx, &messages) <= ctx.budget.input_budget || item_cap <= 100 {
+            break messages;
+        }
+        item_cap /= 2;
+    };
+    let mut report = CompactionReport {
+        replaced: replaced.len(),
+        fallback: true,
+        attempts: 0,
+        first_pass_valid: false,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        summary_tokens: 0,
+        summarizer_overflow: false,
+    };
+    let thinking = thinking_plan(deps.profile);
+    let options = ChatOptions {
+        max_tokens: Some(ctx.budget.reserve),
+        include_usage: true,
+        reasoning_effort: thinking.reasoning_effort.map(str::to_string),
+        disable_thinking: thinking.disable_thinking,
+        tools: Vec::new(),
+        seed: None,
+        reasoning_budget: thinking_budget(&thinking, ctx.budget),
+    };
+    let mut digest = None;
+    for attempt in 0..2 {
+        if summarizer_estimate(ctx, &messages) > ctx.budget.input_budget {
+            tracing::warn!(
+                "the summarizer request does not fit the budget; using the fallback digest"
+            );
+            break;
+        }
+        report.attempts += 1;
+        let reply = match deps.provider.chat_with_options(
+            messages.clone(),
+            &options,
+            Some(ctx.cancel.clone()),
+            &mut |_| Ok(()),
+        ) {
+            Ok(reply) => reply,
+            Err(e) => {
+                if ctx.cancel.is_cancelled() {
+                    return Err(TurnError::Cancelled);
+                }
+                if matches!(e, ProviderError::ContextOverflow(_)) {
+                    report.summarizer_overflow = true;
+                    tracing::error!(
+                        target: "catalysta::defect",
+                        "server reported a context overflow for a summarizer request the guard passed: {e}"
+                    );
+                }
+                tracing::warn!("the summarizer request failed ({e}); using the fallback digest");
+                break;
+            }
+        };
+        if reply.usage_reported {
+            report.prompt_tokens += u64::from(reply.usage.prompt_tokens);
+            report.completion_tokens += u64::from(reply.usage.completion_tokens);
+        } else {
+            report.prompt_tokens += u64::from(summarizer_estimate(ctx, &messages));
+            report.completion_tokens += u64::from(estimate::text_tokens(&reply.message.content));
+        }
+        match compaction::validate(&reply.message.content, &modified, cap) {
+            Ok(valid) => {
+                report.first_pass_valid = attempt == 0;
+                digest = Some(valid);
+                break;
+            }
+            Err(problem) => {
+                tracing::info!(
+                    "summary failed validation ({problem}); attempt {}",
+                    attempt + 1
+                );
+                messages.push(Message::assistant(reply.message.content.clone()));
+                messages.push(Message::user(format!(
+                    "That digest is invalid: {problem}. Reply with the corrected JSON object only."
+                )));
+            }
+        }
+    }
+    report.fallback = digest.is_none();
+    let digest = compaction::fit(
+        digest.unwrap_or_else(|| compaction::fallback(items, &replaced)),
+        cap,
+    );
+    let handles = format!(
+        "{} … {}",
+        super::handle_for(&replaced[0]),
+        super::handle_for(replaced.last().expect("non-empty"))
+    );
+    let text = compaction::render(&digest, &handles, replaced.len());
+    let mut summary = NewItem::new(
+        ctx.conversation_id,
+        ctx.run_id,
+        ctx.turn,
+        ItemKind::Summary,
+        text,
+    );
+    summary.refs = replaced.clone();
+    report.summary_tokens = summary.token_estimate;
+    let operation = super::NewOperation::new(
+        OperationKind::Compact,
+        replaced.clone(),
+        "the request was over budget after levels 0-2",
+        compaction::DECIDER,
+    );
+
+    // Commit only a compaction that makes the request fit (`CX-7`, `CX-11`).
+    let fits = trial_fits(
+        ctx,
+        items,
+        operations,
+        &replaced,
+        &summary.content,
+        summary.token_estimate,
+    );
+
+    // The summarizer's usage is recorded whatever happens next (M3).
+    if report.attempts > 0 {
+        deps.ledger
+            .append_item(NewItem::new(
+                ctx.conversation_id,
+                ctx.run_id,
+                ctx.turn,
+                ItemKind::UsageReport,
+                serde_json::json!({
+                    "purpose": "compaction",
+                    "reported": true,
+                    "prompt_tokens": report.prompt_tokens,
+                    "completion_tokens": report.completion_tokens,
+                    "fallback": report.fallback,
+                    "attempts": report.attempts,
+                    "committed": fits,
+                })
+                .to_string(),
+            ))
+            .map_err(storage)?;
+    }
+    if !fits {
+        tracing::warn!("compaction would not bring the request within budget; nothing committed");
+        return Ok(None);
+    }
+    let (summary, _) = deps
+        .ledger
+        .append_compaction(summary, operation)
+        .map_err(storage)?;
+    on_event(TurnEvent::Compacted {
+        summary,
+        report: report.clone(),
+    });
+    Ok(Some(report))
+}
+
+/// Whether the request would fit with `replaced` compacted into a summary of
+/// `summary_tokens` tokens (`summary_content` only feeds its hash).
+fn trial_fits(
+    ctx: &CompactionContext<'_, '_>,
+    items: &[LedgerItem],
+    operations: &[ContextOperation],
+    replaced: &[String],
+    summary_content: &str,
+    summary_tokens: u32,
+) -> bool {
+    let mut trial_items = items.to_vec();
+    trial_items.push(LedgerItem {
+        id: new_id("itm"),
+        seq: items.last().map_or(1, |i| i.seq + 1),
+        conversation_id: ctx.conversation_id.to_string(),
+        run_id: ctx.run_id.to_string(),
+        turn: ctx.turn,
+        kind: ItemKind::Summary,
+        content: summary_content.to_string(),
+        token_estimate: summary_tokens,
+        provenance: super::Provenance::Untrusted,
+        refs: replaced.to_vec(),
+        branch_id: None,
+        content_hash: super::content_hash(ItemKind::Summary, summary_content),
+        created_at: 0,
+    });
+    let mut trial_ops = operations.to_vec();
+    trial_ops.push(ContextOperation {
+        id: new_id("op"),
+        seq: operations.last().map_or(1, |o| o.seq + 1),
+        conversation_id: ctx.conversation_id.to_string(),
+        kind: OperationKind::Compact,
+        item_ids: replaced.to_vec(),
+        reason: String::new(),
+        decided_by: compaction::DECIDER.into(),
+        created_at: 0,
+    });
+    preflight(
+        &trial_items,
+        &trial_ops,
+        ctx.new_tokens,
+        ctx.calibration,
+        ctx.margin,
+        ctx.budget,
+    )
+    .is_ok()
 }
 
 /// Raw token estimate of a message, for callers that check before enqueuing.
@@ -831,7 +1559,10 @@ mod tests {
             deps,
             conversation,
             input,
-            tools,
+            StepOptions {
+                tools,
+                ..Default::default()
+            },
             entry.id,
             entry.cancel,
             &mut |_| {},
@@ -848,6 +1579,1127 @@ mod tests {
 
     fn a_tool() -> serde_json::Value {
         serde_json::json!({"type": "function", "function": {"name": "read_file", "parameters": {}}})
+    }
+
+    /// A conversation whose step 2 read `a.rs` (big) and whose step 3 edited
+    /// it, so the read is superseded but inside a 3-step recency window.
+    fn superseded_history(ledger: &MemoryLedgerStore) -> String {
+        let c = ledger.create_conversation("ladder").unwrap();
+        let add = |run: &str, kind: ItemKind, text: &str, refs: &[&str]| {
+            let mut item = NewItem::new(&c.id, run, 1, kind, text);
+            item.refs = refs.iter().map(|r| r.to_string()).collect();
+            ledger.append_item(item).unwrap();
+        };
+        let call = |id: &str, name: &str| {
+            serde_json::to_string(&vec![crate::conversation::models::ToolCall {
+                id: id.into(),
+                function_name: name.into(),
+                arguments: serde_json::json!({"path": "a.rs"}),
+            }])
+            .unwrap()
+        };
+        add("r0", ItemKind::System, "be careful", &[]);
+        add("r0", ItemKind::UserMessage, "fix a.rs", &[]);
+        add("r1", ItemKind::AssistantMessage, "", &[]);
+        add("r1", ItemKind::ToolCall, &call("c1", "read_file"), &["c1"]);
+        add(
+            "r2",
+            ItemKind::ToolResult,
+            &"fn body() { let x = 1; }\n".repeat(400),
+            &["c1", "read_file"],
+        );
+        add("r2", ItemKind::AssistantMessage, "", &[]);
+        add("r2", ItemKind::ToolCall, &call("c2", "edit_file"), &["c2"]);
+        add("r3", ItemKind::ToolResult, "ok", &["c2", "edit_file"]);
+        add("r3", ItemKind::AssistantMessage, "", &[]);
+        add("r3", ItemKind::ToolCall, &call("c3", "list_dir"), &["c3"]);
+        c.id
+    }
+
+    fn ladder_step(
+        deps: &TurnDeps<'_>,
+        conversation: &str,
+        ladder: Option<&LadderSettings>,
+    ) -> (Result<TurnOutcome, TurnError>, Vec<TurnEvent>) {
+        let (entry, _) = deps.queue.enqueue(Priority::Foreground, "t").unwrap();
+        let settings = TruncationSettings::default();
+        let mut events = Vec::new();
+        let result = run_step(
+            deps,
+            conversation,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c3".into(),
+                tool: "list_dir".into(),
+                text: "a.rs".into(),
+            }]),
+            StepOptions {
+                truncation: Some(&settings),
+                ladder,
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |e| events.push(e),
+        );
+        (result, events)
+    }
+
+    /// The smallest window whose budget refuses the full view but admits
+    /// the view with the superseded read truncated.
+    fn tight_window() -> u32 {
+        let ledger = MemoryLedgerStore::default();
+        let conv = superseded_history(&ledger);
+        let items = ledger.items(&conv).unwrap();
+        let read = items
+            .iter()
+            .find(|i| i.kind == ItemKind::ToolResult)
+            .unwrap();
+        let truncate = super::super::ContextOperation {
+            id: "op".into(),
+            seq: 1,
+            conversation_id: conv.clone(),
+            kind: OperationKind::Truncate,
+            item_ids: vec![read.id.clone()],
+            reason: "r".into(),
+            decided_by: "t".into(),
+            created_at: 0,
+        };
+        let calibration = Calibration::default();
+        let new_tokens = estimate::item_tokens("a.rs");
+        for window in (1_000..20_000).step_by(50) {
+            let budget = profile_budget(&profile(Some(window))).unwrap();
+            let full = preflight(&items, &[], new_tokens, &calibration, 0, &budget);
+            let cut = preflight(
+                &items,
+                std::slice::from_ref(&truncate),
+                new_tokens,
+                &calibration,
+                0,
+                &budget,
+            );
+            if full.is_err() && cut.is_ok() {
+                return window;
+            }
+        }
+        panic!("no window separates the two views");
+    }
+
+    #[test]
+    fn levels_one_and_two_run_before_the_guard_refuses() {
+        let window = tight_window();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(40),
+            ..Default::default()
+        };
+        let queue = RequestQueue::default();
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+
+        // Without the ladder the guard refuses.
+        let ledger = MemoryLedgerStore::default();
+        let conv = superseded_history(&ledger);
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let (result, _) = ladder_step(&deps, &conv, None);
+        assert!(matches!(result, Err(TurnError::Guard(_))), "{result:?}");
+
+        // With it, level 2 shrinks the recency window, the superseded read is
+        // truncated, and the request is sent with its stub.
+        let ledger = MemoryLedgerStore::default();
+        let conv = superseded_history(&ledger);
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let ladder = LadderSettings::default();
+        let (result, events) = ladder_step(&deps, &conv, Some(&ladder));
+        let outcome = result.expect("relieved before refusing");
+        let read = ledger
+            .items(&conv)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.kind == ItemKind::ToolResult)
+            .unwrap();
+        let ops = ledger.operations(&conv).unwrap();
+        assert!(ops.iter().any(|o| o.kind == OperationKind::Truncate
+            && o.item_ids.contains(&read.id)
+            && o.decided_by == truncation::decider::SUPERSEDED));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::ContextOperations(_))));
+        let sent = provider.sent.lock().unwrap();
+        let tool_messages: Vec<&Message> = sent[0]
+            .0
+            .iter()
+            .filter(|m| m.tool_call_id.as_deref() == Some("c1"))
+            .collect();
+        assert!(
+            tool_messages[0]
+                .content
+                .starts_with("[elided: read_file, a.rs"),
+            "{}",
+            tool_messages[0].content
+        );
+        let report: serde_json::Value = serde_json::from_str(
+            &outcome
+                .items
+                .iter()
+                .find(|i| i.kind == ItemKind::UsageReport)
+                .unwrap()
+                .content,
+        )
+        .unwrap();
+        assert!(report["utilization"].as_f64().unwrap() > 0.0);
+        assert!(report["pressure_level"].as_u64().is_some());
+    }
+
+    #[test]
+    fn without_a_ladder_the_usage_report_has_no_level() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(40),
+            ..Default::default()
+        };
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let (result, _) = send(&deps, &conversation.id, "hi");
+        let outcome = result.unwrap();
+        let report: serde_json::Value = serde_json::from_str(
+            &outcome
+                .items
+                .iter()
+                .find(|i| i.kind == ItemKind::UsageReport)
+                .unwrap()
+                .content,
+        )
+        .unwrap();
+        assert!(report["pressure_level"].is_null());
+        assert!(report["utilization"].as_f64().unwrap() > 0.0);
+    }
+
+    /// Plays back replies (or failures) in order and records what it is sent.
+    #[derive(Debug, Default)]
+    struct Sequence {
+        replies: Mutex<Vec<Result<NormalizedResponse, ProviderError>>>,
+        sent: Mutex<Vec<Vec<Message>>>,
+    }
+
+    impl Sequence {
+        fn new(replies: Vec<Result<&str, ProviderError>>) -> Self {
+            Self {
+                replies: Mutex::new(
+                    replies
+                        .into_iter()
+                        .map(|r| {
+                            r.map(|text| {
+                                let mut response = NormalizedResponse::text(text);
+                                response.usage_reported = true;
+                                response.usage.prompt_tokens = 100;
+                                response.usage.completion_tokens = 20;
+                                response
+                            })
+                        })
+                        .collect(),
+                ),
+                sent: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Provider for Sequence {
+        fn id(&self) -> &str {
+            "sequence"
+        }
+        fn display_name(&self) -> &str {
+            "Sequence"
+        }
+        fn check_connectivity(&self) -> crate::provider::openai::ProviderConnectivity {
+            crate::provider::openai::ProviderConnectivity::Connected {
+                message: String::new(),
+            }
+        }
+        fn discover_models(&self) -> Vec<crate::provider::openai::ModelInfo> {
+            Vec::new()
+        }
+        fn probe_capabilities(&self) -> crate::provider::capabilities::ModelCapabilities {
+            Default::default()
+        }
+        fn chat(
+            &self,
+            messages: Vec<Message>,
+            _cancel: Option<CancellationHandle>,
+            _on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
+        ) -> Result<NormalizedResponse, ProviderError> {
+            self.sent.lock().unwrap().push(messages);
+            let mut replies = self.replies.lock().unwrap();
+            assert!(!replies.is_empty(), "an unexpected request was sent");
+            replies.remove(0)
+        }
+    }
+
+    /// Eight steps; the first four write and read files with big results.
+    fn long_history(ledger: &MemoryLedgerStore) -> String {
+        let c = ledger.create_conversation("compaction").unwrap();
+        let add = |run: &str, kind: ItemKind, text: &str, refs: &[&str]| {
+            let mut item = NewItem::new(&c.id, run, 1, kind, text);
+            item.refs = refs.iter().map(|r| r.to_string()).collect();
+            ledger.append_item(item).unwrap();
+        };
+        add("r0", ItemKind::System, "be careful", &[]);
+        add("r0", ItemKind::UserMessage, "refactor the parser", &[]);
+        let big = "fn body() { let x = 1; }\n".repeat(120);
+        for step in 1..=8 {
+            let run = format!("r{step}");
+            let id = format!("c{step}");
+            let (name, args) = if step == 2 {
+                (
+                    "write_file",
+                    serde_json::json!({"path": "src/new.rs", "content": "x"}),
+                )
+            } else {
+                (
+                    "read_file",
+                    serde_json::json!({"path": format!("src/f{step}.rs")}),
+                )
+            };
+            let call = serde_json::to_string(&vec![crate::conversation::models::ToolCall {
+                id: id.clone(),
+                function_name: name.into(),
+                arguments: args,
+            }])
+            .unwrap();
+            add(
+                &run,
+                ItemKind::AssistantMessage,
+                &format!("step {step}"),
+                &[],
+            );
+            add(&run, ItemKind::ToolCall, &call, &[&id]);
+            let next = format!("r{}", step + 1);
+            let result = if name == "write_file" {
+                "wrote src/new.rs".to_string()
+            } else {
+                big.clone()
+            };
+            add(&next, ItemKind::ToolResult, &result, &[&id, name]);
+        }
+        c.id
+    }
+
+    /// A window whose budget refuses the whole history but admits it with
+    /// the old steps replaced by a summary within the cap.
+    fn compaction_window() -> u32 {
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let items = ledger.items(&conv).unwrap();
+        let ops = ledger.operations(&conv).unwrap();
+        let replaced = compaction::select(&items, &view::compute(&items, &ops), 4);
+        let new_tokens = estimate::item_tokens("ok");
+        let calibration = Calibration::default();
+        for window in (1_000..40_000).step_by(100) {
+            let budget = profile_budget(&profile(Some(window))).unwrap();
+            let cap = budget.input_budget * 15 / 100;
+            let mut trial = items.clone();
+            let mut summary = trial[0].clone();
+            summary.id = "itm_summary".into();
+            summary.kind = ItemKind::Summary;
+            summary.token_estimate = cap;
+            summary.refs = replaced.clone();
+            trial.push(summary);
+            let compact = super::super::ContextOperation {
+                id: "op".into(),
+                seq: 1,
+                conversation_id: conv.clone(),
+                kind: OperationKind::Compact,
+                item_ids: replaced.clone(),
+                reason: String::new(),
+                decided_by: String::new(),
+                created_at: 0,
+            };
+            let full = preflight(&items, &[], new_tokens, &calibration, 0, &budget);
+            let cut = preflight(
+                &trial,
+                std::slice::from_ref(&compact),
+                new_tokens,
+                &calibration,
+                0,
+                &budget,
+            );
+            if full.is_err() && cut.is_ok() {
+                return window;
+            }
+        }
+        panic!("no window separates the views");
+    }
+
+    fn compaction_step(
+        provider: &Sequence,
+        window: u32,
+        result_text: &str,
+    ) -> (
+        MemoryLedgerStore,
+        String,
+        Result<TurnOutcome, TurnError>,
+        Vec<TurnEvent>,
+    ) {
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let queue = RequestQueue::default();
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider,
+            profile: &profile,
+        };
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        let settings = CompactionSettings::default();
+        let mut events = Vec::new();
+        let result = run_step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c8".into(),
+                tool: "read_file".into(),
+                text: result_text.into(),
+            }]),
+            StepOptions {
+                compaction: Some(&settings),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |e| events.push(e),
+        );
+        (ledger, conv, result, events)
+    }
+
+    fn valid_digest() -> String {
+        serde_json::json!({
+            "task": "refactor the parser", "decisions": [], "files_read": ["src/f1.rs"],
+            "files_modified": ["src/new.rs"], "commands": [], "errors": [],
+            "open_issues": [], "facts": [{"fact": "f1 read", "label": "confirmed"}]
+        })
+        .to_string()
+    }
+
+    fn assert_hashes_kept(ledger: &MemoryLedgerStore, conv: &str) {
+        for item in ledger.items(conv).unwrap() {
+            assert_eq!(
+                item.content_hash,
+                super::super::content_hash(item.kind, &item.content)
+            );
+        }
+    }
+
+    #[test]
+    fn a_valid_summary_is_committed_and_the_request_sent() {
+        let window = compaction_window();
+        let provider = Sequence::new(vec![Ok(&valid_digest()), Ok("done")]);
+        let (ledger, conv, result, events) = compaction_step(&provider, window, "ok");
+        let outcome = result.expect("compacted, then sent");
+        let report = outcome.compaction.expect("a compaction");
+        assert!(!report.fallback && report.first_pass_valid && report.attempts == 1);
+        assert_eq!((report.prompt_tokens, report.completion_tokens), (100, 20));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Compacted { .. })));
+        let ops = ledger.operations(&conv).unwrap();
+        let compact = ops
+            .iter()
+            .find(|o| o.kind == OperationKind::Compact)
+            .unwrap();
+        assert_eq!(compact.decided_by, compaction::DECIDER);
+        let items = ledger.items(&conv).unwrap();
+        let summary = items.iter().find(|i| i.kind == ItemKind::Summary).unwrap();
+        assert_eq!(summary.refs, compact.item_ids);
+        assert_eq!(summary.provenance, super::super::Provenance::Untrusted);
+        assert!(summary.content.contains("Files modified:\n- src/new.rs"));
+        // The main request carries the summary as a user message after the
+        // pinned prompt, and no pair is split.
+        let sent = provider.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        let main = &sent[1];
+        assert!(
+            main[2].content.starts_with("[Context summary:"),
+            "{:?}",
+            main[2]
+        );
+        assert_hashes_kept(&ledger, &conv);
+        let usage: Vec<serde_json::Value> = items
+            .iter()
+            .filter(|i| i.kind == ItemKind::UsageReport)
+            .map(|i| serde_json::from_str(&i.content).unwrap())
+            .collect();
+        assert!(usage
+            .iter()
+            .any(|u| u["purpose"] == "compaction" && u["committed"] == true));
+    }
+
+    #[test]
+    fn a_failing_summarizer_falls_back_and_the_session_continues() {
+        let window = compaction_window();
+        let provider = Sequence::new(vec![Err(ProviderError::Server("down".into())), Ok("done")]);
+        let (ledger, conv, result, _) = compaction_step(&provider, window, "ok");
+        let report = result.expect("sent").compaction.unwrap();
+        assert!(report.fallback);
+        let summary = ledger
+            .items(&conv)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.kind == ItemKind::Summary)
+            .unwrap();
+        assert!(
+            summary.content.contains("src/new.rs"),
+            "the fallback lists changed files"
+        );
+    }
+
+    #[test]
+    fn an_invalid_digest_is_retried_once_then_replaced_by_the_fallback() {
+        let window = compaction_window();
+        let missing_file = valid_digest().replace("src/new.rs", "src/other.rs");
+        let provider = Sequence::new(vec![Ok("not json"), Ok(&missing_file), Ok("done")]);
+        let (_, _, result, _) = compaction_step(&provider, window, "ok");
+        let report = result.expect("sent").compaction.unwrap();
+        assert!(report.fallback && report.attempts == 2 && !report.first_pass_valid);
+        let sent = provider.sent.lock().unwrap();
+        assert!(sent[1]
+            .last()
+            .unwrap()
+            .content
+            .starts_with("That digest is invalid"));
+    }
+
+    #[test]
+    fn a_second_attempt_can_pass() {
+        let window = compaction_window();
+        let provider = Sequence::new(vec![Ok("oops"), Ok(&valid_digest()), Ok("done")]);
+        let (_, _, result, _) = compaction_step(&provider, window, "ok");
+        let report = result.expect("sent").compaction.unwrap();
+        assert!(!report.fallback && report.attempts == 2 && !report.first_pass_valid);
+    }
+
+    #[test]
+    fn a_compaction_that_still_does_not_fit_commits_nothing_and_refuses() {
+        let window = compaction_window();
+        // New input far larger than the budget: nothing can make it fit.
+        let huge = "x ".repeat(60_000);
+        let provider = Sequence::new(vec![Ok(&valid_digest())]);
+        let (ledger, conv, result, events) = compaction_step(&provider, window, &huge);
+        assert!(matches!(result, Err(TurnError::Guard(_))), "{result:?}");
+        let ops = ledger.operations(&conv).unwrap();
+        assert!(
+            ops.iter().all(|o| o.kind != OperationKind::Compact),
+            "rolled back"
+        );
+        assert!(ledger
+            .items(&conv)
+            .unwrap()
+            .iter()
+            .all(|i| i.kind != ItemKind::Summary));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Compacted { .. })));
+        // Only the summarizer request went out; the over-limit one never did.
+        assert_eq!(provider.sent.lock().unwrap().len(), 1);
+        assert_hashes_kept(&ledger, &conv);
+    }
+
+    /// A window where the whole history does not fit, keeping the last four
+    /// steps next to a summary at its cap does not fit either, but keeping
+    /// only the newest step does.
+    fn tight_tail_window() -> u32 {
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let items = ledger.items(&conv).unwrap();
+        let current = view::compute(&items, &[]);
+        let new_tokens = estimate::item_tokens("ok");
+        let calibration = Calibration::default();
+        let trial = |keep: u32, budget: &Budget| {
+            let replaced = compaction::select(&items, &current, keep);
+            let mut trial = items.clone();
+            let mut summary = trial[0].clone();
+            summary.id = "itm_summary".into();
+            summary.kind = ItemKind::Summary;
+            summary.token_estimate = budget.input_budget * 15 / 100;
+            summary.refs = replaced.clone();
+            trial.push(summary);
+            let compact = super::super::ContextOperation {
+                id: "op".into(),
+                seq: 1,
+                conversation_id: conv.clone(),
+                kind: OperationKind::Compact,
+                item_ids: replaced,
+                reason: String::new(),
+                decided_by: String::new(),
+                created_at: 0,
+            };
+            preflight(
+                &trial,
+                std::slice::from_ref(&compact),
+                new_tokens,
+                &calibration,
+                0,
+                budget,
+            )
+            .is_ok()
+        };
+        for window in (1_000..40_000).step_by(100) {
+            let budget = profile_budget(&profile(Some(window))).unwrap();
+            let full = preflight(&items, &[], new_tokens, &calibration, 0, &budget).is_ok();
+            if !full && !trial(4, &budget) && trial(1, &budget) {
+                return window;
+            }
+        }
+        panic!("no window separates a four-step tail from a one-step tail");
+    }
+
+    #[test]
+    fn a_short_conversation_with_no_step_older_than_the_tail_still_compacts() {
+        // Codex review on PR 8: with keep_steps at least the number of steps,
+        // the first selection is empty; compaction must still try a shorter
+        // tail instead of refusing.
+        let window = tight_tail_window();
+        let provider = Sequence::new(vec![Ok(&valid_digest()), Ok("done")]);
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let queue = RequestQueue::default();
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        // long_history has 8 steps (plus the opening run): keep them all.
+        let settings = CompactionSettings {
+            keep_steps: 12,
+            ..CompactionSettings::default()
+        };
+        let result = run_step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c8".into(),
+                tool: "read_file".into(),
+                text: "ok".into(),
+            }]),
+            StepOptions {
+                compaction: Some(&settings),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |_| {},
+        );
+        let outcome = result.expect("compacted with a shorter tail, then sent");
+        assert!(outcome.compaction.is_some());
+    }
+
+    #[test]
+    fn compaction_keeps_fewer_steps_when_the_tail_alone_does_not_fit() {
+        // D-060: re-pilot 3's Arm A refused at step 76 because the fixed
+        // four-step tail no longer fit beside a summary in a 32k window.
+        let window = tight_tail_window();
+        let provider = Sequence::new(vec![Ok(&valid_digest()), Ok("done")]);
+        let (ledger, conv, result, _) = compaction_step(&provider, window, "ok");
+        let outcome = result.expect("compacted with a shorter tail, then sent");
+        assert!(outcome.compaction.is_some());
+        let items = ledger.items(&conv).unwrap();
+        let compact = ledger
+            .operations(&conv)
+            .unwrap()
+            .into_iter()
+            .find(|o| o.kind == OperationKind::Compact)
+            .unwrap();
+        // Step 7's result is older than the newest step, so it was compacted
+        // too; a four-step tail would have kept it.
+        let step7 = items
+            .iter()
+            .find(|i| {
+                i.kind == ItemKind::ToolResult && i.refs.first().map(String::as_str) == Some("c7")
+            })
+            .unwrap();
+        assert!(compact.item_ids.contains(&step7.id), "{compact:?}");
+        assert_hashes_kept(&ledger, &conv);
+    }
+
+    #[test]
+    fn nothing_is_compacted_below_the_threshold() {
+        let provider = Sequence::new(vec![Ok("done")]);
+        let (ledger, conv, result, _) = compaction_step(&provider, 200_000, "ok");
+        assert!(result.unwrap().compaction.is_none());
+        assert!(ledger
+            .operations(&conv)
+            .unwrap()
+            .iter()
+            .all(|o| o.kind != OperationKind::Compact));
+    }
+
+    #[test]
+    fn overflow_limits_are_read_from_common_server_wordings() {
+        assert_eq!(overflow_limit("This model's maximum context length is 8192 tokens. However, you requested 9000 tokens."), Some(8192));
+        assert_eq!(overflow_limit("request (9000 tokens) exceeds the available context size (4096 tokens), try increasing it"), Some(4096));
+        assert_eq!(
+            overflow_limit("prompt is too long: n_ctx = 2048, n_tokens = 3000"),
+            Some(2048)
+        );
+        assert_eq!(
+            overflow_limit("exceeds the context window of 32768 tokens"),
+            Some(32768)
+        );
+        assert_eq!(overflow_limit("the prompt is too long"), None);
+    }
+
+    #[test]
+    fn the_overflow_target_is_always_below_the_rejected_request() {
+        let budget = profile_budget(&profile(Some(32_768))).unwrap();
+        let no_limit = overflow_target(None, &budget, 20_000);
+        assert_eq!(no_limit.input_budget, 15_000);
+        let with_limit = overflow_target(Some(16_384), &budget, 20_000);
+        let expected = ((16_384 - budget.reserve) as f64 * (1.0 - budget.margin)).floor() as u32;
+        assert_eq!(with_limit.input_budget, expected.min(18_000));
+        assert_eq!(with_limit.window, 16_384);
+        // A limit above the rejected request still shrinks it by 10%.
+        let loose = overflow_target(Some(1_000_000), &budget, 10_000);
+        assert_eq!(loose.input_budget, 9_000);
+    }
+
+    fn overflow_step(
+        provider: &Sequence,
+        window: u32,
+        compaction_on: bool,
+    ) -> (
+        MemoryLedgerStore,
+        String,
+        Result<TurnOutcome, TurnError>,
+        Vec<TurnEvent>,
+    ) {
+        overflow_step_with_tools(provider, window, compaction_on, &[])
+    }
+
+    fn overflow_step_with_tools(
+        provider: &Sequence,
+        window: u32,
+        compaction_on: bool,
+        tools: &[serde_json::Value],
+    ) -> (
+        MemoryLedgerStore,
+        String,
+        Result<TurnOutcome, TurnError>,
+        Vec<TurnEvent>,
+    ) {
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let queue = RequestQueue::default();
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider,
+            profile: &profile,
+        };
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        let settings = CompactionSettings::default();
+        let mut events = Vec::new();
+        let result = run_step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c8".into(),
+                tool: "read_file".into(),
+                text: "ok".into(),
+            }]),
+            StepOptions {
+                tools,
+                compaction: compaction_on.then_some(&settings),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |e| events.push(e),
+        );
+        (ledger, conv, result, events)
+    }
+
+    fn overflow_error(limit: u32) -> ProviderError {
+        ProviderError::ContextOverflow(format!(
+            "This model's maximum context length is {limit} tokens. However, you requested more."
+        ))
+    }
+
+    #[test]
+    fn a_server_overflow_shrinks_the_view_and_retries_once() {
+        // The profile's window is three times the server's real one, so the
+        // guard passes; the server's limit forces a compaction on retry.
+        let limit = compaction_window();
+        let provider = Sequence::new(vec![
+            Err(overflow_error(limit)),
+            Ok(&valid_digest()),
+            Ok("done"),
+        ]);
+        let (ledger, conv, result, events) = overflow_step(&provider, limit * 3, true);
+        let outcome = result.expect("retried after shrinking");
+        assert!(outcome.compaction.is_some());
+        assert!(events.iter().any(|e| matches!(
+            e,
+            TurnEvent::Warning(TurnWarning::ServerOverflowRetried { limit: Some(l) }) if *l == limit
+        )));
+        let sent = provider.sent.lock().unwrap();
+        assert_eq!(sent.len(), 3, "request, summarizer, retry");
+        // The usage record carries the retried request's estimate, not the
+        // rejected one's (Codex review on PR 8).
+        let rejected = events
+            .iter()
+            .find_map(|e| match e {
+                TurnEvent::ToolResultsRecorded { estimate, .. } => Some(*estimate),
+                _ => None,
+            })
+            .unwrap();
+        let recorded: serde_json::Value = ledger
+            .items(&conv)
+            .unwrap()
+            .into_iter()
+            .filter(|i| i.kind == ItemKind::UsageReport)
+            .map(|i| serde_json::from_str::<serde_json::Value>(&i.content).unwrap())
+            .find(|u| u.get("purpose").is_none())
+            .expect("the main request's usage");
+        assert!(
+            recorded["estimate"].as_u64().unwrap() < u64::from(rejected),
+            "{recorded} vs rejected {rejected}"
+        );
+        let size = |m: &[Message]| m.iter().map(|x| x.content.len()).sum::<usize>();
+        assert!(
+            size(&sent[2]) < size(&sent[0]) / 2,
+            "the retry is much smaller"
+        );
+        assert!(ledger
+            .items(&conv)
+            .unwrap()
+            .iter()
+            .any(|i| i.kind == ItemKind::Summary));
+        // The input was recorded once, not again for the retry.
+        let results = ledger
+            .items(&conv)
+            .unwrap()
+            .into_iter()
+            .filter(|i| i.kind == ItemKind::ToolResult && i.content == "ok")
+            .count();
+        assert_eq!(results, 1);
+    }
+
+    #[test]
+    fn the_retry_counts_the_tool_definitions_it_sends_again() {
+        // Tool definitions are sent with the retry but are not ledger items;
+        // here they alone exceed the server's limit, so no retry may be sent
+        // (Codex review on PR 8). Without counting them, relief shrank the
+        // view and sent a retry that could not fit.
+        let limit = compaction_window();
+        let target = profile_budget(&profile(Some(limit))).unwrap().input_budget;
+        let description = "word ".repeat(target as usize);
+        let tools = vec![serde_json::json!({
+            "type": "function",
+            "function": {"name": "big", "description": description, "parameters": {}}
+        })];
+        assert!(estimate::tools_tokens(&tools) > target);
+        let provider = Sequence::new(vec![
+            Err(overflow_error(limit)),
+            Ok(&valid_digest()),
+            Ok("done"),
+        ]);
+        let (_, _, result, _) = overflow_step_with_tools(&provider, limit * 6, true, &tools);
+        assert!(
+            matches!(
+                result,
+                Err(TurnError::Provider(ProviderError::ContextOverflow(_)))
+            ),
+            "{result:?}"
+        );
+        let sent = provider.sent.lock().unwrap();
+        assert!(
+            sent.len() <= 2,
+            "no retry was sent (at most the summarizer ran): {} requests",
+            sent.len()
+        );
+    }
+
+    #[test]
+    fn a_second_overflow_is_surfaced() {
+        let limit = compaction_window();
+        let provider = Sequence::new(vec![
+            Err(overflow_error(limit)),
+            Ok(&valid_digest()),
+            Err(overflow_error(limit)),
+        ]);
+        let (_, _, result, _) = overflow_step(&provider, limit * 3, true);
+        assert!(
+            matches!(
+                result,
+                Err(TurnError::Provider(ProviderError::ContextOverflow(_)))
+            ),
+            "{result:?}"
+        );
+        assert_eq!(provider.sent.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn without_relief_an_overflow_is_not_retried() {
+        let limit = compaction_window();
+        let provider = Sequence::new(vec![Err(overflow_error(limit))]);
+        let (_, _, result, _) = overflow_step(&provider, limit * 3, false);
+        assert!(matches!(
+            result,
+            Err(TurnError::Provider(ProviderError::ContextOverflow(_)))
+        ));
+        assert_eq!(provider.sent.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_overflow_without_a_limit_still_shrinks() {
+        let limit = compaction_window();
+        let provider = Sequence::new(vec![
+            Err(ProviderError::ContextOverflow(
+                "the prompt is too long".into(),
+            )),
+            Ok(&valid_digest()),
+            Ok("done"),
+        ]);
+        let (_, _, result, events) = overflow_step(&provider, limit * 3, true);
+        assert!(result.is_ok(), "{result:?}");
+        assert!(events.iter().any(|e| matches!(
+            e,
+            TurnEvent::Warning(TurnWarning::ServerOverflowRetried { limit: None })
+        )));
+    }
+
+    #[test]
+    fn a_chat_turn_with_the_product_policy_compacts_instead_of_refusing() {
+        use super::super::policy::ContextPolicy;
+        // Twelve chat turns with long replies; the window fits the recent
+        // turns but not the whole conversation.
+        let build = |ledger: &MemoryLedgerStore| {
+            let c = ledger.create_conversation("chat").unwrap();
+            for turn in 1..=12u32 {
+                let run = format!("r{turn}");
+                ledger
+                    .append_item(NewItem::new(
+                        &c.id,
+                        &run,
+                        turn,
+                        ItemKind::UserMessage,
+                        format!("question {turn}"),
+                    ))
+                    .unwrap();
+                ledger
+                    .append_item(NewItem::new(
+                        &c.id,
+                        &run,
+                        turn,
+                        ItemKind::AssistantMessage,
+                        format!("answer {turn}: {}", "a long explanation. ".repeat(60)),
+                    ))
+                    .unwrap();
+            }
+            c.id
+        };
+        let probe = MemoryLedgerStore::default();
+        let conv = build(&probe);
+        let items = probe.items(&conv).unwrap();
+        let full = view::raw_estimate(&view::sent_items(&view::compute(&items, &[])));
+        // A window whose budget is about half the conversation.
+        let window = (1_000..60_000)
+            .step_by(100)
+            .find(|w| profile_budget(&profile(Some(*w))).unwrap().input_budget >= full / 2)
+            .unwrap();
+        let ledger = MemoryLedgerStore::default();
+        let conv = build(&ledger);
+        let queue = RequestQueue::default();
+        let digest = serde_json::json!({
+            "task": "answer questions", "decisions": [], "files_read": [], "files_modified": [],
+            "commands": [], "errors": [], "open_issues": [], "facts": []
+        })
+        .to_string();
+        let provider = Sequence::new(vec![Ok(&digest), Ok("answer 13")]);
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let policy = ContextPolicy::product();
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        let slot = wait_for_slot(&queue, entry.id, &entry.cancel).unwrap();
+        let mut events = Vec::new();
+        let outcome = run_turn_in_slot_with(
+            &deps,
+            slot,
+            &conv,
+            "question 13",
+            policy.step_options(&[]),
+            entry.cancel,
+            &mut |e| events.push(e),
+        )
+        .expect("compacted, then answered");
+        assert!(outcome.compaction.is_some());
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::Compacted { .. })));
+        // Every user message is still sent (pinned); old answers are not.
+        let sent = provider.sent.lock().unwrap();
+        let main = &sent[1];
+        for turn in 1..=13 {
+            assert!(
+                main.iter().any(|m| m.content == format!("question {turn}")),
+                "question {turn} missing"
+            );
+        }
+        assert!(!main.iter().any(|m| m.content.starts_with("answer 1:")));
+    }
+
+    #[test]
+    fn the_sliding_window_drops_the_oldest_steps_without_a_summary() {
+        let window = compaction_window();
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let queue = RequestQueue::default();
+        let provider = Sequence::new(vec![Ok("done")]);
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let settings = SlidingWindowSettings::default();
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        let mut events = Vec::new();
+        let outcome = run_step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c8".into(),
+                tool: "read_file".into(),
+                text: "ok".into(),
+            }]),
+            StepOptions {
+                sliding_window: Some(&settings),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |e| events.push(e),
+        )
+        .expect("the oldest steps were dropped and the request sent");
+        assert!(outcome.compaction.is_none());
+        let items = ledger.items(&conv).unwrap();
+        assert!(
+            items.iter().all(|i| i.kind != ItemKind::Summary),
+            "no summary"
+        );
+        let ops = ledger.operations(&conv).unwrap();
+        let drop = ops
+            .iter()
+            .find(|o| o.decided_by == SLIDING_WINDOW_DECIDER)
+            .expect("a sliding-window drop");
+        assert_eq!(drop.kind, OperationKind::Drop);
+        // Pinned items stay; the request is at or below the target.
+        let sent = provider.sent.lock().unwrap();
+        assert!(sent[0].iter().any(|m| m.content == "refactor the parser"));
+        assert!(sent[0].iter().any(|m| m.content == "be careful"));
+        let report: serde_json::Value = serde_json::from_str(
+            &outcome
+                .items
+                .iter()
+                .find(|i| i.kind == ItemKind::UsageReport)
+                .unwrap()
+                .content,
+        )
+        .unwrap();
+        assert!(
+            report["utilization"].as_f64().unwrap() <= 0.70 + 1e-9,
+            "{report}"
+        );
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::ContextOperations(_))));
+    }
+
+    #[test]
+    fn a_step_sends_its_seed() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(40),
+            ..Default::default()
+        };
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        run_step(
+            &deps,
+            &conversation.id,
+            StepInput::User("hi"),
+            StepOptions {
+                seed: Some(7),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |_| {},
+        )
+        .unwrap();
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        run_turn(
+            &deps,
+            &conversation.id,
+            "again",
+            entry.id,
+            entry.cancel,
+            &mut |_| {},
+        )
+        .unwrap();
+        let sent = provider.sent.lock().unwrap();
+        assert_eq!(sent[0].1.seed, Some(7));
+        assert_eq!(sent[1].1.seed, None, "chat turns send no seed");
     }
 
     #[test]
@@ -1257,6 +3109,54 @@ mod tests {
     }
 
     #[test]
+    fn the_scaled_thinking_reserve_is_sent_as_the_thinking_budget() {
+        // D-058: the server is told the same thinking budget the reserve
+        // holds, so thinking cannot use up the reply's share of max_tokens.
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            usage: Some(50),
+            ..Default::default()
+        };
+        let mut profile = profile(Some(32_768));
+        profile.capabilities.has_reasoning_levels = true;
+        let conversation = ledger.create_conversation("c").unwrap();
+        for (thinking, level) in [
+            (false, budget::ReasoningLevel::High),
+            (true, budget::ReasoningLevel::High),
+            (true, budget::ReasoningLevel::Low),
+        ] {
+            profile.model.thinking_enabled = thinking;
+            profile.model.reasoning_level = level;
+            let deps = TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &provider,
+                profile: &profile,
+            };
+            send(&deps, &conversation.id, "hi").0.unwrap();
+        }
+        let sent: Vec<(Option<u32>, Option<u32>)> = provider
+            .sent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, options)| (options.reasoning_budget, options.max_tokens))
+            .collect();
+        // 32k: High thinks at most 4,096, Low 512; the reply keeps its 256.
+        assert_eq!(
+            sent,
+            vec![
+                (None, Some(256)),
+                (Some(4_096), Some(4_352)),
+                (Some(512), Some(768))
+            ]
+        );
+    }
+
+    #[test]
     fn thinking_off_asks_the_server_not_to_think_and_reserves_nothing() {
         let ledger = MemoryLedgerStore::default();
         let queue = RequestQueue::default();
@@ -1275,7 +3175,8 @@ mod tests {
         );
         profile.model.thinking_enabled = true;
         profile.capabilities.has_reasoning_levels = true;
-        assert_eq!(profile_budget(&profile).unwrap().reasoning_reserve, 8_192);
+        // High thinks at most 1/8 of a 32k window (D-058).
+        assert_eq!(profile_budget(&profile).unwrap().reasoning_reserve, 4_096);
         profile.capabilities.has_reasoning_levels = false;
         profile.model.thinking_enabled = false;
 

@@ -2,9 +2,9 @@
 //!
 //! Each run gets a [`RunMetrics`] row. The summary groups rows by workload and
 //! arm and reports W1 success with a Wilson 95% interval and W2's mean share
-//! of requirements passed. M5–M8 (compactions, folds, retention probes,
-//! thrash) need compaction, folding, and recall, which arrive in Sprints 6–7;
-//! until then they are reported as absent.
+//! of requirements passed. M5 (compactions) and M8 (recalls and re-reads of
+//! elided files) are measured since Sprint 6; M6 (folds) and M7 (retention
+//! probes) need folding and probing (Sprint 7) and are reported as absent.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -42,6 +42,20 @@ pub struct RunMetrics {
     /// M4: median and p95 utilization of the input budget.
     pub m4_median_utilization: f64,
     pub m4_p95_utilization: f64,
+    /// M5: full compactions, those that used the fallback digest, and those
+    /// whose first summary passed validation.
+    #[serde(default)]
+    pub m5_compactions: u32,
+    #[serde(default)]
+    pub m5_fallbacks: u32,
+    #[serde(default)]
+    pub m5_first_pass_valid: u32,
+    /// M8: `context_recall` calls and re-reads of files whose earlier read
+    /// was elided.
+    #[serde(default)]
+    pub m8_recalls: u32,
+    #[serde(default)]
+    pub m8_rereads: u32,
     /// M9: steps, wall-clock seconds, malformed and failed tool-call rates.
     pub m9_steps: u32,
     pub m9_wall_clock_secs: f64,
@@ -124,6 +138,11 @@ impl RunMetrics {
             m3_total_tokens: report.total_tokens(),
             m4_median_utilization: percentile(&utilization, 0.5),
             m4_p95_utilization: percentile(&utilization, 0.95),
+            m5_compactions: report.compactions,
+            m5_fallbacks: report.compaction_fallbacks,
+            m5_first_pass_valid: report.compaction_first_pass_valid,
+            m8_recalls: report.recalls,
+            m8_rereads: report.rereads_of_elided,
             m9_steps: report.steps,
             m9_wall_clock_secs: report.wall_clock.as_secs_f64(),
             m9_malformed_rate: f64::from(report.malformed_tool_calls) / calls,
@@ -213,14 +232,14 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
     let mut csv = String::from(
         "run_index,subject,repeat,arm,workload,stop,m1_score,m2_server_overflows,\
          m2_truncation_warnings,m3_total_tokens,m4_median_utilization,m4_p95_utilization,\
-         m5_compactions,m6_folds,m7_retention,m8_recalls,m9_steps,m9_wall_clock_secs,\
+         m5_compactions,m6_folds,m7_retention,m8_recalls,m8_rereads,m9_steps,m9_wall_clock_secs,\
          m9_malformed_rate,m9_failed_rate,m10_unrecoverable,m11_first_runnable_step,\
          m12_early_share,m13_declared_done,m13_hit_cap,m13_longest_quiet_steps,m13_stalled,\
          hidden_material_flags\n",
     );
     for r in rows {
         csv.push_str(&format!(
-            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},,,,,{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},{},,,{},{},{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{}\n",
             r.run_index,
             r.subject,
             r.repeat,
@@ -233,6 +252,9 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
             r.m3_total_tokens,
             r.m4_median_utilization,
             r.m4_p95_utilization,
+            r.m5_compactions,
+            r.m8_recalls,
+            r.m8_rereads,
             r.m9_steps,
             r.m9_wall_clock_secs,
             r.m9_malformed_rate,
@@ -250,8 +272,8 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
     std::fs::write(out_dir.join("metrics.csv"), csv).context("writing metrics.csv")?;
     let summary = serde_json::json!({
         "groups": summarize(rows),
-        "notAvailableYet": ["M5", "M6", "M7", "M8"],
-        "note": "M5-M8 need compaction, folding, and recall (Sprints 6-7). Report failed and aborted runs; intervals are Wilson 95%."
+        "notAvailableYet": ["M6", "M7"],
+        "note": "M6 and M7 need folding and retention probes (Sprint 7). Report failed and aborted runs; intervals are Wilson 95%."
     });
     std::fs::write(
         out_dir.join("summary.json"),

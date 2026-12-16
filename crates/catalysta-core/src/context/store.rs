@@ -42,6 +42,46 @@ pub trait LedgerStore: Send + Sync {
     ) -> Result<ContextOperation>;
     /// A conversation's operations in order.
     fn operations(&self, conversation_id: &str) -> Result<Vec<ContextOperation>>;
+    /// Record several context operations in one transaction: all or none
+    /// (`CX-11`). Used for a step's batch of truncations (`CX-10`).
+    fn append_operations(
+        &self,
+        conversation_id: &str,
+        operations: &[NewOperation],
+    ) -> Result<Vec<ContextOperation>>;
+    /// Record a summary item and the `compact` operation that replaces items
+    /// with it, in one transaction (`CX-7`, `CX-11`): a failure leaves the last
+    /// valid view untouched.
+    fn append_compaction(
+        &self,
+        summary: NewItem,
+        operation: NewOperation,
+    ) -> Result<(LedgerItem, ContextOperation)>;
+}
+
+/// A context operation before the store records it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewOperation {
+    pub kind: OperationKind,
+    pub item_ids: Vec<String>,
+    pub reason: String,
+    pub decided_by: String,
+}
+
+impl NewOperation {
+    pub fn new(
+        kind: OperationKind,
+        item_ids: Vec<String>,
+        reason: impl Into<String>,
+        decided_by: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind,
+            item_ids,
+            reason: reason.into(),
+            decided_by: decided_by.into(),
+        }
+    }
 }
 
 /// The next turn number for a conversation: one past the highest turn so far.
@@ -229,6 +269,39 @@ fn insert_item(conn: &Connection, item: NewItem) -> Result<LedgerItem> {
     })
 }
 
+fn insert_operation(
+    conn: &Connection,
+    conversation_id: &str,
+    operation: &NewOperation,
+) -> Result<ContextOperation> {
+    let id = new_id("op");
+    let created_at = Event::now_ms();
+    conn.execute(
+        "INSERT INTO context_operations
+            (id, conversation_id, kind, item_ids, reason, decided_by, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            id,
+            conversation_id,
+            operation.kind.as_str(),
+            serde_json::to_string(&operation.item_ids)?,
+            operation.reason,
+            operation.decided_by,
+            created_at
+        ],
+    )?;
+    Ok(ContextOperation {
+        id,
+        seq: conn.last_insert_rowid() as u64,
+        conversation_id: conversation_id.to_string(),
+        kind: operation.kind,
+        item_ids: operation.item_ids.clone(),
+        reason: operation.reason.clone(),
+        decided_by: operation.decided_by.clone(),
+        created_at,
+    })
+}
+
 impl LedgerStore for SqliteLedgerStore {
     fn create_conversation(&self, title: &str) -> Result<Conversation> {
         let conversation = Conversation {
@@ -336,33 +409,40 @@ impl LedgerStore for SqliteLedgerStore {
         reason: &str,
         decided_by: &str,
     ) -> Result<ContextOperation> {
-        let conn = self.conn();
-        let id = new_id("op");
-        let created_at = Event::now_ms();
-        conn.execute(
-            "INSERT INTO context_operations
-                (id, conversation_id, kind, item_ids, reason, decided_by, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                id,
-                conversation_id,
-                kind.as_str(),
-                serde_json::to_string(item_ids)?,
-                reason,
-                decided_by,
-                created_at
-            ],
-        )?;
-        Ok(ContextOperation {
-            id,
-            seq: conn.last_insert_rowid() as u64,
-            conversation_id: conversation_id.to_string(),
-            kind,
-            item_ids: item_ids.to_vec(),
-            reason: reason.to_string(),
-            decided_by: decided_by.to_string(),
-            created_at,
-        })
+        insert_operation(
+            &self.conn(),
+            conversation_id,
+            &NewOperation::new(kind, item_ids.to_vec(), reason, decided_by),
+        )
+    }
+
+    fn append_operations(
+        &self,
+        conversation_id: &str,
+        operations: &[NewOperation],
+    ) -> Result<Vec<ContextOperation>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let recorded = operations
+            .iter()
+            .map(|op| insert_operation(&tx, conversation_id, op))
+            .collect::<Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(recorded)
+    }
+
+    fn append_compaction(
+        &self,
+        summary: NewItem,
+        operation: NewOperation,
+    ) -> Result<(LedgerItem, ContextOperation)> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let conversation_id = summary.conversation_id.clone();
+        let item = insert_item(&tx, summary)?;
+        let operation = insert_operation(&tx, &conversation_id, &operation)?;
+        tx.commit()?;
+        Ok((item, operation))
     }
 
     fn operations(&self, conversation_id: &str) -> Result<Vec<ContextOperation>> {
@@ -581,6 +661,50 @@ struct MemoryState {
     transitions: Vec<crate::tools::lifecycle::ExecutionTransition>,
 }
 
+impl MemoryState {
+    fn push_item(&mut self, item: NewItem) -> Result<LedgerItem> {
+        if !self
+            .conversations
+            .iter()
+            .any(|c| c.id == item.conversation_id)
+        {
+            anyhow::bail!("no conversation {}", item.conversation_id);
+        }
+        let stored = LedgerItem {
+            id: new_id("itm"),
+            seq: self.items.len() as u64 + 1,
+            content_hash: content_hash(item.kind, &item.content),
+            conversation_id: item.conversation_id,
+            run_id: item.run_id,
+            turn: item.turn,
+            kind: item.kind,
+            content: item.content,
+            token_estimate: item.token_estimate,
+            provenance: item.provenance,
+            refs: item.refs,
+            branch_id: None,
+            created_at: Event::now_ms(),
+        };
+        self.items.push(stored.clone());
+        Ok(stored)
+    }
+
+    fn push_operation(&mut self, conversation_id: &str, op: &NewOperation) -> ContextOperation {
+        let operation = ContextOperation {
+            id: new_id("op"),
+            seq: self.operations.len() as u64 + 1,
+            conversation_id: conversation_id.to_string(),
+            kind: op.kind,
+            item_ids: op.item_ids.clone(),
+            reason: op.reason.clone(),
+            decided_by: op.decided_by.clone(),
+            created_at: Event::now_ms(),
+        };
+        self.operations.push(operation.clone());
+        operation
+    }
+}
+
 impl crate::tools::lifecycle::ExecutionLog for MemoryLedgerStore {
     fn record_transition(&self, t: &crate::tools::lifecycle::ExecutionTransition) -> Result<()> {
         self.state
@@ -650,31 +774,7 @@ impl LedgerStore for MemoryLedgerStore {
     }
 
     fn append_item(&self, item: NewItem) -> Result<LedgerItem> {
-        let mut state = self.state.lock().unwrap();
-        if !state
-            .conversations
-            .iter()
-            .any(|c| c.id == item.conversation_id)
-        {
-            anyhow::bail!("no conversation {}", item.conversation_id);
-        }
-        let stored = LedgerItem {
-            id: new_id("itm"),
-            seq: state.items.len() as u64 + 1,
-            content_hash: content_hash(item.kind, &item.content),
-            conversation_id: item.conversation_id,
-            run_id: item.run_id,
-            turn: item.turn,
-            kind: item.kind,
-            content: item.content,
-            token_estimate: item.token_estimate,
-            provenance: item.provenance,
-            refs: item.refs,
-            branch_id: None,
-            created_at: Event::now_ms(),
-        };
-        state.items.push(stored.clone());
-        Ok(stored)
+        self.state.lock().unwrap().push_item(item)
     }
 
     fn items(&self, conversation_id: &str) -> Result<Vec<LedgerItem>> {
@@ -697,19 +797,35 @@ impl LedgerStore for MemoryLedgerStore {
         reason: &str,
         decided_by: &str,
     ) -> Result<ContextOperation> {
+        Ok(self.state.lock().unwrap().push_operation(
+            conversation_id,
+            &NewOperation::new(kind, item_ids.to_vec(), reason, decided_by),
+        ))
+    }
+
+    fn append_operations(
+        &self,
+        conversation_id: &str,
+        operations: &[NewOperation],
+    ) -> Result<Vec<ContextOperation>> {
+        // One lock for the batch, so no reader sees part of it.
         let mut state = self.state.lock().unwrap();
-        let operation = ContextOperation {
-            id: new_id("op"),
-            seq: state.operations.len() as u64 + 1,
-            conversation_id: conversation_id.to_string(),
-            kind,
-            item_ids: item_ids.to_vec(),
-            reason: reason.to_string(),
-            decided_by: decided_by.to_string(),
-            created_at: Event::now_ms(),
-        };
-        state.operations.push(operation.clone());
-        Ok(operation)
+        Ok(operations
+            .iter()
+            .map(|op| state.push_operation(conversation_id, op))
+            .collect())
+    }
+
+    fn append_compaction(
+        &self,
+        summary: NewItem,
+        operation: NewOperation,
+    ) -> Result<(LedgerItem, ContextOperation)> {
+        let mut state = self.state.lock().unwrap();
+        let conversation_id = summary.conversation_id.clone();
+        let item = state.push_item(summary)?;
+        let operation = state.push_operation(&conversation_id, &operation);
+        Ok((item, operation))
     }
 
     fn operations(&self, conversation_id: &str) -> Result<Vec<ContextOperation>> {
@@ -788,6 +904,114 @@ mod tests {
         let items = store.items(&conversation.id).unwrap();
         assert_eq!(items, vec![first, second]);
         assert_eq!(next_turn(&items), 2);
+    }
+
+    /// A store whose `context_operations` inserts fail when the reason is
+    /// `boom`, to prove the multi-row writes are all-or-nothing (`CX-11`).
+    fn store_failing_on_boom(name: &str) -> SqliteLedgerStore {
+        let path = temp_db(name);
+        let store = SqliteLedgerStore::open(&path).unwrap();
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER boom BEFORE INSERT ON context_operations
+                 WHEN NEW.reason = 'boom' BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+            )
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn a_failed_compaction_records_neither_summary_nor_operation() {
+        let store = store_failing_on_boom("compaction");
+        let conversation = store.create_conversation("t").unwrap();
+        let old = store
+            .append_item(NewItem::new(
+                &conversation.id,
+                "r1",
+                1,
+                ItemKind::AssistantMessage,
+                "a",
+            ))
+            .unwrap();
+        let summary = NewItem::new(&conversation.id, "r2", 1, ItemKind::Summary, "digest");
+        let failed = store.append_compaction(
+            summary.clone(),
+            NewOperation::new(OperationKind::Compact, vec![old.id.clone()], "boom", "test"),
+        );
+        assert!(failed.is_err());
+        assert_eq!(store.items(&conversation.id).unwrap(), vec![old.clone()]);
+        assert!(store.operations(&conversation.id).unwrap().is_empty());
+
+        let (item, op) = store
+            .append_compaction(
+                summary,
+                NewOperation::new(OperationKind::Compact, vec![old.id.clone()], "fits", "test"),
+            )
+            .unwrap();
+        assert_eq!(item.kind, ItemKind::Summary);
+        assert_eq!(op.kind, OperationKind::Compact);
+        assert_eq!(store.operations(&conversation.id).unwrap(), vec![op]);
+    }
+
+    #[test]
+    fn a_batch_of_operations_is_all_or_nothing() {
+        let store = store_failing_on_boom("batch");
+        let conversation = store.create_conversation("t").unwrap();
+        let ops = |second_reason: &str| {
+            vec![
+                NewOperation::new(OperationKind::Truncate, vec!["a".into()], "stale", "t"),
+                NewOperation::new(
+                    OperationKind::Truncate,
+                    vec!["b".into()],
+                    second_reason,
+                    "t",
+                ),
+            ]
+        };
+        assert!(store
+            .append_operations(&conversation.id, &ops("boom"))
+            .is_err());
+        assert!(store.operations(&conversation.id).unwrap().is_empty());
+        let recorded = store
+            .append_operations(&conversation.id, &ops("stale"))
+            .unwrap();
+        assert_eq!(recorded.len(), 2);
+        assert!(recorded[1].seq > recorded[0].seq);
+        assert_eq!(store.operations(&conversation.id).unwrap(), recorded);
+    }
+
+    #[test]
+    fn the_memory_store_records_batches_and_compactions() {
+        let store = MemoryLedgerStore::default();
+        let conversation = store.create_conversation("t").unwrap();
+        let ops = vec![NewOperation::new(
+            OperationKind::Restore,
+            vec!["x".into()],
+            "hold",
+            "t",
+        )];
+        assert_eq!(
+            store
+                .append_operations(&conversation.id, &ops)
+                .unwrap()
+                .len(),
+            1
+        );
+        let (item, _) = store
+            .append_compaction(
+                NewItem::new(&conversation.id, "r", 1, ItemKind::Summary, "d"),
+                NewOperation::new(OperationKind::Compact, vec![], "fits", "t"),
+            )
+            .unwrap();
+        assert_eq!(store.items(&conversation.id).unwrap(), vec![item]);
+        assert!(store
+            .append_compaction(
+                NewItem::new("missing", "r", 1, ItemKind::Summary, "d"),
+                NewOperation::new(OperationKind::Compact, vec![], "fits", "t"),
+            )
+            .is_err());
+        assert_eq!(store.operations(&conversation.id).unwrap().len(), 2);
     }
 
     #[test]

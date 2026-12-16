@@ -58,6 +58,11 @@ export interface ModelConfig {
    * input budget is (window − reply reserve) × (1 − M).
    */
   safetyMarginPercent: number;
+  /**
+   * A fixed thinking budget in tokens instead of the level's window-scaled
+   * share (D-059). Not set by the app; kept as loaded when a profile is edited.
+   */
+  thinkingBudgetTokens?: number | null;
 }
 
 /** The default context safety margin, mirroring the core. */
@@ -76,12 +81,34 @@ export const DEFAULT_UNCALIBRATED_MARGIN_PERCENT = 25;
  */
 export type ReasoningLevel = 'low' | 'medium' | 'high';
 
-/** The reasoning levels with the tokens each reserves (mirrors `budget.rs`). */
-export const REASONING_LEVELS: { value: ReasoningLevel; label: string; tokens: number }[] = [
-  { value: 'low', label: 'Low', tokens: 512 },
-  { value: 'medium', label: 'Medium', tokens: 2048 },
-  { value: 'high', label: 'High', tokens: 8192 },
+/**
+ * The reasoning levels with the most tokens each reserves, reached at large
+ * windows (mirrors `budget.rs`). Smaller windows reserve a share of the window:
+ * see `reasoningTokens`.
+ */
+export const REASONING_LEVELS: {
+  value: ReasoningLevel;
+  label: string;
+  tokens: number;
+  divisor: number;
+}[] = [
+  { value: 'low', label: 'Low', tokens: 512, divisor: 64 },
+  { value: 'medium', label: 'Medium', tokens: 2048, divisor: 16 },
+  { value: 'high', label: 'High', tokens: 8192, divisor: 8 },
 ];
+
+/**
+ * Tokens a reasoning level reserves for thinking in a window of `window`
+ * tokens: a share of the window, at most the level's cap (`allowance_for` in
+ * `budget.rs`, D-058). Without a known window, the cap.
+ */
+export function reasoningTokens(level: ReasoningLevel, window: number | null): number {
+  const entry = REASONING_LEVELS.find((l) => l.value === level) ?? REASONING_LEVELS[1];
+  if (!window || window <= 0) {
+    return entry.tokens;
+  }
+  return Math.min(Math.floor(window / entry.divisor), entry.tokens);
+}
 
 /** Everything needed to connect to an OpenAI-compatible endpoint. */
 export interface ProviderProfile {
@@ -231,7 +258,8 @@ export function validateProfile(profile: ProviderProfile): string {
 
 /** A message as the chat view renders it. */
 export interface ChatMessage {
-  role: 'user' | 'assistant' | 'system';
+  /** `note` is a UI-only marker (for example, a compaction), never sent. */
+  role: 'user' | 'assistant' | 'system' | 'note';
   content: string;
   /** The model's thinking text; shown in the UI only, never sent back as context. */
   reasoning?: string;
@@ -291,6 +319,23 @@ export interface ChatErrorPayload {
   error: string;
 }
 
+/** Payload of `chat-compacted`: the view was compacted before a request. */
+export interface ChatCompactedPayload {
+  entryId: number;
+  replaced: number;
+  fallback: boolean;
+  summaryTokens: number;
+}
+
+/** The chat's marker text for a compaction that replaced `replaced` items. */
+export function compactedNote(replaced?: number): string {
+  const what =
+    replaced && replaced > 0
+      ? `${replaced} earlier ${replaced === 1 ? 'item was' : 'items were'} summarized`
+      : 'Earlier items were summarized';
+  return `Context compacted: ${what} so the conversation fits the model's context window. Nothing was deleted.`;
+}
+
 /** Payload of `chat-warning`. */
 export interface ChatWarningPayload {
   entryId: number;
@@ -306,7 +351,8 @@ export type LedgerItemKind =
   | 'system'
   | 'tool_call'
   | 'tool_result'
-  | 'usage_report';
+  | 'usage_report'
+  | 'summary';
 
 /** One immutable item of a conversation's ledger. */
 export interface LedgerItem {
@@ -318,6 +364,8 @@ export interface LedgerItem {
   kind: LedgerItemKind;
   content: string;
   tokenEstimate: number;
+  /** References: a tool call id, or for a summary the ids it replaced. */
+  refs?: string[];
   createdAt: number;
 }
 
@@ -383,7 +431,9 @@ export function messagesFromItems(items: LedgerItem[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
   let pendingReasoning: { turn: number; text: string } | null = null;
   for (const item of items) {
-    if (item.kind === 'user_message') {
+    if (item.kind === 'summary') {
+      messages.push({ role: 'note', content: compactedNote(item.refs?.length) });
+    } else if (item.kind === 'user_message') {
       messages.push({ role: 'user', content: item.content });
     } else if (item.kind === 'reasoning') {
       pendingReasoning = { turn: item.turn, text: item.content };

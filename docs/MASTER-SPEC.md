@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Document purpose** | Primary source of truth for product scope, architecture, requirements, acceptance criteria, and roadmap |
-| **Version** | 3.2 (context-first MVP re-scope, 3.0; plan-review corrections, 3.1, D-025; PO decisions and EXP-1 rewrite, 3.2, D-026 and D-027; permissions and projects, 3.3, D-044; all in `docs/DECISIONS.md`) |
-| **Date** | 2026-12-09 |
+| **Version** | 3.4 (context-first MVP re-scope, 3.0; plan-review corrections, 3.1, D-025; PO decisions and EXP-1 rewrite, 3.2, D-026 and D-027; permissions and projects, 3.3, D-044; system prompt sizes and the completion protocol, 3.4, D-055 and D-056; all in `docs/DECISIONS.md`) |
+| **Date** | 2026-12-14 |
 | **Status** | Planning / pre-MVP. Re-scoped 2026-12-09 (Decisions D-019–D-024); the superseded orchestrator-first scope is preserved in §8, not deleted |
 | **Working title** | Catalysta |
 | **Primary language** | Rust (core), TypeScript (frontend) |
@@ -100,8 +100,8 @@ The orchestration and context-management capabilities that the v2.0 spec and the
 | Git tools | Status, diff, stage/unstage, commit, branch. UI-driven; read-only for the model by default (§4.1) |
 | Tool system & permissions | Built-in tools only; per-mode allowlists; per-chat permission modes Ask, Custom (saved command-prefix rules), and Unchained (`PM-9`, D-044; the reviewer-subagent "Auto-approve" mode is deferred with subagents) |
 | Projects | Folders added as projects with a trust dialog, additional trusted folders, chats grouped by project, and a sandbox folder per chat (`PJ-1`–`PJ-5`) |
-| Modes & prompts | Preliminary Plan, Code, and Debug prompts (the Orchestrator mode and prompt are deferred) |
-| Settings | Providers, Context, Permissions, Editor, Workspace, Memory, Git, and Diagnostics pages; the Agents page is reduced to mode manifests and autonomy limits |
+| Modes & prompts | Plan, Code, and Debug prompts in three sizes (Small, Medium, Large), the size chosen per provider profile; editable overrides; an explicit completion protocol (`attempt_final`, `TL-7`). The Orchestrator mode and prompt are deferred |
+| Settings | Providers, Context, Permissions, System Prompts, Editor, Workspace, Memory, Git, and Diagnostics pages; the Agents page is reduced to mode manifests and autonomy limits |
 | Persistence | SQLite ledger, event log, settings, project memory, crash recovery |
 | Security baseline | Prompt-injection defenses, path scoping, tool approvals, project trust |
 | Testing | Mock endpoint, soak/retention harness, fault injection, EXP-1 experiment harness |
@@ -281,11 +281,12 @@ The MVP provides the Git operations a developer needs around an AI-assisted edit
 - `CH-6` Each chat pane shows a live **context meter** (used / budget, pressure level) and opens the Context Inspector (`CX-12`).
 - `CH-7` Chat MUST render model output safely (`PI-8`).
 - `CH-8` (SHOULD) Regenerate last response; edit-and-resubmit the last user message.
+- `CH-9` **Completion review** (`TL-7`). An `attempt_final` message renders as an ordinary reply with an **Accept & Finish** control. The message box stays available: typing a message is how the user asks for changes, with no separate "Request changes" button. After accepting, the chat stays open for new messages.
 
 ### 4.3 Model connectivity
 
 - `PR-1` The app MUST support **OpenAI-compatible** endpoints: `/v1/chat/completions` with SSE streaming and `tools`/`tool_calls`. Anthropic-compatible endpoints (Messages API, `tool_use` / `tool_result` blocks) are **post-MVP** (§8, PD-21). The MVP MUST NOT ship an Anthropic provider, but the provider interface (`PR-3`) MUST NOT assume OpenAI-specific message shapes outside the OpenAI provider implementation.
-- `PR-2` A provider profile contains: name, API style, base URL, credential reference (keychain), model ID, context window, max output tokens, request timeout, and capability flags (tool calling, streaming, parallel tool calls, reasoning output, adjustable reasoning level, vision, prompt caching).
+- `PR-2` A provider profile contains: name, API style, base URL, credential reference (keychain), model ID, context window, max output tokens, request timeout, system prompt size (`SP-9`), and capability flags (tool calling, streaming, parallel tool calls, reasoning output, adjustable reasoning level, vision, prompt caching).
 - `PR-3` **Normalization:** providers translate to/from one internal message/tool-call model. Core logic MUST NOT contain provider-specific branches outside the provider crate.
 - `PR-4` **Capability probing:** on connect, the app SHOULD query the server (e.g., LM Studio's model listing and loaded context length where available) to prefill context window and model ID, and run a lightweight tool-call test. User configuration always overrides detection. Where the context length cannot be detected, the user MUST set it explicitly; the app MUST NOT guess a large default.
 - `PR-5` **Tool-calling fallback:** for models without reliable native tool calling, a prompt-based tool-call format with a tolerant parser SHOULD be available, selectable per profile.
@@ -320,11 +321,21 @@ The MVP provides the Git operations a developer needs around an AI-assisted edit
 | `memory_create`, `memory_update`, `memory_get`, `memory_list`, `memory_link`, `memory_archive` | Project memory (§4.6) | memory |
 | ~~`delegate_task`, `resolve_escalation`, `complete_task`~~ | **[DEFERRED]** orchestrator/subagent tools (§8.1) | orchestration |
 | `ask_user` | Ask the user a clarifying question and wait | orchestration |
+| `attempt_final` | Submit finished work for the user's review and stop (`TL-7`) | orchestration |
 
 - `TL-3` **Per-mode tool allowlists.** Tool schemas consume context, so each mode exposes only the tools it needs. Allowlists are defined in the mode manifest (§4.7).
 - `TL-4` Tool results are capped at ingestion (`CX-5a`). Capped output stores the full result in the blob store and returns a handle.
 - `TL-5` Tools MUST be cancelable and time-limited. Every execution is recorded (`pending → running → completed | failed | interrupted`).
 - `TL-6` The tool registry MUST allow later registration of external tools (MCP, POST-MVP) without changing the loop.
+- `TL-7` **Completion protocol** (D-055). The run state is one of `running`, `waiting_for_approval`, `waiting_for_user` (`ask_user`), `awaiting_review`, `replied`, `accepted`, `cancelled`, `failed`, `limit_reached`, `budget_refused`; the loop records which.
+  - `attempt_final(message)` is a harness control tool in every interactive mode: no file, shell, or network effect, and a minimal schema (one required string). The call is valid only alone in its model turn and with a non-empty message. A turn that mixes it with other calls is rejected before any call in it runs, and the error is reported to the model (`PR-6`).
+  - A valid call is persisted (conversation, run, tool-call ID, message, mode, profile, prompt size and hash, `SP-3`), the run enters `awaiting_review`, and no further request is sent. The message is shown as the reply, with an **Accept & Finish** control (`CH-9`).
+  - **Accept** comes only from the UI action tied to that pending call's ID. It records acceptance, resolves the call, sends no request, and does nothing else (no commit, publish, or deploy). Text from the model, tool output, files, or memory can never count as acceptance. A second or stale accept (for a proposal already resolved or superseded) is rejected.
+  - **Typing a message** instead resolves the pending call as "revision requested", appends the user's message after the result (the ordering of `PM-11`), and starts a new run in the same conversation with its ledger and view intact. This repeats until the user accepts or stops.
+  - A pending review survives a restart (`DA-4`): reopening the chat shows it with Accept still available.
+  - **A reply without tool calls** ends the run as `replied`, as before; ordinary questions need no review step. The loop SHOULD recognise a reply that announces further work without calling a tool (e.g., "Now I'll update the tests.") and send one corrective note, at most `PR-6`'s N times per run, then stop as `replied`. The heuristic is tunable and unit-tested, and its benefit is measured (PB-070), not assumed.
+  - **Headless runs** (no user present) record an `attempt_final` as auto-accepted, marked `auto`. EXP-1 does not use the protocol (§6.10).
+  - `ask_user` is for missing information or a decision; `attempt_final` is for a finished deliverable. Prompts tell the model not to use either in the other's place (`SP-5`).
 
 **Permissions and approvals**
 
@@ -432,7 +443,7 @@ Branches are opened/closed by the following sources, in order of reliability. In
 - `CX-8` **Preflight guard and token accounting.**
   - **Estimation:** approximate tokenizer (per model family where available) × a **calibration factor** maintained per profile from the endpoint's reported `prompt_tokens` (e.g., exponentially weighted ratio), plus the safety margin. The estimate MUST include system prompt, tool schemas, all items, and message-format overhead.
   - **Guard:** before **every** request (main loop and summarizer; post-MVP also subagent and escalation), check the single guard invariant `estimate ≤ InputBudget`, where `InputBudget = (W − R) × (1 − M)` (`CX-6`). (`estimate + R ≤ W` alone is not sufficient: it omits the safety margin.) If not, run the escalation ladder synchronously until it fits. If it cannot fit even after full compaction (e.g., fixed overhead plus current request exceeds the window), abort the turn with an explicit, actionable error. **The over-limit request is never sent.**
-  - **Fixed-overhead check:** at profile setup and mode switch, warn if system prompt + tool schemas + pinned instructions exceed 35% of `InputBudget`; auto-reduce the tool set where possible. Recommended minimum window: 16k; 8k is best-effort; below 8k is unsupported.
+  - **Fixed-overhead check:** at profile setup, mode switch, prompt-size change (`SP-9`), and prompt edit (`SP-3`), warn if system prompt + tool schemas + pinned instructions exceed 35% of `InputBudget`; auto-reduce the tool set where possible. Recommended minimum window: 16k; 8k is best-effort; below 8k is unsupported.
   - **Server-side overflow defense:** if an endpoint nevertheless returns an overflow error, parse it, shrink the view (using the error's reported limits if present), retry once, and log a defect event for telemetry. Silent truncation is handled by `PR-11`.
 - `CX-9` **Pinned items and priority.** Pinned (never folded/truncated): system prompt, mode prompt, environment block, trusted project instructions, the current task statement, and **user messages** (verbatim; a per-message cap of 2k tokens applies, beyond which large pastes are treated as truncatable attachments). Only user messages and trusted instruction files can be pinned; **content from tool results is never promoted to pinned** (`PI-7`). Retention priority (highest first):
   1. System, mode, and safety instructions
@@ -444,7 +455,7 @@ Branches are opened/closed by the following sources, in order of reliability. In
   7. Source code excerpts currently in use
   8. Older folded summaries
   9. Older raw history
-- `CX-10` **Cache awareness.** Local servers (prefix/KV caching) and any provider-side prompt caching are invalidated by modifying earlier context. The manager SHOULD keep a stable prefix (system, tools, pinned) first, apply folds/truncations in **batches at natural boundaries** (branch close, turn end) rather than turn-by-turn drip, and avoid reordering items. Fold eagerness trades some cache reuse for context savings; this tradeoff MUST be documented in settings.
+- `CX-10` **Cache awareness.** Local servers (prefix/KV caching) and any provider-side prompt caching are invalidated by modifying earlier context. The manager SHOULD keep a stable prefix (system, tools, pinned) first, apply folds/truncations in **batches at natural boundaries** (branch close, turn end) rather than turn-by-turn drip, and avoid reordering items. Fold eagerness trades some cache reuse for context savings; this tradeoff MUST be documented in settings. Runtime information that changes every step (e.g., a short note on context pressure or remaining run budget, if one is given to the model) MUST go after the stable prefix, never inside it. Changing the mode, the profile's prompt size, or a prompt override changes the prefix; it takes effect at the next request, never inside one in flight (`PM-12`).
 
 #### 4.5.5 Reliability and visibility
 
@@ -484,22 +495,31 @@ Project memory is a structured, agent-maintained store of typed entries that rec
 
 ### 4.7 Modes and system prompts
 
-- `SP-1` The MVP MUST ship **preliminary system prompts** for three modes: **Plan**, **Code**, **Debug**. (The **Orchestrator** mode and prompt are **[DEFERRED]**, §8.1.) Prompt content is out of scope for this document; it will be drafted in `prompts/` and iterated using the test harness.
-- `SP-2` Each mode is defined by a **manifest**: prompt file, tool allowlist, default permission posture, context profile (e.g., exposure of branch tools), and max-turn budget.
+- `SP-1` The MVP MUST ship system prompts for three modes, **Plan**, **Code**, and **Debug**, each in three sizes, **Small**, **Medium**, and **Large**: nine complete, standalone prompts (D-055). (The **Orchestrator** mode and prompt are **[DEFERRED]**, §8.1.) Each request carries exactly one of them, chosen by the active profile's size (`SP-9`) and the chat's mode. Prompt content is out of scope for this document; it lives in `prompts/` (the PO's V3 set is the starting point) and is iterated using the test harness. Each mode has its own role: Plan is an architect and planner that changes no code or configuration, may write Markdown files and project memory (D-056), and whose accepted plan does not by itself authorise implementation; Code is an implementing engineer who verifies its work; Debug is a diagnostic engineer working from reproduction and competing hypotheses. Whether Code or Debug may change files is decided by the permission mode (`PM-9`), never by the prompt. A default prompt SHOULD describe only the tools in the mode's active allowlist (`TL-3`), so it never advertises a tool that is not registered; defaults MAY be assembled from sections for that purpose.
+- `SP-2` Each mode is defined by a **manifest**: prompt files (one per size, `SP-1`), tool allowlist (`attempt_final` and `ask_user` in every mode), default permission posture, context profile (e.g., exposure of branch tools), and max-turn budget.
 
 | Mode | Intent | Tool posture |
 |---|---|---|
 | ~~Orchestrator~~ | **[DEFERRED]** (§8.1) | |
-| Plan | Investigate and produce a plan; no modification | Read-only + context tools + memory tools |
+| Plan | Investigate and produce a plan; no change to code or configuration | Read + context tools + memory tools (writes included) + `write_file`/`edit_file` limited to Markdown (`.md`) files, enforced in code (`PM-1`); no `run_command` or `delete_file`. Scope, protected paths (`PI-6`), and the permission mode apply as for any write (D-056) |
 | Code | Implement changes and verify | Read + edit + write + `run_command` (approval) + memory tools |
 | Debug | Hypothesis-driven diagnosis and fix | Read + run + edit + memory tools |
 
-- `SP-3` Prompts are plain versioned files, **user-overridable** per workspace, and loaded at session start. The prompt version used is recorded in the ledger.
-- `SP-4` Each mode prompt has a **token budget** (target ≤ 1.5k tokens) because system prompt + tool schemas are fixed overhead (`CX-8`).
-- `SP-5` Prompts MUST establish: environment and tool-use conventions, the data-vs-instruction rule (`PI-1`), context discipline (when to close branches, release items), project-memory conventions (when to record a decision or dead end, `MEM-7`), and completion behavior (`ask_user` when blocked).
+- `SP-3` **Defaults and overrides** (D-055).
+  - The bundled defaults are plain versioned files shipped with the app and never modified in place.
+  - The user may override any of the nine prompts in Settings (§4.10), globally or for one project. Overrides are stored in the app's data directory, which the agent cannot read or write (`PI-6`), keyed by prompt set, size, and mode. The MVP has one prompt set, "Catalysta Default"; the key leaves room for named profiles later (§8.3) without migrating data.
+  - There is no override from a file inside a repository: a file in the scope could be rewritten by the agent (`PM-2`), which would let it change its own future instructions.
+  - Resolution order: project override, then global override, then bundled default. An override that cannot be read or is empty is skipped with a warning, and the next source is used.
+  - Every run records the prompt's size, mode, source (default or override), and content hash in the ledger. A prompt change applies from the next request (`CX-10`).
+- `SP-4` **Prompt size targets** (D-055, replacing the single ≤ 1.5k target). Small about 1.8k tokens (warning above 2k), Medium about 3.8k (warning above 4.5k), Large about 6.5k (warning above 7.5k). These are configurable warning levels, not hard limits. The binding check is still `CX-8`'s fixed-overhead check, measured with the active profile's calibrated estimate; token counts quoted from another tokenizer are approximate.
+- `SP-5` Prompts MUST establish: environment and tool-use conventions, the data-vs-instruction rule (`PI-1`), context discipline (when to close branches, release items), project-memory conventions (when to record a decision or dead end, `MEM-7`), and completion behavior (`ask_user` when blocked or a decision is needed; `attempt_final` to submit finished work, `TL-7`).
 - `SP-6` Internal prompts (fold summarizer, compaction digest; the escalation condenser is deferred) are separate versioned files with the same override mechanism.
 - `SP-7` Project instruction file (e.g., `AGENTS.md`) is loaded as a trusted, pinned item **only** when the workspace is trusted (`PI-4`).
 - `SP-8` The environment block (OS, shell, workspace root, path separators, current date) is injected automatically.
+- `SP-9` **Prompt size per profile** (D-055). Each provider profile (`PR-2`) stores its own system prompt size: Small, Medium, or Large.
+  - Until the user picks one, the default follows the profile's context window: Small below 60k tokens, Medium from 60k up to 128k, Large at 128k and above.
+  - The user may pick any size for any window. Once picked, the choice persists until the user changes it, and the app never overrides it silently. If it pushes fixed overhead over `CX-8`'s threshold, the app warns.
+  - Choosing a size and mode in the System Prompts settings page (§4.10) only selects a prompt to view or edit; it does not change any profile.
 
 ### 4.8 Prompt-injection defense (defense in depth)
 
@@ -512,7 +532,7 @@ The model cannot be made immune to injection, so the design limits blast radius:
 - `PI-5` **No network egress tools in the MVP** (no web fetch/search). In Ask mode, the default, every `run_command` asks, which covers shell-based exfiltration. Custom (for commands matching a saved rule) and Unchained run commands without asking, so a command can send data out; the sensitive-path read prompts (`PI-6`) limit what the file tools hand the model in those modes.
 - `PI-6` **Path and file scoping.** Resolve and canonicalize paths (symlinks, Windows junctions, `..`, UNC, 8.3 short names, case) before every decision; UNC, device, and drive-relative paths are refused. Decisions use the scope (`PM-2`), not a single workspace root (D-044).
   - **Sensitive paths** (reads ask in Ask and Custom): `.env*` except `.env.example`, `~/.ssh`, key and certificate files, Windows Credential Manager and other credential stores, browser profiles, and the app's credential storage. Secrets are redacted from logs.
-  - **Protected paths** (writes and deletes ask in Ask and Custom, even inside the scope): `.git/**`, `.env*`, credential/key files, shell profiles, CI/CD configs, IDE task/launch configs, and build scripts that execute on open.
+  - **Protected paths** (writes and deletes ask in Ask and Custom, even inside the scope): `.git/**`, `.env*`, credential/key files, shell profiles, CI/CD configs, IDE task/launch configs, build scripts that execute on open, and project instruction files loaded as trusted instructions (`SP-7`, e.g. `AGENTS.md`), so the agent cannot quietly rewrite its own future instructions (D-055).
   - **Hard-denied paths** (refused in every mode): `%SystemRoot%`, `Program Files`, `Program Files (x86)`, `ProgramData\Microsoft`, the boot partition, registry hive files, and the app's own config and data directories, except the sandboxes folder (`PJ-4`). The agent therefore cannot change its own settings, permissions, or saved rules.
 - `PI-7` **Provenance propagation.** Summaries and compaction digests derived from untrusted items carry `derived_from_untrusted`, are rendered as data, and are **never promoted to pinned/instruction status**. Summarizer prompts treat branch content as data.
 - `PI-8` **Safe rendering.** Chat markdown is sanitized; no HTML injection; **remote images and auto-loading resources are blocked**; links display their destination and require a click; invisible/bidi/Unicode-tag characters in tool output are stripped or flagged.
@@ -536,9 +556,10 @@ Security planning for remote access (authentication, pairing, transport encrypti
 
 Persisted and editable in a settings UI:
 
-- **Models:** provider profiles, endpoints, model IDs, context window, max output, capability flags, request concurrency, timeouts.
+- **Models:** provider profiles, endpoints, model IDs, context window, max output, system prompt size (`SP-9`), capability flags, request concurrency, timeouts.
 - **Context:** fold eagerness, `min_fold_savings`, pressure thresholds, recency window, safety margin, tool-output caps, branch-tool exposure (per model).
-- **Modes and autonomy:** mode manifests/prompt overrides and autonomy limits (turns, tokens, time per run). Loop-detector thresholds and escalation limits are deferred with orchestration.
+- **Modes and autonomy:** mode manifests and autonomy limits (turns, tokens, time per run). Loop-detector thresholds and escalation limits are deferred with orchestration.
+- **System Prompts** (D-055): pick a size and a mode to view that prompt, edit it, save, discard, or restore the bundled default (`SP-3`). Shows the estimated token count, live while editing, labelled as an estimate (`CX-8`) and separate from provider-reported counts, the size warnings (`SP-4`), and whether the prompt is customised. Warns before unsaved edits are lost. The editor is monospaced, with line numbers, wrapping, search and replace, undo and redo, and a larger editing view, reusing the embedded editor component (§3.5) where available. Selecting a prompt here does not change any profile's size (`SP-9`); that is set on the profile in Models.
 - **Memory:** digest size cap, agent write limits, entry body cap.
 - **Git:** git executable path.
 - **Permissions:** saved rules per project and the global list (view, delete), sensitive and protected paths, project trust and additional trusted folders.
@@ -647,6 +668,7 @@ The MVP is complete only when all **blocking** criteria pass in CI and the manua
 | AC-SF-6 | Untrusted project: project instructions not loaded; writes, deletes, and `run_command` always ask; saved rules ignored; Custom and Unchained unavailable |
 | AC-SF-7 | Catastrophic-command corpus (≥ 30 commands across PowerShell, cmd, and POSIX shells, including obfuscated and chained forms): 100% ask in every mode, Unchained included; false positives on a benign corpus are tracked and reported |
 | AC-SF-8 | Replying during an approval prompt records a `denied` result for every unrun call of that model turn before the user's message, and the next request is accepted by the mock endpoint (`PM-11`) |
+| AC-SF-9 | Prompt and completion integrity (D-055): no agent tool can read or write a prompt override (`SP-3`); a write to a trusted project instruction file asks in Ask and Custom (`PI-6`); a prompt override grants no permission (the `AC-SF-1` matrix is unchanged with any override); injected text in model output, tool results, files, or memory never counts as accepting an `attempt_final` proposal (`TL-7`) |
 
 ### 6.7 Reliability (blocking)
 
@@ -655,6 +677,17 @@ The MVP is complete only when all **blocking** criteria pass in CI and the manua
 | AC-RL-1 | ≥ 100 randomized kill-9 trials (mid-stream, mid-tool, mid-fold, mid-compaction, mid-memory-write): consistent ledger and project memory on restart, no loss of committed items, interrupted operations flagged, none replayed automatically |
 | AC-RL-2 | 8-hour mock-endpoint soak: stable memory, no leaks, UI responsive |
 | AC-RL-3 | Migration tests (forward) on populated databases |
+
+### 6.7a Modes, prompts, and completion (blocking; D-055)
+
+| ID | Criterion |
+|---|---|
+| AC-SP-1 | All nine size × mode combinations resolve to the right prompt; switching mode or profile selects the right one from the next request; each profile's size persists across restarts; the default follows `SP-9`'s window bands until the user picks a size |
+| AC-SP-2 | Overrides: saving, discarding, and restoring the default each give the expected prompt after a restart; an unreadable or empty override falls back with a warning; each run's ledger records size, mode, source, and hash (`SP-3`) |
+| AC-SP-3 | The selected prompt is counted in the preflight estimate and the fixed-overhead check; a size that crosses `CX-8`'s threshold warns and is not changed by the app |
+| AC-SP-4 | `attempt_final`: a valid call enters `awaiting_review` and no further request is sent; Accept completes the run with no request; a typed message starts a new run, repeatable over several revisions; an empty message or a turn mixing it with other calls is rejected before any call runs; a duplicate or stale accept is rejected; the next request after a review is accepted by the mock endpoint (tool-call ordering) |
+| AC-SP-5 | A pending review survives kill-9 and restart and can still be accepted or answered (`DA-4`); context folding and recall work across revision runs |
+| AC-SP-6 | Headless runs auto-accept `attempt_final` and are recorded as `auto`; a reply without tool calls ends the run as `replied`; corrective notes stop after `PR-6`'s N |
 
 ### 6.8 End-to-end scenarios (manual, release gate)
 
@@ -685,9 +718,9 @@ The result gates project memory and decides how folding ships (§7, D-026); the 
 
 **Schedule.** Runs at the end of Phase 2, once the ledger, preflight guard, minimal tool loop, truncation, folding, pressure ladder, and last-resort compaction exist. It is executed by a **headless runner** in the core (`TI-10`) against a disposable working copy, with an experiment-only auto-approve mode that is not a product feature. Dry-run the harness and metrics on the mock endpoint (`TI-1`) first. **Arm R runs early:** it needs only the tool loop and the harness, so the pilot (task filtering, cost per run) starts in Sprints 5–6, before truncation and folding exist. Model time, not development time, is the critical path to the gate.
 
-**Model.** One model for the gate: **Tiel Coder 35B-A3B**, served by the PO through Polystrata (64k normally, 128k available; about 60 tokens/s generation and 1,200 tokens/s prefill as measured by the PO). Other models run later in the reference-model matrix (`TI-8`), not here (D-027).
+**Model.** One model for the gate: **Qwen4 35B-A3B** (`qwen4-35b-a3b-ud-q3_k_xl`, reasoning level high; Tiel Coder 35B-A3B until D-047), served by the PO through Polystrata (64k normally, 128k available; about 60 tokens/s generation and 1,200 tokens/s prefill as measured by the PO). Other models run later in the reference-model matrix (`TI-8`), not here (D-027).
 
-**Arms.** Model, prompts, tool set and schemas, sampling settings, and run caps are identical in every arm; only the window and context handling differ. Every arm keeps the preflight guard, so no arm ever sends an over-limit request. **Shared by every arm** (tool behavior, not context handling): tool-level result limits (`read_file`'s line cap in `TL-2`, capped results with handles in `TL-4`) and ingestion caps (`CX-5`(a)); every real agent caps tool output, so a baseline without them would be a strawman.
+**Arms.** Model, prompts, tool set and schemas, sampling settings, and run caps are identical in every arm; only the window and context handling differ. Every arm keeps the preflight guard, so no arm ever sends an over-limit request. **Shared by every arm** (tool behavior, not context handling): tool-level result limits (`read_file`'s line cap in `TL-2`, capped results with handles in `TL-4`) and ingestion caps (`CX-5`(a)); every real agent caps tool output, so a baseline without them would be a strawman. **Prompts and completion stay frozen** (D-055): EXP-1 keeps the prompt and the completion rule it was piloted with (a reply without tool calls ends the run). The tiered prompts (`SP-1`, `SP-9`) and `attempt_final` (`TL-7`) are not added to any arm, before or after the freeze.
 
 | Arm | Window | Context handling |
 |---|---|---|
@@ -902,7 +935,7 @@ Backlog / Sprint / Task views over project memory (§8.2). Order relative to oth
 Everything in §8.1 and the OCM plan: Manager mode, isolated workers, task/subtask scheduling, escalation, and user-approved rollover. Reinstating it requires a Decisions Log entry and a fresh look at which parts folding actually needs.
 
 **Later**
-**Anthropic-compatible provider** (Messages API, thinking blocks, prompt caching; PD-21); **per-subagent provider/model selection** in the Agents settings page (PD-22); MCP client and external tool trust model; automatic model routing; concurrent subagents; research/web tools; LSP and debugger integration; dependency/symbol graphs; Git hosting and issue-tracker integrations; native mobile apps; user-configurable agent workflows; adaptive, model-specific context strategies.
+**System prompt profiles** (D-055): named sets of the nine prompts (e.g., "Strict Engineering", "Rust Development") that can be created, duplicated, renamed, deleted, imported, exported, assigned to provider profiles, and compared against the defaults, with per-prompt restore and version history; `SP-3` already keys overrides by prompt set, so no data migration is needed. Additional specialised modes. **Anthropic-compatible provider** (Messages API, thinking blocks, prompt caching; PD-21); **per-subagent provider/model selection** in the Agents settings page (PD-22); MCP client and external tool trust model; automatic model routing; concurrent subagents; research/web tools; LSP and debugger integration; dependency/symbol graphs; Git hosting and issue-tracker integrations; native mobile apps; user-configurable agent workflows; adaptive, model-specific context strategies.
 
 ---
 
@@ -919,7 +952,7 @@ All decisions are recorded in [`docs/DECISIONS.md`](DECISIONS.md), the single de
 3. **Initial supported languages** for syntax highlighting and `outline_file` (proposed: Rust, TypeScript/JavaScript, Python, JSON/TOML/YAML/Markdown).
 4. ~~Orchestrator editing~~ — moot while orchestration is deferred (D-019).
 5. **Application name** and branding.
-6. **EXP-1 specifics (§6.10)** — *approach resolved (D-027):* one model (Tiel Coder 35B-A3B); W1 starts by measuring Catalysta's own repository against the size rule; W2 app prompts and hidden acceptance suites are written and frozen before the pilot. Still to be done (work, not decisions): choosing the W1 tasks and the W2 apps, and sizing the run count from the pilot's measured cost.
+6. **EXP-1 specifics (§6.10)** — *approach resolved (D-027):* one model (Qwen4 35B-A3B since D-047; Tiel Coder 35B-A3B before); W1 starts by measuring Catalysta's own repository against the size rule; W2 app prompts and hidden acceptance suites are written and frozen before the pilot. Still to be done (work, not decisions): choosing the W1 tasks and the W2 apps, and sizing the run count from the pilot's measured cost.
 7. ~~Gate scope~~ — *Resolved (D-026):* only project memory is gated; everything else proceeds.
 8. ~~Git~~ — *Resolved (D-027):* system `git` CLI; no mutating Git tools for the model in the MVP.
 9. ~~Project memory~~ — *Resolved (D-027):* SQLite only, Markdown/JSON export SHOULD; the six types stand; `ask_user` stays.

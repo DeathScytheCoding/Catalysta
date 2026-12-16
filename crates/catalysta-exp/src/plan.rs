@@ -4,6 +4,10 @@
 //! directory. Every subject is run `repeats` times under every arm; each
 //! (subject, repeat) is a *block*, and the analysis is paired within blocks.
 
+use catalysta_core::context::compaction::CompactionSettings;
+use catalysta_core::context::policy::{ContextPolicy, SlidingWindowSettings};
+use catalysta_core::context::pressure::LadderSettings;
+use catalysta_core::context::truncation::TruncationSettings;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -50,6 +54,10 @@ pub struct Endpoint {
     /// thinks (D-035, D-036).
     #[serde(default)]
     pub reasoning_level: Option<catalysta_core::context::budget::ReasoningLevel>,
+    /// A fixed thinking budget for every arm, in place of the window-scaled
+    /// share, so arms differ only in context (D-059). Absent: scaled.
+    #[serde(default)]
+    pub thinking_budget_tokens: Option<u32>,
     #[serde(default = "default_start_timeout")]
     pub response_start_timeout_secs: u32,
 }
@@ -93,6 +101,10 @@ pub struct Subject {
     pub dry_run_script: Option<PathBuf>,
     #[serde(default)]
     pub limits: Option<LimitsSpec>,
+    /// Repeats of this subject, overriding the plan's `repeats` (the pilot
+    /// runs W1 tasks twice and W2 apps once, D-046(8)).
+    #[serde(default)]
+    pub repeats: Option<u32>,
 }
 
 /// The hidden acceptance suite, run on the final working copy.
@@ -173,26 +185,65 @@ impl Subject {
     }
 }
 
-/// An arm's configuration (spec §6.10 Arms).
+/// An arm's configuration (spec §6.10 Arms). Model, prompts, tools, and caps
+/// are the same in every arm; only the window and the context policy differ.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Arm {
     pub id: String,
     /// The context window the arm runs with.
     pub window: u32,
+    /// The context machinery the arm runs.
+    pub policy: ContextPolicy,
 }
 
-/// The arm with id `id`. Only Arm R exists until truncation, compaction, and
-/// folding land (Sprints 6–7).
+/// The large-window reference's window (Arm R).
+pub const LARGE_WINDOW: u32 = 131_072;
+/// The small window W of every other arm (§6.10).
+pub const SMALL_WINDOW: u32 = 32_768;
+
+/// The arm with id `id` (§6.10 Arms). Arm C waits for folding (Sprint 7).
+///
+/// | Arm | Window | Context handling |
+/// |---|---|---|
+/// | R | 128k | ledger, guard, and caps only |
+/// | A | 32k | + last-resort compaction |
+/// | D | 32k | + sliding window (oldest steps dropped, no summary) |
+/// | B | 32k | + Tier-1 truncation, release and recall, the ladder, compaction |
 pub fn arm(id: &str) -> Result<Arm> {
-    match id {
-        "R" => Ok(Arm {
-            id: "R".to_string(),
-            window: 131_072,
-        }),
-        "A" | "B" | "D" => bail!("arm {id} needs truncation or compaction (Sprint 6)"),
+    let (window, policy) = match id {
+        "R" => (LARGE_WINDOW, ContextPolicy::none()),
+        "A" => (
+            SMALL_WINDOW,
+            ContextPolicy {
+                compaction: Some(CompactionSettings::default()),
+                ..ContextPolicy::none()
+            },
+        ),
+        "D" => (
+            SMALL_WINDOW,
+            ContextPolicy {
+                sliding_window: Some(SlidingWindowSettings::default()),
+                ..ContextPolicy::none()
+            },
+        ),
+        "B" => (
+            SMALL_WINDOW,
+            ContextPolicy {
+                truncation: Some(TruncationSettings::default()),
+                ladder: Some(LadderSettings::default()),
+                compaction: Some(CompactionSettings::default()),
+                context_tools: true,
+                sliding_window: None,
+            },
+        ),
         "C" => bail!("arm C needs folding (Sprint 7)"),
         other => bail!("unknown arm {other}"),
-    }
+    };
+    Ok(Arm {
+        id: id.to_string(),
+        window,
+        policy,
+    })
 }
 
 impl Plan {
@@ -222,6 +273,9 @@ impl Plan {
     fn check(&self) -> Result<()> {
         if self.repeats == 0 {
             bail!("repeats must be at least 1");
+        }
+        if self.subjects.iter().any(|s| s.repeats == Some(0)) {
+            bail!("a subject's repeats must be at least 1");
         }
         if self.arms.is_empty() {
             bail!("the plan names no arms");

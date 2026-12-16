@@ -200,3 +200,86 @@ fn a_dry_run_produces_scored_records_and_a_summary() {
     assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 0);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn every_scorable_arm_dry_runs_end_to_end() {
+    assert!(mock_binary().exists(), "run cargo build --workspace first");
+    let root = temp("arms");
+    let plan_path = setup(&root);
+    // The same toy experiment under Arms R, A, B, and D, one repeat each.
+    let mut plan_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
+    plan_json["arms"] = serde_json::json!(["R", "A", "B", "D"]);
+    plan_json["repeats"] = serde_json::json!(1);
+    std::fs::write(&plan_path, plan_json.to_string()).unwrap();
+    let plan = Plan::load(&plan_path).unwrap();
+    let out = root.join("out");
+    let runner = Runner::new(
+        &plan,
+        RunnerOptions {
+            out_dir: out.clone(),
+            copies_root: root.join("copies"),
+            dry_run: true,
+            keep_copies: false,
+            mock_binary: Some(mock_binary()),
+            shell: catalysta_exp::run::experiment_shell(),
+        },
+    )
+    .unwrap();
+    let runs = schedule(&plan);
+    assert_eq!(runs.len(), 8);
+    for run in &runs {
+        let record = runner.execute(run).unwrap();
+        assert_eq!(
+            serde_json::to_value(&record.report.stop).unwrap()["kind"],
+            "completed",
+            "{record:?}"
+        );
+        let policy = &record.arm.policy;
+        match run.arm.as_str() {
+            "R" => {
+                assert_eq!(record.arm.window, 131_072);
+                assert_eq!(
+                    *policy,
+                    catalysta_core::context::policy::ContextPolicy::none()
+                );
+            }
+            "A" => {
+                assert_eq!(record.arm.window, 32_768);
+                assert!(policy.compaction.is_some() && policy.truncation.is_none());
+                assert!(policy.sliding_window.is_none() && !policy.context_tools);
+            }
+            "B" => {
+                assert!(policy.truncation.is_some() && policy.ladder.is_some());
+                assert!(policy.compaction.is_some() && policy.context_tools);
+                assert!(policy.sliding_window.is_none());
+            }
+            "D" => {
+                assert!(policy.sliding_window.is_some() && policy.compaction.is_none());
+                assert!(policy.truncation.is_none() && !policy.context_tools);
+            }
+            other => panic!("unexpected arm {other}"),
+        }
+        // The toy runs are tiny: same scores in every arm, nothing compacted.
+        let metrics = record.metrics.as_ref().unwrap();
+        match run.subject.as_str() {
+            "w1-toy" => assert_eq!(metrics.m1_score, Some(1.0)),
+            _ => assert!((metrics.m1_score.unwrap() - 2.0 / 3.0).abs() < 1e-9),
+        }
+        assert_eq!((metrics.m5_compactions, metrics.m8_recalls), (0, 0));
+    }
+    let rows = read_metrics(&out).unwrap();
+    write_outputs(&out, &rows).unwrap();
+    let csv = std::fs::read_to_string(out.join("metrics.csv")).unwrap();
+    let header = csv.lines().next().unwrap();
+    assert!(header.contains(",m5_compactions,m6_folds,m7_retention,m8_recalls,m8_rereads,"));
+    let summary: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(summary["notAvailableYet"], serde_json::json!(["M6", "M7"]));
+    assert_eq!(
+        summary["groups"].as_array().unwrap().len(),
+        8,
+        "workload x arm"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

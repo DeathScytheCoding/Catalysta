@@ -16,14 +16,18 @@
 
 pub mod budget;
 pub mod calibration;
+pub mod compaction;
 pub mod estimate;
 pub mod pipeline;
+pub mod policy;
+pub mod pressure;
 pub mod store;
+pub mod truncation;
 pub mod view;
 
 use serde::{Deserialize, Serialize};
 
-pub use store::{LedgerStore, MemoryLedgerStore, SqliteLedgerStore};
+pub use store::{LedgerStore, MemoryLedgerStore, NewOperation, SqliteLedgerStore};
 
 /// What a ledger item records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +47,9 @@ pub enum ItemKind {
     ToolResult,
     /// Token usage the endpoint reported for a request (`PR-10`). Never sent.
     UsageReport,
+    /// A compaction digest that replaces earlier items in the view (`CX-7`).
+    /// Its refs are the ids of the items it replaced.
+    Summary,
 }
 
 impl ItemKind {
@@ -56,6 +63,7 @@ impl ItemKind {
             ItemKind::ToolCall => "tool_call",
             ItemKind::ToolResult => "tool_result",
             ItemKind::UsageReport => "usage_report",
+            ItemKind::Summary => "summary",
         }
     }
 
@@ -69,6 +77,7 @@ impl ItemKind {
             "tool_call" => ItemKind::ToolCall,
             "tool_result" => ItemKind::ToolResult,
             "usage_report" => ItemKind::UsageReport,
+            "summary" => ItemKind::Summary,
             _ => return None,
         })
     }
@@ -176,6 +185,17 @@ pub enum OperationKind {
     Drop,
     /// Protect items from removal.
     Pin,
+    /// Show items as a `CX-5b` stub with a handle (`CX-5`).
+    Truncate,
+    /// Show truncated or reduced items in full again (the recall hold,
+    /// `CX-5c`).
+    Restore,
+    /// Show command output as its exit code, error lines, and tail, with a
+    /// handle (`CX-5` (g)).
+    Reduce,
+    /// Replace items with a summary item (`CX-7`); recorded together with the
+    /// summary by [`LedgerStore::append_compaction`].
+    Compact,
 }
 
 impl OperationKind {
@@ -183,6 +203,10 @@ impl OperationKind {
         match self {
             OperationKind::Drop => "drop",
             OperationKind::Pin => "pin",
+            OperationKind::Truncate => "truncate",
+            OperationKind::Restore => "restore",
+            OperationKind::Compact => "compact",
+            OperationKind::Reduce => "reduce",
         }
     }
 
@@ -190,6 +214,10 @@ impl OperationKind {
         match value {
             "drop" => Some(OperationKind::Drop),
             "pin" => Some(OperationKind::Pin),
+            "truncate" => Some(OperationKind::Truncate),
+            "restore" => Some(OperationKind::Restore),
+            "compact" => Some(OperationKind::Compact),
+            "reduce" => Some(OperationKind::Reduce),
             _ => None,
         }
     }
@@ -222,6 +250,21 @@ pub fn content_hash(kind: ItemKind, content: &str) -> String {
     format!("{hash:016x}")
 }
 
+/// The handle a stub shows for a ledger item (`CX-5b`): `ctx_` plus the
+/// item id's random part, so `context_recall` can find the item.
+pub fn handle_for(item_id: &str) -> String {
+    format!("ctx_{}", item_id.strip_prefix("itm_").unwrap_or(item_id))
+}
+
+/// The ledger item id a `ctx_` handle names, if it is one.
+pub fn item_id_for_handle(handle: &str) -> Option<String> {
+    handle
+        .trim()
+        .strip_prefix("ctx_")
+        .filter(|rest| !rest.is_empty())
+        .map(|rest| format!("itm_{rest}"))
+}
+
 /// A new random identifier with the given prefix.
 pub fn new_id(prefix: &str) -> String {
     use rand::RngCore;
@@ -231,6 +274,32 @@ pub fn new_id(prefix: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn handles_round_trip_to_item_ids() {
+        let id = new_id("itm");
+        let handle = handle_for(&id);
+        assert!(handle.starts_with("ctx_"));
+        assert_eq!(item_id_for_handle(&handle), Some(id));
+        assert_eq!(item_id_for_handle("blob_ab"), None);
+        assert_eq!(item_id_for_handle("ctx_"), None);
+    }
+
+    #[test]
+    fn new_kinds_round_trip() {
+        assert_eq!(
+            ItemKind::parse(ItemKind::Summary.as_str()),
+            Some(ItemKind::Summary)
+        );
+        for kind in [
+            OperationKind::Truncate,
+            OperationKind::Restore,
+            OperationKind::Compact,
+            OperationKind::Reduce,
+        ] {
+            assert_eq!(OperationKind::parse(kind.as_str()), Some(kind));
+        }
+    }
 
     #[test]
     fn content_hash_is_stable_and_kind_sensitive() {

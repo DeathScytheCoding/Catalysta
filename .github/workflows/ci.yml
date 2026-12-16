@@ -53,8 +53,21 @@ jobs:
       - name: Run clippy (deny warnings)
         run: cargo clippy --all-targets --all-features -- -D warnings
 
+      # Hosted runners run as administrator, so symlinks can be created; 8.3
+      # names are switched on for the temp volume (new files only), and the
+      # flag makes the two confinement tests fail rather than skip (K-025).
+      # System-wide (registry value 0: every volume), then print the temp
+      # volume's state for the log (K-025).
+      - name: Enable 8.3 names on the temp volume
+        shell: pwsh
+        run: |
+          fsutil 8dot3name set 0
+          fsutil 8dot3name query (Split-Path -Qualifier $env:TEMP)
+
       - name: Run tests
         run: cargo test --workspace
+        env:
+          CATALYSTA_REQUIRE_CONFINEMENT_TESTS: '1'
 
   # The core, the experiment runner, and the mock on Linux, so the Unix-only
   # code (process groups in run_command, file permissions in the write tools)
@@ -90,6 +103,8 @@ jobs:
 
       - name: Run tests
         run: cargo test -p catalysta-core -p catalysta-exp -p catalysta-mock
+        env:
+          CATALYSTA_REQUIRE_CONFINEMENT_TESTS: '1'
 
   frontend:
     name: Frontend (windows-latest, node)

@@ -121,6 +121,11 @@ pub struct ModelConfig {
     /// compaction exists, triggers it). Default 10 (D-032).
     #[serde(default = "default_safety_margin_percent")]
     pub safety_margin_percent: u32,
+    /// A fixed thinking budget in tokens, used instead of the level's
+    /// window-scaled share when thinking is on (D-058, D-059). `None` in the
+    /// app; EXP-1 sets it so every arm thinks alike whatever its window.
+    #[serde(default)]
+    pub thinking_budget_tokens: Option<u32>,
 }
 
 /// The stored form of [`ModelConfig`], which also reads older profiles.
@@ -145,6 +150,8 @@ struct ModelConfigWire {
     uncalibrated_margin_percent: u32,
     #[serde(default = "default_safety_margin_percent")]
     safety_margin_percent: u32,
+    #[serde(default)]
+    thinking_budget_tokens: Option<u32>,
 }
 
 #[derive(Default, Deserialize)]
@@ -177,6 +184,7 @@ impl From<ModelConfigWire> for ModelConfig {
             reasoning_level: level,
             uncalibrated_margin_percent: wire.uncalibrated_margin_percent,
             safety_margin_percent: wire.safety_margin_percent,
+            thinking_budget_tokens: wire.thinking_budget_tokens,
         }
     }
 }
@@ -209,6 +217,7 @@ impl Default for ModelConfig {
             reasoning_level: Default::default(),
             uncalibrated_margin_percent: default_uncalibrated_margin_percent(),
             safety_margin_percent: default_safety_margin_percent(),
+            thinking_budget_tokens: None,
         }
     }
 }

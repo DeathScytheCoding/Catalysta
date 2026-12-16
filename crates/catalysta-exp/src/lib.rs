@@ -10,6 +10,8 @@
 //! * [`metrics`]: M1–M13 per run, and the summary with Wilson intervals.
 //! * [`measure`]: a repository's size by the app's token estimator.
 //! * [`mock`]: the mock endpoint for dry runs.
+//! * [`night`]: whole blocks per night, resuming in the same output folder.
+//! * [`progress`]: runs done, the current step, and an estimate of time left.
 //!
 //! This crate is experiment-only. The desktop app never links it, so its
 //! auto-approve can never reach a user (D-041).
@@ -19,8 +21,10 @@ pub mod hidden;
 pub mod measure;
 pub mod metrics;
 pub mod mock;
+pub mod night;
 pub mod plan;
 pub mod policy;
+pub mod progress;
 pub mod run;
 pub mod schedule;
 pub mod score;

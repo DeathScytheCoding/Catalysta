@@ -1,0 +1,62 @@
+{
+  "experiment": "exp-1-w2-check",
+  "seed": 20261212,
+  "repeats": 2,
+  "arms": [
+    "R"
+  ],
+  "endpoint": {
+    "base_url": "http://127.0.0.1:8080",
+    "model": "qwen4-35b-a3b-ud-q3_k_xl",
+    "max_output_tokens": 4096,
+    "thinking": true,
+    "response_start_timeout_secs": 600,
+    "reasoning_level": "high",
+    "thinking_budget_tokens": 4096
+  },
+  "system_prompt_file": "system.md",
+  "subjects": [
+    {
+      "id": "w2-a1-ledgerly",
+      "workload": "w2",
+      "task_file": "w2/a1-ledgerly/prompt.md",
+      "dry_run_script": "w2/a1-ledgerly/script.json",
+      "suite": {
+        "dir": "../../../Catalysta-exp1-hidden/exp-1/w2/a1-ledgerly/suite",
+        "command": "python .exp-suite/check.py",
+        "timeout_secs": 900,
+        "requirements": 30,
+        "early": [
+          "REQ-21",
+          "REQ-22",
+          "REQ-23",
+          "REQ-24"
+        ],
+        "runnable_check": "python ledgerly.py --version",
+        "runnable_every": 10
+      },
+      "repeats": 1
+    },
+    {
+      "id": "w2-a2-mdsite",
+      "workload": "w2",
+      "task_file": "w2/a2-mdsite/prompt.md",
+      "dry_run_script": "w2/a2-mdsite/script.json",
+      "suite": {
+        "dir": "../../../Catalysta-exp1-hidden/exp-1/w2/a2-mdsite/suite",
+        "command": "python .exp-suite/check.py",
+        "timeout_secs": 900,
+        "requirements": 21,
+        "early": [
+          "REQ-18",
+          "REQ-19",
+          "REQ-20",
+          "REQ-21"
+        ],
+        "runnable_check": "python mdsite.py --version",
+        "runnable_every": 10
+      },
+      "repeats": 1
+    }
+  ]
+}
