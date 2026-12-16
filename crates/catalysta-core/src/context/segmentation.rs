@@ -68,6 +68,8 @@ pub mod decider {
     pub const FIX_CYCLE: &str = "harness:segment-H2-fix-cycle";
     pub const REPEATED_ERROR: &str = "harness:segment-H3-repeated-error";
     pub const SUPERSEDED: &str = "harness:segment-H4-superseded";
+    /// Level 2 of the pressure ladder closing a stale open branch (`CX-6`).
+    pub const LADDER: &str = "harness:ladder-L2-stale-branch";
 }
 
 /// Tools that only look: a step that calls nothing else is exploration.
@@ -382,6 +384,59 @@ fn superseded(units: &[Unit]) -> Vec<Candidate> {
         }
     }
     out
+}
+
+/// Level 2 of the pressure ladder (`CX-6`, "fold everything outside the
+/// active branch"): close, as `superseded`, every open branch that started
+/// before the last `recency_steps` steps, with the steps before them as its
+/// members, deepest first. Members stop two steps before the window so the
+/// last member step's results, recorded in the next run, are outside it too
+/// and the closed branch can be folded at once. A branch with no such step
+/// stays open.
+pub fn close_stale(
+    items: &[LedgerItem],
+    operations: &[ContextOperation],
+    recency_steps: u32,
+) -> Vec<NewOperation> {
+    let units = units(items);
+    let recent_from = units.len().saturating_sub(recency_steps as usize);
+    let Some(end) = recent_from.checked_sub(2) else {
+        return Vec::new();
+    };
+    let unit_of: HashMap<&str, usize> = units
+        .iter()
+        .enumerate()
+        .flat_map(|(i, u)| u.members.iter().map(move |m| (m.id.as_str(), i)))
+        .collect();
+    let mut open: Vec<(Branch, usize)> = branch::branches(operations)
+        .into_iter()
+        .filter(Branch::is_open)
+        .filter_map(|b| {
+            let start = *b
+                .items
+                .iter()
+                .filter_map(|id| unit_of.get(id.as_str()))
+                .min()?;
+            (start <= end).then_some((b, start))
+        })
+        .collect();
+    open.sort_by_key(|(b, _)| std::cmp::Reverse(b.depth));
+    open.into_iter()
+        .filter_map(|(b, start)| {
+            let members: Vec<String> = units[start..=end]
+                .iter()
+                .flat_map(|u| u.members.iter().map(|m| m.id.clone()))
+                .collect();
+            branch::close(
+                &b,
+                Outcome::Superseded,
+                members,
+                "closed under pressure (ladder level 2)",
+                decider::LADDER,
+            )
+            .ok()
+        })
+        .collect()
 }
 
 /// The branch operations segmentation applies after a step, as one batch.
@@ -840,6 +895,53 @@ mod tests {
         s.step(&["ok", "ok"], &[("delete_file", json!({"path": "a.py"}))]);
         s.step(&["ok"], &[]);
         assert!(s.segment(&mut ops).is_empty());
+    }
+
+    #[test]
+    fn level_two_closes_stale_open_branches_deepest_first() {
+        let mut s = Session::new();
+        let mut ops = Vec::new();
+        s.step(&[], &[run("cargo test")]);
+        s.step(&["exit code 1\nfailed"], &[read("a.rs")]);
+        for f in ["b.rs", "c.rs", "d.rs", "e.rs", "f.rs", "g.rs"] {
+            s.step(&["x"], &[read(f)]);
+            s.segment(&mut ops);
+        }
+        let open: Vec<Branch> = branch::branches(&ops)
+            .into_iter()
+            .filter(|b| b.is_open())
+            .collect();
+        assert_eq!(open.len(), 2, "the fix cycle and the exploration inside it");
+        let batch = close_stale(&s.items, &ops, 3);
+        assert_eq!(batch.len(), 2);
+        assert!(batch
+            .iter()
+            .all(|o| o.kind == OperationKind::BranchClose && o.decided_by == decider::LADDER));
+        // The exploration (depth 2) closes before the fix cycle.
+        let explore = open.iter().find(|b| b.depth == 2).unwrap();
+        assert_eq!(batch[0].branch_id.as_deref(), Some(explore.id.as_str()));
+        // Members stop two steps before the window: units 1..=4 of 8 here.
+        let units = units(&s.items);
+        let recent_from = units.len() - 3;
+        assert_eq!(batch[1].item_ids, s.unit_ids(1, recent_from - 2));
+        for o in &batch {
+            ops.push(ContextOperation {
+                id: new_id("op"),
+                seq: ops.len() as u64 + 1,
+                conversation_id: "c".into(),
+                kind: o.kind,
+                item_ids: o.item_ids.clone(),
+                reason: o.reason.clone(),
+                decided_by: o.decided_by.clone(),
+                branch_id: o.branch_id.clone(),
+                created_at: 0,
+            });
+        }
+        assert!(branch::branches(&ops)
+            .iter()
+            .all(|b| b.status == Status::Closed(Outcome::Superseded)));
+        // Nothing left to close, and a young branch is left alone.
+        assert!(close_stale(&s.items, &ops, 3).is_empty());
     }
 
     #[test]

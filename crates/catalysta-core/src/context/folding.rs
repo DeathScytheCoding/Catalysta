@@ -90,6 +90,19 @@ impl FoldSettings {
     }
 }
 
+/// Under pressure (ladder level 1 and up) folds that save at least this
+/// much are taken too (`CX-6`: "fold completed sub-spans").
+pub const PRESSURE_MIN_SAVINGS: u32 = 400;
+
+/// The savings a fold must reach at ladder `level`.
+pub fn min_savings(settings: &FoldSettings, level: u8) -> u32 {
+    if level >= 1 {
+        settings.min_fold_savings.min(PRESSURE_MIN_SAVINGS)
+    } else {
+        settings.min_fold_savings
+    }
+}
+
 /// The fold summarizer's instructions.
 pub const FOLD_PROMPT: &str = "You summarize one finished part (a branch) of a coding agent's \
 work so the agent can continue without its details. Reply with one JSON object and nothing \
