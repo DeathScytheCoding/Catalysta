@@ -41,8 +41,8 @@ through PR 6 on 2026-12-11. Plan: [`plans/sprint-5.md`](plans/sprint-5.md).
 Done**: merged to `main` through PR 8 on 2026-12-16. Plan and Sprint Review: [`plans/sprint-6.md`](plans/sprint-6.md).
 
 **Sprint 7 (Folding and the experiment: PB-021, PB-044) is authorized (2026-12-16, D-063)** on branch
-`sprint/sprint-7`. Plan: [`plans/sprint-7.md`](plans/sprint-7.md). Plan decisions S7-Q1–Q10 await the PO; no
-implementation before they are answered, and no scored EXP-1 run without the PO's go-ahead. **Workflow:** each
+`sprint/sprint-7`. Plan: [`plans/sprint-7.md`](plans/sprint-7.md). Plan decisions S7-Q1–Q10 approved as recommended
+(D-064); no scored EXP-1 run without the PO's go-ahead. **Workflow:** each
 feature or fix on its own branch, squash-merged into `sprint/sprint-7` (one commit per task); nothing is pushed until
 the PO approves after review. Sprint 8 needs explicit authorization.
 
@@ -319,12 +319,11 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 7 is authorized (D-063) and planned; nothing is implemented yet.** `sprint/sprint-7` holds only the plan
-commit. The next session starts by reading the PO's answers to S7-Q1–Q10 in [`plans/sprint-7.md`](plans/sprint-7.md),
-recording them in the Decisions Log and the Scrum document, then S7-01 (branch operations) on its own `feat/` branch.
+**Sprint 7 is authorized (D-063) and its plan approved (D-064).** Task statuses are in
+[`plans/sprint-7.md`](plans/sprint-7.md); continue with the first task not Done, on its own `feat/` branch.
 The scored runs wait for folding, Arm C, the probes, the Arm C smoke, and the freeze amendment (S7-01 to S7-09).
 
-**Open for the PO:** S7-Q1–Q10; whether the spec should bound total pinned user content (K-033).
+**Open for the PO:** whether the spec should bound total pinned user content (K-033).
 
 **EXP-1 endpoint (from the PO):** `http://127.0.0.1:8080` (PolyStrata), model `qwen4-35b-a3b-ud-q3_k_xl` at reasoning
 `high` (D-047; was Tiel Coder), 131,072-token context, one slot, no API key (set in `experiments/exp-1/plan.json`).
@@ -359,7 +358,7 @@ model (Tiel Coder 35B-A3B) with Arm R at 128k as the reference; DCG = destructiv
 Git CLI with no mutating model tools; memory in SQLite only; three modes; D-020–D-024 accepted. **No PO
 decisions are open.** Backlog total 259 points (PB-055 added).
 
-**Do NOT:** start Sprint 7 implementation before S7-Q1–Q10 are answered, start Sprint 8 work without authorization, or start a scored EXP-1 run without the PO's go-ahead; push before the PO approves; expose the agent loop or auto-approve in the app; expose the tool
+**Do NOT:** start Sprint 8 work without authorization, or start a scored EXP-1 run without the PO's go-ahead; push before the PO approves; expose the agent loop or auto-approve in the app; expose the tool
 loop through Tauri or the chat page before PB-016; let experiment auto-approve exist outside `catalysta-exp`; implement orchestration, subagents, the knowledge
 base, or scrum views (all deferred); build a chat path that bypasses `context::pipeline::run_turn` (the
 queue and the preflight guard); store an API key anywhere but the credential store; commit to `main`.

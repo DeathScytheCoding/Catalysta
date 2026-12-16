@@ -4,9 +4,9 @@
 |---|---|
 | Branch | `sprint/sprint-7` (cut from `main` at `493ceea`, the Sprint 6 merge) |
 | Sprint | 7 |
-| State | **Authorized by the PO 2026-12-16 (D-063).** Plan decisions S7-Q1 to S7-Q10 below wait for the PO; no implementation starts until they are answered. Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-7`; nothing is pushed until the PO approves |
+| State | **Authorized by the PO 2026-12-16 (D-063); S7-Q1 to S7-Q10 approved as recommended (D-064); in progress.** Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-7`; nothing is pushed until the PO approves |
 | Sprint Goal | Folding works on the one pipeline: branches found by harness segmentation, replaced by validated structured summaries, and recallable. With folding, Arm C runs, retention probes measure M7, the scored EXP-1 runs finish on the frozen design, and the gate decision is recorded with the PO's confirmation |
-| Proposed PBIs (S7-Q1, S7-Q2, S7-Q9) | PB-021 (folding, 13 → **8**), PB-071 (Arm C in the harness, M6, live smoke, **3**, new), PB-072 (retention probes, M7, **3**, new), PB-044 (scored runs, analysis, gate decision, 5): **19 points**, or **24** with PB-053 pulled forward (S7-Q9). Observed velocity: 29 (S2), 34 (S3), 29 (S4), 34 (S5), 35 (S6) |
+| Selected PBIs (D-064) | PB-021 (folding, 13 → **8**), PB-071 (Arm C in the harness, M6, live smoke, **3**, new), PB-072 (retention probes, M7, **3**, new), PB-044 (scored runs, analysis, gate decision, 5), PB-053 (chat tool-call display and safe rendering, 5, pulled forward): **24 points**. Observed velocity: 29 (S2), 34 (S3), 29 (S4), 34 (S5), 35 (S6) |
 | Traceability | `MASTER-SPEC.md` CX-1 to CX-4d, CX-5c, CX-6, CX-10, AC-CX-2, AC-CX-3, AC-CX-5 to AC-CX-9, §6.10 (Arm C, needles, M6, M7, AC-EX-1 to AC-EX-7, decision rule, evidence rule), TI-3, TI-10; D-025, D-026, D-027, D-049, D-055, D-059, D-061 |
 | Carry-overs | The Arm R records to place in the scored output folder (`freeze.md` §6); M6 and M7, reported as absent until now (`metrics.rs`); K-036 (one step larger than the room left can still end a run), K-037 (the server does not reproduce a run from its seed), K-033's open question (whether to bound total pinned user content) |
 | Not in this sprint | Model-declared branch tools (`context_branch_open`/`close`, S7-Q1), promotion to project memory (`CX-4e`, gated with PB-045), the refactor sprint (S8, D-052, starts once the gate decision is recorded), project memory (gated), the context inspector (PB-052), the policy engine (PB-016) |
@@ -58,6 +58,8 @@ The recency window (last 3 steps) is never folded, and an open branch is never f
 **Scored runs (PB-044).** Before night 1: a Decisions Log entry amending the freeze (Arm C's settings, the scored runner's build, the probe method; no threshold changes); the scored runner built once and frozen outside `target/`; the 11 reused Arm R records plus the mdsite r1 re-run placed under the scored plan's run names (`freeze.md` §6); every launcher's background path dry-run on the mock, and the copy root checked empty (Sprint 6 retrospective). Then about 9 hours of whole blocks per night with `--max-hours`, A, B, C, D in each block, only with the PO's go-ahead. An `AC-EX-1` failure is a defect, not an outcome: fix, re-run the affected runs, then decide (§6.10). After the last night: the probe pass, the summary, `docs/experiments/exp-1-results.md` (runs, prompts, suites, thresholds as run counts, Wilson intervals, aborted runs included), the decision rule applied, and a Decisions Log entry for the PO to confirm.
 
 ## Plan decisions for the PO
+
+**Approved by the PO 2026-12-16 as recommended (D-064).**
 
 | ID | Question | Recommendation |
 |---|---|---|
@@ -124,7 +126,7 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 
 ## Dependencies on the PO
 
-- Answers to S7-Q1 to S7-Q10.
+- ~~Answers to S7-Q1 to S7-Q10.~~ Approved as recommended 2026-12-16 (D-064).
 - The PolyStrata server (`qwen4-35b-a3b-ud-q3_k_xl`, D-047) for the Arm C smoke (about 1 hour), then four to five nights of about 9 hours for the scored runs, one more in reserve, and 1 to 2 hours for the probe pass.
 - The go-ahead before each scored night (`freeze.md`: no run is started without it).
 - Confirmation of the gate decision (§6.10 decision rule).
