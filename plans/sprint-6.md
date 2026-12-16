@@ -349,6 +349,59 @@ Started by the PO with `run-r-rerun.ps1` from `bin-scored` (`fcd5863`), into `Ca
 
 ## Sprint Review
 
-**Review date:** TBD
+**Review date:** 2026-12-16 (on `sprint/sprint-6`, 69 commits ahead of `main`, nothing pushed; written for the PO's review)
 
-**Outcome:** TBD
+**Increment reviewed:** PB-020 (8), PB-058 (3), PB-022 (8), PB-059 (3), PB-054 (3), PB-060 (2, added by D-050), PB-061 (8, added by D-051): **35 points**, against 34 in Sprint 5.
+
+**Sprint Goal:** the working context stays inside a small window without the model losing what it needs, on one pipeline; Arms A, B, and D run end to end; the Arm R pilot freezes the subjects. **Met.** The freeze happened after three pilot rounds instead of one (below).
+
+**Demonstration checklist**
+
+- [x] Tier-1 truncation, release and recall, the pressure ladder, compaction with rollback, and the server-overflow retry, all through `context/pipeline.rs` configured by `ContextPolicy`. *Unit, property, and fault-injection tests; the A/B/D live smoke on the PO's server.*
+- [x] Zero overflow with the product policy (AC-CX-1). *Both soaks pass at 8k, 16k, and 32k: 0 overflows and 0 app-caused truncation warnings in every case (one case's allowance raised from 80% to 100%, D-062).*
+- [x] Arms R, A, B, D end to end on the mock and live; the sliding window cannot be selected in the app. *`tests/dry_run.rs`; re-pilot 3 and its smoke.*
+- [x] Pilot, subject revision, and freeze. *`experiments/exp-1/freeze.md` (D-061).*
+- [x] Rust and frontend verification commands. *All green (below).*
+- [ ] The desktop chat shows "Context compacted" instead of refusing on a small-window profile (S6-10). *Needs the PO in the app.*
+- [ ] The Tidewater frontend checked in the app in light and dark (S6-17). *Checked by eye with a mock backend; needs the PO's look in the real app.*
+
+**Acceptance criteria**
+
+| # | Criterion | Finding |
+|---|---|---|
+| 1 | Operations persisted, hashes unchanged, everything restorable (AC-CX-3); pinned items always sent (AC-CX-4) | Met (S6-04 property tests) |
+| 2 | Tier-1 rules (b)–(g) after each step, never touching pinned items or the recency window; stubs carry kind, size, handle | Met, plus rule (h) for large user messages (S6-16, `CX-9`) |
+| 3 | Ladder before compaction; failed compaction rolls back and refuses; nothing sent over budget (AC-CX-9, `CX-8`) | Met. Re-pilot 3 found compaction refusing when its fixed four-step tail no longer fit; fixed by keeping fewer steps (D-060) |
+| 4 | A server overflow retried once with a smaller view, recorded as a defect | Met (S6-09); K-020 resolved |
+| 5 | AC-CX-1 soak passes with the machinery active at every tier | Met, after D-062 raised one beyond-the-bound case's allowance from 80% to 100% (the guard never sent a request over its own estimate) |
+| 6 | Arms R, A, B, D end to end on the mock; sliding window not selectable in the app | Met |
+| 7 | Pilot results and freeze recorded; run-count changes by a Decisions Log entry before the first scored run | Met: D-049 (10-hour nights, 2 repeats), D-061 (freeze) |
+| 8 | fmt, clippy, all Rust tests, frontend gates; Sprint 1–5 behavior intact | Met in tests; the app itself is not yet checked by the PO (above) |
+
+**Measured, not claimed (AC-CX-2):** compactions per 100 turns in the product-policy soak: 5.67 (8k), 4.81 (16k), 3.67 (32k). At S6-12 they were about 9–11; later changes made each compaction free more room (D-058, D-060). AC-CX-2's target applies once folding exists (Sprint 7).
+
+**EXP-1 at the freeze (D-061):** W1 t1, t2, t3, t6 (t4 and t5 dropped); W2 ledgerly (30 requirements) and mdsite (21); arms R, A, B, C, D at 2 repeats, 60 runs, 12 of them Arm R's runs already made and reused, so 48 remain; every arm at 4,096 thinking + 4,096 output tokens (D-059); caps 40 min (W1) and 75 min (W2), W2 token cap 40 M; projected about 32 h over four nights. Arm R's reference: W1 6 of 8 passes; W2 ledgerly 58/60, mdsite 37/42.
+
+**How the pilot went:** three rounds. Pilot attempt 2 (2026-12-12) led to harder subjects (D-048) and the switch to Qwen4 (D-047). The first re-pilot night was lost to a launcher hang (K-035), the second lost two runs to a copy abandoned by that hang and a Windows update. Its smoke exposed the large-step weakness at 32k (K-036), which led to the window-scaled reply budget, the thinking budget sent to the server, and cut-off notices (D-058), then the PO's choice of one shared thinking budget for every arm (D-059) and trimmed W2 apps (D-057). Re-pilot 3 (2026-12-14/15) ran on the final settings, and one Arm R run was repeated under the raised token cap.
+
+**Decisions this sprint:** D-045 to D-062 (`docs/DECISIONS.md`).
+
+**Known issues:** resolved K-020, K-024, K-026, K-029, K-030, K-031, K-032, K-034, K-035, K-010 (by PB-061); mitigated K-025 (now required in CI; first checked when the PR runs CI), K-028, K-036 (one step larger than the room left can still end a run); partly resolved K-033 (whether to bound the total pinned user content is the PO's open question); open K-037 (the server does not reproduce a run from its seed, so results are noisier than fixed seeds suggest).
+
+**Verification (2026-12-16):** `cargo fmt --check` and `clippy -D warnings` clean (rustc 1.100.1, msvc). Rust: 289 core unit, 12 agent-loop, 36 provider-contract, 2 soak, 34 experiment-runner unit, 2 dry-run, and 17 mock tests pass. Frontend: typecheck, lint, format, 48 tests, and build pass.
+
+**Still open**
+
+- The two manual checks above (S6-10, S6-17).
+- The PO's review, then the pull request into `main` (K-025's CI result comes with it).
+- K-033's open question.
+
+**Outcome (proposed):** PB-020, PB-058, PB-059, PB-060, and PB-054 accepted. PB-022 accepted once the PO sees the "Context compacted" note in the app, and PB-061 once the PO has looked at Tidewater in the app. Sprint 6 closes when its pull request merges.
+
+**Next (Sprint 7, needs the PO's authorization):** folding and its tools (PB-021) to build Arm C, then the scored EXP-1 runs (PB-044) on the frozen design: about 32 h of model time. Before the first scored night, the reused Arm R records go into the scored output folder under the scored plan's run names (`freeze.md` §6).
+
+**Retrospective**
+
+- *Went well:* one pipeline and one policy type served the product chat and every arm; fault-injection and property tests caught the rollback cases before live runs did; the live runs found real defects (empty replies, cut-off writes, the fixed tail, port exhaustion) that the mock did not.
+- *Did not go well:* two nights of model time were lost to the harness, not the model: a launcher whose background part had only been parse-checked (K-035), and an abandoned copy left behind after killing the hung runner. The pilot was repeated twice because settings changed after it ran.
+- *Try next:* dry-run every launcher's background path on the mock before a night; clean the copy root whenever a runner is stopped by hand; settle model settings before a pilot, so one pilot round is enough.
