@@ -73,7 +73,7 @@ use std::time::Duration;
 use tiny_http::{Method, Request, Response, Server, StatusCode};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use catalysta_mock::script::{script_stream_body, Script};
+use catalysta_mock::script::{self, script_stream_body, Script};
 use catalysta_mock::{
     chat_completion_body, chat_completion_stream_body, chat_completion_tool_call_stream_body,
     context_overflow_body, count_request_tokens, model_detail_body, model_list_body,
@@ -565,8 +565,13 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         return;
     }
     let body = if let Some(script) = &args.script {
-        let (index, step) = script.step_for(&request);
-        script_stream_body(index, step, usage.map(usage_block))
+        match script::summary_reply(&request) {
+            Some(summary) => script_stream_body(0, Some(&summary), usage.map(usage_block)),
+            None => {
+                let (index, step) = script.step_for(&request);
+                script_stream_body(index, step, usage.map(usage_block))
+            }
+        }
     } else if args.tool_calls {
         chat_completion_tool_call_stream_body(usage)
     } else {

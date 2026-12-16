@@ -2926,13 +2926,15 @@ mod tests {
 
     #[test]
     fn level_one_folds_a_branch_too_small_for_level_zero() {
-        // The exploration shows about 500 tokens: below the 800 eager
-        // folding needs, above level 1's 400.
+        // The exploration shows about 700 tokens: below the 800 eager
+        // folding needs, above level 1's 400, and large enough that the
+        // summary (whose header names two random `ctx_` handles, so its size
+        // varies by a few tokens) stays well inside the 25% ratio.
         let segmentation = SegmentationSettings::default();
         let folding = FoldSettings::default();
         for (ladder, expect_fold) in [(LadderSettings::default(), false), (ladder_at(1), true)] {
             let ledger = MemoryLedgerStore::default();
-            let conv = ladder_history(&ledger, 14, false, false);
+            let conv = ladder_history(&ledger, 20, false, false);
             let replies = if expect_fold {
                 vec![Ok("done"), Ok(valid_branch_summary().leak() as &str)]
             } else {
@@ -2962,6 +2964,10 @@ mod tests {
             if expect_fold {
                 let f = &outcome.folds[0];
                 assert!(f.view_tokens >= 400 && f.view_tokens < 800, "{f:?}");
+                assert!(
+                    f.summary_tokens * 100 <= f.original_tokens * 20,
+                    "margin: {f:?}"
+                );
             }
         }
     }

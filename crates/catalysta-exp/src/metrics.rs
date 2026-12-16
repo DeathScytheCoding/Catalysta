@@ -3,8 +3,8 @@
 //! Each run gets a [`RunMetrics`] row. The summary groups rows by workload and
 //! arm and reports W1 success with a Wilson 95% interval and W2's mean share
 //! of requirements passed. M5 (compactions) and M8 (recalls and re-reads of
-//! elided files) are measured since Sprint 6; M6 (folds) and M7 (retention
-//! probes) need folding and probing (Sprint 7) and are reported as absent.
+//! elided files) are measured since Sprint 6, M6 (folds) since Sprint 7;
+//! M7 (retention probes) comes from the probe pass (S7-07).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -50,6 +50,20 @@ pub struct RunMetrics {
     pub m5_fallbacks: u32,
     #[serde(default)]
     pub m5_first_pass_valid: u32,
+    /// M6: folds committed, fold attempts, those that used the fallback
+    /// digest, those whose every summary passed validation on the first
+    /// reply (AC-EX-6), and the compression of committed folds (original
+    /// tokens over summary tokens; `None` without folds).
+    #[serde(default)]
+    pub m6_folds: u32,
+    #[serde(default)]
+    pub m6_attempts: u32,
+    #[serde(default)]
+    pub m6_fallbacks: u32,
+    #[serde(default)]
+    pub m6_first_pass_valid: u32,
+    #[serde(default)]
+    pub m6_compression: Option<f64>,
     /// M8: `context_recall` calls and re-reads of files whose earlier read
     /// was elided.
     #[serde(default)]
@@ -141,6 +155,12 @@ impl RunMetrics {
             m5_compactions: report.compactions,
             m5_fallbacks: report.compaction_fallbacks,
             m5_first_pass_valid: report.compaction_first_pass_valid,
+            m6_folds: report.folds,
+            m6_attempts: report.fold_attempts,
+            m6_fallbacks: report.fold_fallbacks,
+            m6_first_pass_valid: report.fold_first_pass_valid,
+            m6_compression: (report.fold_summary_tokens > 0)
+                .then(|| report.fold_original_tokens as f64 / report.fold_summary_tokens as f64),
             m8_recalls: report.recalls,
             m8_rereads: report.rereads_of_elided,
             m9_steps: report.steps,
@@ -235,11 +255,12 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
          m5_compactions,m6_folds,m7_retention,m8_recalls,m8_rereads,m9_steps,m9_wall_clock_secs,\
          m9_malformed_rate,m9_failed_rate,m10_unrecoverable,m11_first_runnable_step,\
          m12_early_share,m13_declared_done,m13_hit_cap,m13_longest_quiet_steps,m13_stalled,\
-         hidden_material_flags\n",
+         hidden_material_flags,m5_fallbacks,m5_first_pass_valid,m6_attempts,m6_fallbacks,\
+         m6_first_pass_valid,m6_compression\n",
     );
     for r in rows {
         csv.push_str(&format!(
-            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},{},,,{},{},{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},{},{},,{},{},{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
             r.run_index,
             r.subject,
             r.repeat,
@@ -253,6 +274,7 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
             r.m4_median_utilization,
             r.m4_p95_utilization,
             r.m5_compactions,
+            r.m6_folds,
             r.m8_recalls,
             r.m8_rereads,
             r.m9_steps,
@@ -267,13 +289,19 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
             r.m13_longest_quiet_steps,
             r.m13_stalled,
             r.hidden_material_flags,
+            r.m5_fallbacks,
+            r.m5_first_pass_valid,
+            r.m6_attempts,
+            r.m6_fallbacks,
+            r.m6_first_pass_valid,
+            opt(r.m6_compression.map(|c| format!("{c:.2}"))),
         ));
     }
     std::fs::write(out_dir.join("metrics.csv"), csv).context("writing metrics.csv")?;
     let summary = serde_json::json!({
         "groups": summarize(rows),
-        "notAvailableYet": ["M6", "M7"],
-        "note": "M6 and M7 need folding and retention probes (Sprint 7). Report failed and aborted runs; intervals are Wilson 95%."
+        "notAvailableYet": ["M7"],
+        "note": "M7 comes from the retention probe pass (S7-07). Report failed and aborted runs; intervals are Wilson 95%."
     });
     std::fs::write(
         out_dir.join("summary.json"),
