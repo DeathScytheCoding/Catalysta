@@ -19,6 +19,7 @@ pub mod budget;
 pub mod calibration;
 pub mod compaction;
 pub mod estimate;
+pub mod folding;
 pub mod pipeline;
 pub mod policy;
 pub mod pressure;

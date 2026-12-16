@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::compaction::CompactionSettings;
+use super::folding::FoldSettings;
 use super::pipeline::StepOptions;
 use super::pressure::LadderSettings;
 use super::segmentation::SegmentationSettings;
@@ -33,6 +34,10 @@ pub struct ContextPolicy {
     /// leaves it off.
     #[serde(default)]
     pub segmentation: Option<SegmentationSettings>,
+    /// Folding of closed branches (`CX-4`); used with `segmentation`. Off in
+    /// [`Self::product`] until the gate (D-064(6)).
+    #[serde(default)]
+    pub folding: Option<FoldSettings>,
 }
 
 /// The sliding-window baseline (EXP-1 Arm D): what a conventional agent does
@@ -69,6 +74,7 @@ impl ContextPolicy {
             context_tools: true,
             sliding_window: None,
             segmentation: None,
+            folding: None,
         }
     }
 
@@ -86,6 +92,7 @@ impl ContextPolicy {
             compaction: self.compaction.as_ref(),
             sliding_window: self.sliding_window.as_ref(),
             segmentation: self.segmentation.as_ref(),
+            folding: self.folding.as_ref(),
             ..StepOptions::default()
         }
     }
@@ -119,6 +126,7 @@ mod tests {
         // D-064(6): segmentation and folding are EXP-1 Arm C's until the
         // gate decision.
         assert_eq!(ContextPolicy::product().segmentation, None);
+        assert_eq!(ContextPolicy::product().folding, None);
         assert!(ContextPolicy::product()
             .step_options(&[])
             .segmentation

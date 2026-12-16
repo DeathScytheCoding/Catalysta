@@ -22,6 +22,7 @@ use serde::Serialize;
 use super::budget::{self, Budget, BudgetError};
 use super::calibration::{Calibration, CalibrationStore, UsageObservation};
 use super::compaction::{self, CompactionSettings};
+use super::folding::{self, FoldSettings};
 use super::policy::{SlidingWindowSettings, SLIDING_WINDOW_DECIDER};
 use super::pressure::{self, LadderSettings, Level};
 use super::segmentation::{self, SegmentationSettings};
@@ -66,6 +67,9 @@ pub struct StepOptions<'a> {
     /// batch. `None` for none (every arm but C, and the chat until the gate,
     /// D-064(6)).
     pub segmentation: Option<&'a SegmentationSettings>,
+    /// Folding of closed branches (`CX-4`) after the step-end batch; `None`
+    /// for none. Used with `segmentation`.
+    pub folding: Option<&'a FoldSettings>,
 }
 
 /// What a turn needs.
@@ -121,6 +125,11 @@ pub enum TurnEvent {
     Compacted {
         summary: LedgerItem,
         report: CompactionReport,
+    },
+    /// A closed branch was folded after the reply (`CX-4`).
+    Folded {
+        summary: LedgerItem,
+        report: FoldReport,
     },
 }
 
@@ -265,6 +274,37 @@ pub struct TurnOutcome {
     pub usage: ContextUsage,
     /// The compaction this step ran before its request, if any (`CX-7`).
     pub compaction: Option<CompactionReport>,
+    /// The folds this step tried after its reply (`CX-4`), committed or not.
+    pub folds: Vec<FoldReport>,
+}
+
+/// What a fold attempt did (EXP-1 M6 and M3; first-pass validity for
+/// AC-EX-6).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoldReport {
+    pub branch_id: String,
+    /// Items replaced by the summary (0 when not committed).
+    pub replaced: usize,
+    /// The branch's members as originals, and as the view showed them.
+    pub original_tokens: u32,
+    pub view_tokens: u32,
+    /// The summary item's raw token estimate.
+    pub summary_tokens: u32,
+    /// Summarizer requests: chunks (1 unless the branch was too large for
+    /// one request) and attempts in all.
+    pub chunks: u32,
+    pub attempts: u32,
+    /// Whether every chunk's first reply passed validation.
+    pub first_pass_valid: bool,
+    /// Whether the deterministic digest was used for any chunk.
+    pub fallback: bool,
+    /// Whether the fold was worthwhile and committed.
+    pub committed: bool,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    /// Whether the server rejected a summarizer request as too long.
+    pub summarizer_overflow: bool,
 }
 
 /// What a compaction did (EXP-1 M5 and M3; first-pass validity for AC-EX-6).
@@ -913,6 +953,32 @@ pub fn run_step_in_slot(
         }
     }
 
+    let mut folds = Vec::new();
+    if let Some(settings) = options.folding {
+        let ctx = CompactionContext {
+            deps,
+            conversation_id,
+            run_id: &run_id,
+            turn,
+            budget: &budget,
+            calibration: &calibration,
+            margin,
+            new_tokens: 0,
+            cancel: &cancel,
+        };
+        let items = deps.ledger.items(conversation_id).map_err(storage)?;
+        let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+        let current = view::compute(&items, &operations);
+        let raw = view::raw_estimate(&view::sent_items(&current))
+            .saturating_add(estimate::tools_tokens(tools));
+        let utilization =
+            pressure::utilization(calibration.apply(raw, margin), budget.input_budget);
+        let level = options.ladder.map_or(0, |l| l.level(utilization) as u8);
+        if settings.should_fold(utilization, level) {
+            folds = fold_branches(&ctx, settings, settings.min_fold_savings, on_event)?;
+        }
+    }
+
     match calibration.observe(raw_estimate, reported) {
         UsageObservation::Recorded { .. } => {}
         UsageObservation::NoUsage => on_event(TurnEvent::Warning(TurnWarning::NoUsage)),
@@ -935,6 +1001,7 @@ pub fn run_step_in_slot(
         items: appended,
         usage,
         compaction: compaction_report,
+        folds,
     })
 }
 
@@ -1381,6 +1448,276 @@ fn compact_now(
         .append_compaction(summary, operation)
         .map_err(storage)?;
     on_event(TurnEvent::Compacted {
+        summary,
+        report: report.clone(),
+    });
+    Ok(Some(report))
+}
+
+/// Fold every candidate branch that saves at least `min_savings` tokens
+/// (`CX-4`, `CX-4b`, `CX-4c`), oldest first. Each attempt records a
+/// `purpose: fold` usage report naming its branch, so a branch is tried once;
+/// each fold commits with its summary in one transaction (`CX-11`). A
+/// cancellation stops folding without recording the attempt in progress.
+fn fold_branches(
+    ctx: &CompactionContext<'_, '_>,
+    settings: &FoldSettings,
+    min_savings: u32,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<Vec<FoldReport>, TurnError> {
+    let deps = ctx.deps;
+    let mut reports = Vec::new();
+    loop {
+        let items = deps.ledger.items(ctx.conversation_id).map_err(storage)?;
+        let operations = deps
+            .ledger
+            .operations(ctx.conversation_id)
+            .map_err(storage)?;
+        let current = view::compute(&items, &operations);
+        let Some(candidate) =
+            folding::candidates(&items, &operations, &current, settings, min_savings)
+                .into_iter()
+                .next()
+        else {
+            return Ok(reports);
+        };
+        match fold_one(
+            ctx,
+            settings,
+            min_savings,
+            &items,
+            &current,
+            candidate,
+            on_event,
+        )? {
+            Some(report) => reports.push(report),
+            None => return Ok(reports),
+        }
+    }
+}
+
+/// Summarize and, if worthwhile, fold one branch. `None` when cancelled.
+#[allow(clippy::too_many_arguments)]
+fn fold_one(
+    ctx: &CompactionContext<'_, '_>,
+    settings: &FoldSettings,
+    min_savings: u32,
+    items: &[LedgerItem],
+    current: &[view::ViewItem],
+    candidate: folding::Candidate,
+    on_event: &mut dyn FnMut(TurnEvent),
+) -> Result<Option<FoldReport>, TurnError> {
+    let deps = ctx.deps;
+    let ids = &candidate.shown;
+    let branch = &candidate.branch;
+    let cap = ((u64::from(ctx.budget.input_budget) * u64::from(settings.summary_cap_percent) / 100)
+        as u32)
+        .min(candidate.original_tokens * settings.max_summary_ratio_percent / 100)
+        .max(64);
+    let mut report = FoldReport {
+        branch_id: branch.id.clone(),
+        replaced: 0,
+        original_tokens: candidate.original_tokens,
+        view_tokens: candidate.view_tokens,
+        summary_tokens: 0,
+        chunks: 0,
+        attempts: 0,
+        first_pass_valid: true,
+        fallback: false,
+        committed: false,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        summarizer_overflow: false,
+    };
+
+    // The summarizer reads the originals (D-064(4)); a branch that does not
+    // fit one request at a 1,500-token item cap is summarized in chunks
+    // (`CX-4b`), each chunk's item cap shrinking until it fits.
+    const ITEM_CAP: u32 = 1_500;
+    let fits = |messages: &[Message]| summarizer_estimate(ctx, messages) <= ctx.budget.input_budget;
+    let request = |chunk: &[String], item_cap: u32| {
+        vec![
+            Message::system(folding::FOLD_PROMPT),
+            Message::user(compaction::transcript_of(
+                items, current, chunk, item_cap, true,
+            )),
+        ]
+    };
+    let parts = if fits(&request(ids, ITEM_CAP)) {
+        vec![ids.clone()]
+    } else {
+        let room = ctx
+            .budget
+            .input_budget
+            .saturating_sub(estimate::text_tokens(folding::FOLD_PROMPT))
+            * 3
+            / 4;
+        folding::chunks(items, current, ids, ITEM_CAP, room)
+    };
+    report.chunks = parts.len() as u32;
+
+    let thinking = thinking_plan(deps.profile);
+    let options = ChatOptions {
+        max_tokens: Some(ctx.budget.reserve),
+        include_usage: true,
+        reasoning_effort: thinking.reasoning_effort.map(str::to_string),
+        disable_thinking: thinking.disable_thinking,
+        tools: Vec::new(),
+        seed: None,
+        reasoning_budget: thinking_budget(&thinking, ctx.budget),
+    };
+    let mut digests = Vec::with_capacity(parts.len());
+    for part in &parts {
+        let modified = compaction::modified_files(items, part);
+        let unresolved = folding::unresolved_failures(items, part);
+        let mut item_cap = ITEM_CAP;
+        let mut messages = loop {
+            let messages = request(part, item_cap);
+            if fits(&messages) || item_cap <= 100 {
+                break messages;
+            }
+            item_cap /= 2;
+        };
+        let mut digest = None;
+        for attempt in 0..2 {
+            if !fits(&messages) {
+                tracing::warn!(
+                    "a fold summarizer request does not fit the budget; using the fallback"
+                );
+                break;
+            }
+            report.attempts += 1;
+            let reply = match deps.provider.chat_with_options(
+                messages.clone(),
+                &options,
+                Some(ctx.cancel.clone()),
+                &mut |_| Ok(()),
+            ) {
+                Ok(reply) => reply,
+                Err(e) => {
+                    if ctx.cancel.is_cancelled() {
+                        return Ok(None);
+                    }
+                    if matches!(e, ProviderError::ContextOverflow(_)) {
+                        report.summarizer_overflow = true;
+                        tracing::error!(
+                            target: "catalysta::defect",
+                            "server reported a context overflow for a fold summarizer request the guard passed: {e}"
+                        );
+                    }
+                    tracing::warn!("a fold summarizer request failed ({e}); using the fallback");
+                    break;
+                }
+            };
+            if reply.usage_reported {
+                report.prompt_tokens += u64::from(reply.usage.prompt_tokens);
+                report.completion_tokens += u64::from(reply.usage.completion_tokens);
+            } else {
+                report.prompt_tokens += u64::from(summarizer_estimate(ctx, &messages));
+                report.completion_tokens +=
+                    u64::from(estimate::text_tokens(&reply.message.content));
+            }
+            match folding::validate(&reply.message.content, &modified, &unresolved, cap) {
+                Ok(valid) => {
+                    if attempt > 0 {
+                        report.first_pass_valid = false;
+                    }
+                    digest = Some(valid);
+                    break;
+                }
+                Err(problem) => {
+                    tracing::info!(
+                        "branch summary failed validation ({problem}); attempt {}",
+                        attempt + 1
+                    );
+                    messages.push(Message::assistant(reply.message.content.clone()));
+                    messages.push(Message::user(format!(
+                        "That summary is invalid: {problem}. Reply with the corrected JSON object only."
+                    )));
+                }
+            }
+        }
+        if digest.is_none() {
+            report.fallback = true;
+            report.first_pass_valid = false;
+        }
+        digests.push(digest.unwrap_or_else(|| folding::fallback(items, part, branch)));
+    }
+    if report.attempts == 0 {
+        report.first_pass_valid = false;
+    }
+    let mut digest = folding::merge(digests);
+    if digest.goal.is_empty() {
+        digest.goal = branch.label.clone();
+    }
+    let digest = folding::fit(digest, cap);
+    let outcome = branch.status.outcome().map_or("closed", |o| o.as_str());
+    let text = folding::render(
+        &digest,
+        &branch.label,
+        outcome,
+        &folding::handles(ids),
+        ids.len(),
+    );
+    let mut summary = NewItem::new(
+        ctx.conversation_id,
+        ctx.run_id,
+        ctx.turn,
+        ItemKind::Summary,
+        text,
+    );
+    summary.refs = ids.clone();
+    report.summary_tokens = summary.token_estimate;
+    // Worthwhile (`CX-4`): enough saved, and small against the original.
+    let saved = candidate.view_tokens.saturating_sub(summary.token_estimate);
+    let ratio_ok = u64::from(summary.token_estimate) * 100
+        <= u64::from(candidate.original_tokens) * u64::from(settings.max_summary_ratio_percent);
+    report.committed = saved >= min_savings && ratio_ok;
+
+    // The attempt is recorded whatever happens next: it is M3's count of
+    // summarizer tokens and what keeps the branch from being tried again.
+    deps.ledger
+        .append_item(NewItem::new(
+            ctx.conversation_id,
+            ctx.run_id,
+            ctx.turn,
+            ItemKind::UsageReport,
+            serde_json::json!({
+                "purpose": "fold",
+                "branch": branch.id,
+                "reported": true,
+                "prompt_tokens": report.prompt_tokens,
+                "completion_tokens": report.completion_tokens,
+                "fallback": report.fallback,
+                "attempts": report.attempts,
+                "chunks": report.chunks,
+                "committed": report.committed,
+            })
+            .to_string(),
+        ))
+        .map_err(storage)?;
+    if !report.committed {
+        tracing::info!(
+            branch = %branch.id,
+            saved,
+            summary_tokens = report.summary_tokens,
+            "fold not worthwhile; nothing committed"
+        );
+        return Ok(Some(report));
+    }
+    let operation = super::branch::fold(
+        branch,
+        ids.clone(),
+        &format!("branch closed {outcome}; saves about {saved} tokens"),
+        folding::DECIDER,
+    )
+    .map_err(storage)?;
+    let (summary, _) = deps
+        .ledger
+        .append_compaction(summary, operation)
+        .map_err(storage)?;
+    report.replaced = ids.len();
+    on_event(TurnEvent::Folded {
         summary,
         report: report.clone(),
     });
@@ -2070,6 +2407,344 @@ mod tests {
         assert!(usage
             .iter()
             .any(|u| u["purpose"] == "compaction" && u["committed"] == true));
+    }
+
+    /// Seven finished steps: three that read big files (an exploration),
+    /// an edit, a passing test run, and two listings. The next step answers
+    /// the last listing, so the exploration is closed and outside the
+    /// recency window when that step ends. With `stub_reads`, the reads are
+    /// truncated in the view while their originals stay large.
+    fn fold_history(ledger: &MemoryLedgerStore, stub_reads: bool) -> String {
+        let c = ledger.create_conversation("folding").unwrap();
+        let add = |run: &str, kind: ItemKind, text: &str, refs: &[&str]| {
+            let mut item = NewItem::new(&c.id, run, 1, kind, text);
+            item.refs = refs.iter().map(|r| r.to_string()).collect();
+            ledger.append_item(item).unwrap()
+        };
+        add("r0", ItemKind::System, "be careful", &[]);
+        add("r0", ItemKind::UserMessage, "fix the parser", &[]);
+        let big = "fn parse() { let token = next(); }\n".repeat(150);
+        let steps: [(&str, serde_json::Value, String); 7] = [
+            (
+                "read_file",
+                serde_json::json!({"path": "src/a.rs"}),
+                big.clone(),
+            ),
+            (
+                "read_file",
+                serde_json::json!({"path": "src/b.rs"}),
+                big.clone(),
+            ),
+            (
+                "read_file",
+                serde_json::json!({"path": "src/c.rs"}),
+                big.clone(),
+            ),
+            (
+                "edit_file",
+                serde_json::json!({"path": "src/a.rs", "old_text": "x", "new_text": "y"}),
+                "edited src/a.rs".into(),
+            ),
+            (
+                "run_command",
+                serde_json::json!({"command": "cargo test"}),
+                "exit code 0\ntest result: ok".into(),
+            ),
+            ("list_dir", serde_json::json!({}), "src/".into()),
+            ("list_dir", serde_json::json!({}), "src/".into()),
+        ];
+        let mut reads = Vec::new();
+        for (n, (name, args, result)) in steps.iter().enumerate() {
+            let step = n + 1;
+            let run = format!("r{step}");
+            let id = format!("c{step}");
+            let call = serde_json::to_string(&vec![crate::conversation::models::ToolCall {
+                id: id.clone(),
+                function_name: name.to_string(),
+                arguments: args.clone(),
+            }])
+            .unwrap();
+            add(
+                &run,
+                ItemKind::AssistantMessage,
+                &format!("step {step}"),
+                &[],
+            );
+            add(&run, ItemKind::ToolCall, &call, &[&id]);
+            if step < 7 {
+                let r = add(
+                    &format!("r{}", step + 1),
+                    ItemKind::ToolResult,
+                    result,
+                    &[&id, name],
+                );
+                if *name == "read_file" {
+                    reads.push(r.id);
+                }
+            }
+        }
+        if stub_reads {
+            ledger
+                .append_operation(&c.id, OperationKind::Truncate, &reads, "test", "test")
+                .unwrap();
+        }
+        c.id
+    }
+
+    fn fold_step(
+        provider: &Sequence,
+        window: u32,
+        stub_reads: bool,
+        settings: FoldSettings,
+    ) -> (
+        MemoryLedgerStore,
+        String,
+        Result<TurnOutcome, TurnError>,
+        Vec<TurnEvent>,
+    ) {
+        let ledger = MemoryLedgerStore::default();
+        let conv = fold_history(&ledger, stub_reads);
+        let queue = RequestQueue::default();
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider,
+            profile: &profile,
+        };
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        let segmentation = SegmentationSettings::default();
+        let mut events = Vec::new();
+        let result = run_step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c7".into(),
+                tool: "list_dir".into(),
+                text: "src/".into(),
+            }]),
+            StepOptions {
+                segmentation: Some(&segmentation),
+                folding: Some(&settings),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |e| events.push(e),
+        );
+        (ledger, conv, result, events)
+    }
+
+    fn valid_branch_summary() -> String {
+        serde_json::json!({
+            "goal": "find the parser", "outcome": "found it in src/a.rs",
+            "key_findings": ["parse() lives in src/a.rs"], "decisions": ["edit src/a.rs"],
+            "files_read": ["src/a.rs", "src/b.rs", "src/c.rs"], "files_modified": [],
+            "commands": [], "errors": [], "open_issues": [],
+            "facts": [{"fact": "next() yields tokens", "label": "confirmed"}]
+        })
+        .to_string()
+    }
+
+    fn fold_ops(ledger: &MemoryLedgerStore, conv: &str) -> Vec<ContextOperation> {
+        ledger
+            .operations(conv)
+            .unwrap()
+            .into_iter()
+            .filter(|o| o.kind == OperationKind::Fold)
+            .collect()
+    }
+
+    #[test]
+    fn a_closed_exploration_is_folded_at_the_step_end() {
+        let provider = Sequence::new(vec![Ok("done"), Ok(&valid_branch_summary())]);
+        let (ledger, conv, result, events) =
+            fold_step(&provider, 32_768, false, FoldSettings::default());
+        let outcome = result.expect("the step succeeds");
+        assert_eq!(outcome.folds.len(), 1);
+        let report = &outcome.folds[0];
+        assert!(report.committed && report.first_pass_valid && !report.fallback);
+        assert_eq!((report.chunks, report.attempts), (1, 1));
+        assert_eq!(
+            report.replaced, 9,
+            "three steps: assistant, call, result each"
+        );
+        assert!(report.summary_tokens * 4 <= report.original_tokens);
+        assert!(events.iter().any(|e| matches!(e, TurnEvent::Folded { .. })));
+        // The summarizer request was fresh and minimal: its prompt and the
+        // branch's original items only.
+        let sent = provider.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1][0].content, folding::FOLD_PROMPT);
+        assert!(sent[1][1].content.contains("fn parse()"));
+        assert!(
+            !sent[1][1].content.contains("cargo test"),
+            "only the branch"
+        );
+        drop(sent);
+        let folds = fold_ops(&ledger, &conv);
+        assert_eq!(folds.len(), 1);
+        assert_eq!(folds[0].decided_by, folding::DECIDER);
+        let items = ledger.items(&conv).unwrap();
+        let ops = ledger.operations(&conv).unwrap();
+        let summary = items.iter().find(|i| i.kind == ItemKind::Summary).unwrap();
+        assert_eq!(summary.refs, folds[0].item_ids);
+        assert!(summary
+            .content
+            .starts_with("[Folded branch \"exploration over 3 steps\" (resolved)"));
+        assert!(summary
+            .content
+            .contains("Key findings:\n- parse() lives in src/a.rs"));
+        // The next request shows the summary in the branch's place.
+        let view = view::compute(&items, &ops);
+        let sent = view::sent_items(&view);
+        assert!(sent.iter().all(|s| !folds[0].item_ids.contains(&s.id)));
+        assert_eq!(sent[2].kind, ItemKind::Summary);
+        assert_hashes_kept(&ledger, &conv);
+        let branches = super::super::branch::branches(&ops);
+        assert!(matches!(
+            branches[0].status,
+            super::super::branch::Status::Folded(_)
+        ));
+    }
+
+    #[test]
+    fn a_failing_fold_summarizer_falls_back_and_the_step_succeeds() {
+        let provider = Sequence::new(vec![Ok("done"), Err(ProviderError::Server("down".into()))]);
+        let (ledger, conv, result, _) =
+            fold_step(&provider, 32_768, false, FoldSettings::default());
+        let report = result.expect("the step succeeds").folds.remove(0);
+        assert!(report.fallback && report.committed && !report.first_pass_valid);
+        let summary = ledger
+            .items(&conv)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.kind == ItemKind::Summary)
+            .unwrap();
+        assert!(
+            summary.content.contains("src/b.rs"),
+            "the fallback lists files read"
+        );
+    }
+
+    #[test]
+    fn an_invalid_branch_summary_is_retried_once_then_replaced() {
+        let lost_field = valid_branch_summary().replace("\"key_findings\"", "\"findings\"");
+        let provider = Sequence::new(vec![Ok("done"), Ok("not json"), Ok(&lost_field)]);
+        let (_, _, result, _) = fold_step(&provider, 32_768, false, FoldSettings::default());
+        let report = result.expect("sent").folds.remove(0);
+        assert!(report.fallback && report.attempts == 2 && !report.first_pass_valid);
+        let sent = provider.sent.lock().unwrap();
+        assert!(sent[2]
+            .last()
+            .unwrap()
+            .content
+            .starts_with("That summary is invalid"));
+    }
+
+    #[test]
+    fn a_fold_that_is_not_worthwhile_commits_nothing_and_is_not_retried() {
+        // A 1% ratio cap cannot hold any summary.
+        let settings = FoldSettings {
+            max_summary_ratio_percent: 1,
+            ..FoldSettings::default()
+        };
+        // Over the cap, the summary is retried once, then the fallback is
+        // shrunk to fit and still saves too little against the original.
+        let summary = valid_branch_summary();
+        let provider = Sequence::new(vec![Ok("done"), Ok(&summary), Ok(&summary)]);
+        let (ledger, conv, result, events) = fold_step(&provider, 32_768, false, settings);
+        let report = result.expect("sent").folds.remove(0);
+        assert_eq!(report.attempts, 2);
+        assert!(!report.committed && report.replaced == 0);
+        assert!(fold_ops(&ledger, &conv).is_empty());
+        assert!(!events.iter().any(|e| matches!(e, TurnEvent::Folded { .. })));
+        assert!(ledger
+            .items(&conv)
+            .unwrap()
+            .iter()
+            .all(|i| i.kind != ItemKind::Summary));
+        // The attempt is recorded, so the branch is not tried again.
+        let items = ledger.items(&conv).unwrap();
+        let ops = ledger.operations(&conv).unwrap();
+        let view = view::compute(&items, &ops);
+        assert!(folding::candidates(&items, &ops, &view, &settings, 0).is_empty());
+    }
+
+    #[test]
+    fn a_branch_too_large_for_one_request_is_summarized_in_chunks() {
+        // The view shows the reads as stubs, so the step fits a small
+        // window; the summarizer reads the originals, which do not.
+        let window = 4_096;
+        let summary = valid_branch_summary();
+        let provider = Sequence::new(vec![
+            Ok("done"),
+            Ok(&summary),
+            Ok(&summary),
+            Ok(&summary),
+            Ok(&summary),
+        ]);
+        let (ledger, conv, result, _) = fold_step(
+            &provider,
+            window,
+            true,
+            FoldSettings {
+                min_fold_savings: 50,
+                ..FoldSettings::default()
+            },
+        );
+        let report = result.expect("sent").folds.remove(0);
+        assert!(report.chunks >= 2, "{report:?}");
+        assert_eq!(report.attempts, report.chunks);
+        let budget = profile_budget(&{
+            let mut p = profile(Some(window));
+            p.model.uncalibrated_margin_percent = 0;
+            p
+        })
+        .unwrap();
+        let sent = provider.sent.lock().unwrap();
+        for request in &sent[1..] {
+            let raw =
+                estimate::request_tokens(request.iter().map(|m| estimate::item_tokens(&m.content)));
+            assert!(raw <= budget.input_budget, "every chunk request fits");
+            assert_eq!(request[0].content, folding::FOLD_PROMPT);
+        }
+        // Every read's original went to some chunk.
+        let all: String = sent[1..].iter().map(|r| r[1].content.clone()).collect();
+        assert_eq!(all.matches("result of read_file").count(), 3);
+        drop(sent);
+        assert_hashes_kept(&ledger, &conv);
+    }
+
+    #[test]
+    fn without_folding_nothing_is_folded_or_summarized() {
+        let provider = Sequence::new(vec![Ok("done")]);
+        let ledger = MemoryLedgerStore::default();
+        let conv = fold_history(&ledger, false);
+        let queue = RequestQueue::default();
+        let profile = profile(Some(32_768));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let outcome = step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c7".into(),
+                tool: "list_dir".into(),
+                text: "src/".into(),
+            }]),
+            &[],
+        )
+        .unwrap();
+        assert!(outcome.folds.is_empty());
+        assert!(ledger.operations(&conv).unwrap().is_empty());
     }
 
     #[test]

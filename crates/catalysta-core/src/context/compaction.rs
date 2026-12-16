@@ -77,10 +77,18 @@ nothing else, with exactly these keys:\n\
 - \"facts\": list of objects {\"fact\": string, \"label\": \"confirmed\" or \"assumed\"}\n\
 Keep every entry short. Do not invent anything that is not in the history.";
 
-/// A state digest (`CX-7`).
+/// A state digest (`CX-7`), or a branch summary (`CX-4`), which adds the
+/// branch's goal, outcome, and key findings and leaves `task` empty.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Digest {
+    #[serde(default)]
     pub task: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub goal: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_findings: Vec<String>,
     pub decisions: Vec<String>,
     pub files_read: Vec<String>,
     pub files_modified: Vec<String>,
@@ -163,7 +171,7 @@ pub fn select(items: &[LedgerItem], view: &[ViewItem], keep_steps: u32) -> Vec<S
     chosen.into_iter().map(|i| i.id.clone()).collect()
 }
 
-fn calls_by_id(items: &[LedgerItem]) -> HashMap<String, ToolCall> {
+pub(crate) fn calls_by_id(items: &[LedgerItem]) -> HashMap<String, ToolCall> {
     items
         .iter()
         .filter(|i| i.kind == ItemKind::ToolCall)
@@ -172,7 +180,7 @@ fn calls_by_id(items: &[LedgerItem]) -> HashMap<String, ToolCall> {
         .collect()
 }
 
-fn normalize(path: &str) -> String {
+pub(crate) fn normalize(path: &str) -> String {
     path.trim()
         .replace('\\', "/")
         .trim_start_matches("./")
@@ -211,12 +219,25 @@ pub fn modified_files(items: &[LedgerItem], replaced: &[String]) -> Vec<String> 
 }
 
 /// The summarizer's input: the replaced items as a transcript, each capped
-/// at `item_cap_tokens` (head and tail kept).
+/// at `item_cap_tokens` (head and tail kept). Items are shown as the view
+/// shows them (stubs for truncated items).
 pub fn transcript(
     items: &[LedgerItem],
     view: &[ViewItem],
     replaced: &[String],
     item_cap_tokens: u32,
+) -> String {
+    transcript_of(items, view, replaced, item_cap_tokens, false)
+}
+
+/// [`transcript`], with each item's original content instead of its stub
+/// when `originals` (folding reads originals, D-064(4)).
+pub fn transcript_of(
+    items: &[LedgerItem],
+    view: &[ViewItem],
+    replaced: &[String],
+    item_cap_tokens: u32,
+    originals: bool,
 ) -> String {
     let replaced: HashSet<&str> = replaced.iter().map(String::as_str).collect();
     let calls = calls_by_id(items);
@@ -225,7 +246,11 @@ pub fn transcript(
         .iter()
         .filter(|v| replaced.contains(v.item.id.as_str()))
     {
-        let content = v.stub.as_deref().unwrap_or(&v.item.content);
+        let content = if originals {
+            v.item.content.as_str()
+        } else {
+            v.stub.as_deref().unwrap_or(&v.item.content)
+        };
         let label = match v.item.kind {
             ItemKind::AssistantMessage => "assistant".to_string(),
             ItemKind::ToolCall => "tool calls".to_string(),

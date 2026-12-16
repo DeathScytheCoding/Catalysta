@@ -235,6 +235,7 @@ pub fn arm(id: &str) -> Result<Arm> {
                 context_tools: true,
                 sliding_window: None,
                 segmentation: None,
+                folding: None,
             },
         ),
         "C" => bail!("arm C needs folding (Sprint 7)"),

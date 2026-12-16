@@ -202,6 +202,16 @@ pub struct RunReport {
     pub compactions: u32,
     pub compaction_fallbacks: u32,
     pub compaction_first_pass_valid: u32,
+    /// Folds committed (EXP-1 M6), fold attempts in all, those that used the
+    /// deterministic digest, and those whose every chunk passed validation
+    /// on the first reply (AC-EX-6).
+    pub folds: u32,
+    pub fold_attempts: u32,
+    pub fold_fallbacks: u32,
+    pub fold_first_pass_valid: u32,
+    /// Original and summary tokens of committed folds (M6's compression).
+    pub fold_original_tokens: u64,
+    pub fold_summary_tokens: u64,
     /// `read_file` calls on a path whose earlier read was truncated (M8).
     pub rereads_of_elided: u32,
     /// Whether the run ended because the server rejected a request as longer
@@ -249,6 +259,12 @@ pub fn run_loop(
         compactions: 0,
         compaction_fallbacks: 0,
         compaction_first_pass_valid: 0,
+        folds: 0,
+        fold_attempts: 0,
+        fold_fallbacks: 0,
+        fold_first_pass_valid: 0,
+        fold_original_tokens: 0,
+        fold_summary_tokens: 0,
         rereads_of_elided: 0,
     };
     let finish = |mut report: RunReport, stop: StopReason| {
@@ -384,6 +400,7 @@ pub fn run_loop(
                 compaction: config.policy.compaction.as_ref(),
                 sliding_window: config.policy.sliding_window.as_ref(),
                 segmentation: config.policy.segmentation.as_ref(),
+                folding: config.policy.folding.as_ref(),
             },
             entry.id,
             step_cancel.clone(),
@@ -424,6 +441,19 @@ pub fn run_loop(
             // Summarizer tokens count toward the run's total (M3).
             report.prompt_tokens += c.prompt_tokens;
             report.completion_tokens += c.completion_tokens;
+        }
+        for f in &outcome.folds {
+            report.fold_attempts += 1;
+            report.fold_fallbacks += u32::from(f.fallback);
+            report.fold_first_pass_valid += u32::from(f.first_pass_valid);
+            if f.committed {
+                report.folds += 1;
+                report.fold_original_tokens += u64::from(f.original_tokens);
+                report.fold_summary_tokens += u64::from(f.summary_tokens);
+            }
+            // Fold summarizer tokens count toward the run's total (M3).
+            report.prompt_tokens += f.prompt_tokens;
+            report.completion_tokens += f.completion_tokens;
         }
         let response = &outcome.response;
         if response.usage_reported {
