@@ -1,0 +1,142 @@
+# Sprint 7: Folding and the Experiment (Plan)
+
+| Field | Value |
+|---|---|
+| Branch | `sprint/sprint-7` (cut from `main` at `493ceea`, the Sprint 6 merge) |
+| Sprint | 7 |
+| State | **Authorized by the PO 2026-12-16 (D-063).** Plan decisions S7-Q1 to S7-Q10 below wait for the PO; no implementation starts until they are answered. Each feature or fix is built on its own branch and squash-merged into `sprint/sprint-7`; nothing is pushed until the PO approves |
+| Sprint Goal | Folding works on the one pipeline: branches found by harness segmentation, replaced by validated structured summaries, and recallable. With folding, Arm C runs, retention probes measure M7, the scored EXP-1 runs finish on the frozen design, and the gate decision is recorded with the PO's confirmation |
+| Proposed PBIs (S7-Q1, S7-Q2, S7-Q9) | PB-021 (folding, 13 → **8**), PB-071 (Arm C in the harness, M6, live smoke, **3**, new), PB-072 (retention probes, M7, **3**, new), PB-044 (scored runs, analysis, gate decision, 5): **19 points**, or **24** with PB-053 pulled forward (S7-Q9). Observed velocity: 29 (S2), 34 (S3), 29 (S4), 34 (S5), 35 (S6) |
+| Traceability | `MASTER-SPEC.md` CX-1 to CX-4d, CX-5c, CX-6, CX-10, AC-CX-2, AC-CX-3, AC-CX-5 to AC-CX-9, §6.10 (Arm C, needles, M6, M7, AC-EX-1 to AC-EX-7, decision rule, evidence rule), TI-3, TI-10; D-025, D-026, D-027, D-049, D-055, D-059, D-061 |
+| Carry-overs | The Arm R records to place in the scored output folder (`freeze.md` §6); M6 and M7, reported as absent until now (`metrics.rs`); K-036 (one step larger than the room left can still end a run), K-037 (the server does not reproduce a run from its seed), K-033's open question (whether to bound total pinned user content) |
+| Not in this sprint | Model-declared branch tools (`context_branch_open`/`close`, S7-Q1), promotion to project memory (`CX-4e`, gated with PB-045), the refactor sprint (S8, D-052, starts once the gate decision is recorded), project memory (gated), the context inspector (PB-052), the policy engine (PB-016) |
+
+## Why this sprint
+
+Every EXP-1 arm except C exists, and the subjects are frozen (D-061). Folding is the last piece of context machinery the experiment needs, and it is the feature the product's central claim rests on. Model time remains the critical path (D-025): 48 scored runs at about 32 to 39 hours, four to five nights plus one in reserve (`freeze.md` §8). The sprint therefore builds folding and the probes first, checks Arm C live once, amends the freeze for the parts that did not exist when it was written (Arm C's settings, the runner build, the probe method), and then runs the nights. The sprint's exit is the gate decision (§6.10 decision rule), which decides whether project memory is built and how folding ships.
+
+```text
+after each step (CX-10 batch)
+        │
+        ▼
+ Tier-1 rules (b)–(h) ──▶ segmentation (H1–H4) ──▶ closed branch worth folding? ── no ─▶ view
+                           opens / closes branches        │ yes (eager: always; savings ≥ 800, ratio ≤ 0.25)
+                                                          ▼
+                                       summarizer request through the guard (CX-4b, chunked if large)
+                                       validate (CX-4c) ── fail ─▶ retry once ── fail ─▶ deterministic digest
+                                                          │
+                                                          ▼
+                                       `fold` operation + summary item, one transaction ─▶ view
+before each request: pressure ladder (CX-6): L1 also folds smaller closed branches, L2 closes stale open ones, L3 compacts
+```
+
+## Proposed design (for PO review)
+
+**Branches are operations, like everything else (`CX-1` to `CX-3`).** Three new operation kinds: `branch_open` (label, source, start item), `branch_close` (outcome: `resolved`, `abandoned`, `failed`, `superseded`; end item), and `fold` (the branch's items are replaced in the view by one `summary` item). The ledger's `branch_id` column, unused until now, records membership for items appended while a branch is open; nesting goes to depth 3 (a fourth level is not opened, its items stay in the parent). The ledger never changes, so AC-CX-3 stays a property test, extended to random sequences that include folds. A folded branch is recallable with `context_recall` through its summary's handle, exactly as compacted items already are (`CX-4d`).
+
+**Harness segmentation (`CX-3` source 2), in steps (S6-Q4).** Applied in the step-end batch, before Tier-1's operations are recorded, so one batch per step still holds (`CX-10`). Heuristics, each unit-tested and individually switchable:
+
+| ID | Opens when | Closes when | Outcome |
+|---|---|---|---|
+| H1 Exploration burst | 3 or more consecutive steps whose calls are all read-only (`read_file`, `search_text`, `find_files`, `list_dir`, `git_status`, `git_diff`) | The first step with a write, edit, or `run_command` | `resolved` |
+| H2 Fix cycle | A `run_command` exits non-zero | The same command (same program and arguments) exits zero | `resolved` |
+| H3 Repeated error | The same tool fails on the same target twice | A later call to that tool and target succeeds; or 6 steps pass without one (`abandoned`) | `resolved` / `abandoned` |
+| H4 Superseded work | — (retroactive) | Every file a closed branch wrote was later deleted or rewritten in full | `superseded` |
+
+The recency window (last 3 steps) is never folded, and an open branch is never folded. H2 commonly contains H1 or H3, which is where nesting comes from. Defaults are in S7-Q3.
+
+**Folding (`CX-4`, `CX-4a` to `CX-4c`).** A closed branch is folded when it is worthwhile: estimated savings (the branch's current view tokens minus the summary's estimate) at least `min_fold_savings` (800) and summary size at most `max_summary_ratio` (0.25) of the original. Eagerness: `eager` (the default) folds every worthwhile closed branch in the batch that closes it; `balanced` and `lazy` are implemented as settings and tested, but neither the experiment nor the app uses them in this sprint. Summary production follows `CX-4b` without its first source (no model-declared summaries, S7-Q5): a fresh, minimal summarizer request through the guard (`CX-13`), sharing compaction's request builder, with the branch's original items; a branch too large for one request is summarized in chunks and the chunk digests merged (map-reduce). The digest has the `CX-4` fields (goal, outcome, key findings, decisions and why, files read and modified, commands and results, errors and resolution, open issues, facts labeled `confirmed` or `assumed`), extending compaction's `Digest` rather than adding a second type. Validation (`CX-4c`): required fields, every file the branch modified listed (checked against the ledger), unresolved errors recorded, size within cap; one retry, then the deterministic digest built from the ledger. Folds are counted for M6 (count, compression ratio, first-pass validity) and summarizer tokens for M3. A fold event marks the step in the run log.
+
+**The ladder's fold actions (`CX-6`).** These were no-ops until now. Level 1 also folds closed branches below `min_fold_savings` but at least 400 tokens; level 2 closes open branches with no item in the recency window as `superseded` and folds them. Level 3 compaction is unchanged, and summary items from folds are kept verbatim by it, as earlier summaries are.
+
+**Where folding runs.** `ContextPolicy` gets a `folding` setting. Arm C is B plus folding and the ladder's fold actions (§6.10). Whether the desktop chat's product policy gets folding now is S7-Q6.
+
+**Arm C in the harness (PB-071).** `plan::arm("C")` stops refusing; adding C to `plan.json` changes neither block seeds nor block order, only the order of arms within a block (`freeze.md` §2). M6 joins the run metrics and CSV. A five-arm mock dry run covers R, A, B, C, D with complete records. Because folding touches the shared pipeline, a test checks that Arms A, B, and D send the same request sequence on a scripted provider as the frozen runner's commit (`fcd5863`) does, so the build that adds C provably leaves the other arms alone (S7-Q8). One live smoke of Arm C on ledgerly at 32k (80 steps, 45 min, not scored) checks the machinery on the real model before the freeze amendment.
+
+**Retention probes (PB-072, M7, `TI-3`).** Not built yet; every needle file exists in the hidden repository (`needles.json`, 10 per subject, kinds `user_constraint`, `decision`, `incidental`). Proposed method (S7-Q7): **probe offline, after the run**, from the run's own ledger database. For each checkpoint (the middle step and the last step), rebuild the arm's view as it was at that step from ledger plus the operations recorded by then, add one user message listing the run's probes as numbered questions, and send it as a fresh request (same model, settings, and thinking budget). Score each answer by normalized, case-insensitive containment of the needle's `answer`. The probe request is never written to the run's ledger, so probing cannot change the run, and it works for the reused Arm R records too. Two requests per run, about 120 in all: roughly 1 to 2 hours of model time. AC-EX-4's mechanical half ("decisions captured in folded branches ≥ 90% present in summaries", `AC-CX-5`) is checked from the ledger: for every decision needle whose source items were folded, does the summary that replaced them contain the answer. If a checkpoint's view plus the probe message would exceed the input budget, the probe uses the latest earlier step that fits and records which.
+
+**Scored runs (PB-044).** Before night 1: a Decisions Log entry amending the freeze (Arm C's settings, the scored runner's build, the probe method; no threshold changes); the scored runner built once and frozen outside `target/`; the 11 reused Arm R records plus the mdsite r1 re-run placed under the scored plan's run names (`freeze.md` §6); every launcher's background path dry-run on the mock, and the copy root checked empty (Sprint 6 retrospective). Then about 9 hours of whole blocks per night with `--max-hours`, A, B, C, D in each block, only with the PO's go-ahead. An `AC-EX-1` failure is a defect, not an outcome: fix, re-run the affected runs, then decide (§6.10). After the last night: the probe pass, the summary, `docs/experiments/exp-1-results.md` (runs, prompts, suites, thresholds as run counts, Wilson intervals, aborted runs included), the decision rule applied, and a Decisions Log entry for the PO to confirm.
+
+## Plan decisions for the PO
+
+| ID | Question | Recommendation |
+|---|---|---|
+| S7-Q1 | PB-021 is a 13-point epic (the refinement rule splits 13-point items before pulling them in), and its model-declared branch tools are an enhancement that the spec makes optional per model profile | Re-estimate PB-021 to **8** (branch operations, segmentation, folding with validation and fallback, ladder actions, recall) and split `context_branch_open`/`context_branch_close` with per-profile exposure into **PB-070** (3), **gated** with project memory: under GO-TRUNCATION-FIRST it would not be built at all |
+| S7-Q2 | Arm C and retention probes are in no PBI (PB-059 covered A, B, D; M7 was left for "Sprint 7") | New **PB-071** (3): Arm C, M6, the A/B/D request-equality check, five-arm dry run, live smoke. New **PB-072** (3): offline retention probes, scoring, M7, the decision-needle check |
+| S7-Q3 | Segmentation defaults the spec leaves open | H1 to H4 as above: exploration burst at 3 read-only steps, H3 abandoned after 6 steps, depth 3; `min_fold_savings` 800, `max_summary_ratio` 0.25 (AC-CX-6's 4:1), summary cap 15% of `InputBudget` as for compaction; recorded in the freeze amendment, changed afterwards only by a Decisions Log entry |
+| S7-Q4 | What the summarizer reads | The branch's **original** items (the ledger, not the stubbed view), chunked when they do not fit one request. Better summaries; costs prefill, counted in M3 and bounded by AC-EX-7 |
+| S7-Q5 | Should Arm C get the branch tools? | **No.** C is B plus folding and the ladder's fold actions, with the same tool set as B, so C − B (AC-EX-5) measures folding and not an extra tool a 35B-A3B model was never piloted with |
+| S7-Q6 | Folding in the desktop chat now, or only in the experiment until the gate? | **Experiment only until the gate.** The chat keeps the product policy from Sprint 6 (B's row). Under GO-TRUNCATION-FIRST model-backed folding becomes opt-in and off by default, so turning it on in chat now could mean turning it off again; after GO-FULL it is one line in `ContextPolicy::product()` |
+| S7-Q7 | How to probe retention (M7), which the freeze did not specify | **Offline after each run**, from its ledger, at the middle and last step, with all of a run's probes in one request per checkpoint, scored by containment. It cannot disturb the runs, covers the reused Arm R runs, and costs about 1 to 2 hours. Probing inside the run would change what the arms see and break Arm R's reuse |
+| S7-Q8 | The freeze names the runner `bin-scored` (`fcd5863`) for A, B, C, D, but C cannot run on it | One **new scored runner** for all four arms, built after C and the probes land, with the request-equality test showing A, B, D unchanged from `fcd5863`; recorded in the freeze amendment. *Alternative:* start A, B, D tonight on `bin-scored` while C is built (saves about one night), at the cost of whole-block interleaving and the risk that a shared-machinery fix found while building folding puts B and C on different code. Not recommended |
+| S7-Q9 | D-026 allows ungated work to be pulled forward while scored runs execute | Pull **PB-053** (5: chat tool-call display and safe rendering) forward from Sprint 9. It touches only the frontend and the chat path, which the frozen runner binary does not use. 24 points in all |
+| S7-Q10 | AC-CX-2 (compactions rare), AC-CX-6 (fold efficiency), and AC-CX-8 (steady state) were waiting for folding | Re-run the Sprint 6 soak with folding on and **report** them as measured. They gate the release (§6.2), not the experiment; failures go to `KNOWN_ISSUES.md` and the refactor sprint, not into the frozen design |
+
+## Sprint Backlog
+
+Work in this order; each task builds and passes its tests before the next starts. Nights start only after S7-09 and with the PO's go-ahead; S7-12 runs during the nights.
+
+| ID | Task | PBI | Evidence of done | Status |
+|---|---|---|---|---|
+| S7-01 | Operations `branch_open`, `branch_close`, `fold`; `branch_id` on items appended in an open branch; depth 3; folded branches rendered as summary items; recall through the summary's handle | PB-021 | Property tests: random sequences with folds keep ledger hashes (AC-CX-3), pinned items always sent (AC-CX-4), no unpaired tool call, every folded item recallable | To do |
+| S7-02 | Harness segmentation H1 to H4 in the step-end batch | PB-021 | A unit test per heuristic, including nesting, "never the recency window", and "never an open branch"; a scripted loop run shows the expected branch operations | To do |
+| S7-03 | Folding: worthwhile check, eager/balanced/lazy, summarizer request through the guard (shared with compaction), chunked map-reduce, `CX-4` digest fields, `CX-4c` validation with one retry, deterministic fallback, atomic commit, fold event, M6 counters | PB-021 | Fault-injection tests: summarizer error, invalid digest twice, digest over cap, oversized branch → fallback or chunks, session continues (AC-CX-7, AC-CX-9); success replaces the branch in one transaction | To do |
+| S7-04 | Ladder fold actions at levels 1 and 2; `ContextPolicy.folding`; the product policy unchanged unless S7-Q6 says otherwise | PB-021 | Tests: each level's fold action at its threshold; a view that fits after folding does not compact; `product()` is as decided | To do |
+| S7-05 | Soak with folding on: AC-CX-1 still holds; AC-CX-2, AC-CX-6, AC-CX-8 measured (S7-Q10) | PB-021 | 0 overflows and 0 app-caused truncation warnings across the D-040 matrix; the three measures reported in this plan | To do |
+| S7-06 | Arm C in `catalysta-exp`; M6 in metrics and CSV; A/B/D request-equality test against `fcd5863`; five-arm mock dry run | PB-071 | `tests/dry_run.rs` covers R, A, B, C, D with complete records; the equality test passes | To do |
+| S7-07 | Retention probes: `catalysta-exp probe` over finished runs, view rebuilt at a step, one request per checkpoint, scoring, M7 in metrics and CSV, the decision-needle-in-summary check | PB-072 | Mock tests: probe requests are never in the run's ledger; scores on scripted answers; a run whose last view is full probes the latest step that fits; the reused Arm R records probe end to end on the mock | To do |
+| S7-08 | Live smoke of Arm C: ledgerly at 32k, 80 steps, 45 min, then its probes, on the PO's server. Not scored | PB-071 | Run record, fold counts and first-pass validity, probe scores; issues logged | To do |
+| S7-09 | Freeze amendment: Arm C settings, scored runner frozen in `Catalysta-pilot\bin-scored-2`, `plan.json` with C, the probe method; reused Arm R records placed; launchers dry-run on the mock, background path included | PB-044 | Decisions Log entry; `freeze.md` amended with new hashes; the mock dry run of night 1's launcher completes | To do |
+| S7-10 | Scored nights: 48 runs (A, B, C, D × 12 blocks), whole blocks per night, with the PO's go-ahead | PB-044 | Every run record present; M2 at 0 in every arm, or the defect fixed and the affected runs re-run (AC-EX-1) | To do |
+| S7-11 | Probe pass over all 60 runs; summary; `docs/experiments/exp-1-results.md`; decision rule applied; Decisions Log entry for the PO to confirm | PB-044, PB-072 | The results file meets §6.10's evidence rule; the gate decision recorded and confirmed by the PO | To do |
+| S7-12 | (If S7-Q9) PB-053: collapsible tool calls and results in chat, sanitized markdown, no remote resources, Unicode tricks flagged | PB-053 | Frontend tests per rendering rule; the injection corpus's rendering cases | To do |
+| S7-13 | Docs: `PROJECT_CONTEXT.md`, `DECISIONS.md`, `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md`, `MASTER-SPEC.md` (if the gate changes scope), this plan and its Sprint Review | All | Docs match the code and the decision | To do |
+
+## Acceptance summary
+
+Sprint 7 is successful when:
+
+1. Branches open and close by harness segmentation, fold into validated summaries or the deterministic fallback, and every folded item is restorable; ledger hashes never change (AC-CX-3, AC-CX-7, AC-CX-9).
+2. No request is sent over budget with folding on, in the soak or in any scored run (AC-CX-1, AC-EX-1).
+3. Arms R, A, B, C, and D run end to end on the mock; A, B, and D send what they sent on the frozen runner's commit.
+4. Retention probes run offline on every arm without touching the runs, and M6 and M7 are reported.
+5. The freeze amendment is recorded before the first scored run; all 60 runs (12 reused, 48 new) are recorded, aborted ones included.
+6. `docs/experiments/exp-1-results.md` exists, the decision rule is applied, and the PO has confirmed the gate decision in the Decisions Log.
+7. `cargo fmt --check`, clippy with `-D warnings`, all Rust tests (after `cargo build --workspace`, K-019), and the frontend gates pass; Sprint 1 to 6 behavior is intact.
+
+## Verification commands
+
+```bat
+cd "e:\Software Projects\Catalysta"
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo build --workspace
+cargo test --workspace
+cd apps\desktop\frontend
+npm run typecheck
+npm run lint
+npm run format:check
+npm run test
+npm run build
+```
+
+Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache is locked ("Access is denied"), set `CARGO_INCREMENTAL=0`.
+
+## Dependencies on the PO
+
+- Answers to S7-Q1 to S7-Q10.
+- The PolyStrata server (`qwen4-35b-a3b-ud-q3_k_xl`, D-047) for the Arm C smoke (about 1 hour), then four to five nights of about 9 hours for the scored runs, one more in reserve, and 1 to 2 hours for the probe pass.
+- The go-ahead before each scored night (`freeze.md`: no run is started without it).
+- Confirmation of the gate decision (§6.10 decision rule).
+
+## Risks
+
+| ID | Risk | Mitigation |
+|---|---|---|
+| R-043 | Segmentation folds a span the model still needs, and it recalls or re-reads it (thrash) | Recency window, never folding open branches, recall holds and hysteresis (`CX-5c`); M8 counted; the smoke (S7-08) checks before the freeze amendment |
+| R-044 | Eager folding's summarizer requests inflate C's tokens past AC-EX-7 or slow its runs into the wall-clock cap | `min_fold_savings`, the ratio cap, chunking only when needed; the smoke measures fold cost per step before the nights |
+| R-045 | Building folding changes shared machinery, so A, B, or D no longer match the frozen design | The request-equality test against `fcd5863` (S7-06); one runner build for all four arms (S7-Q8) |
+| R-046 | Nights are lost to the harness rather than the model (Sprint 6 lost two) | Dry-run every launcher's background path on the mock; clean the copy root after any manual stop; one reserve night |
+| R-047 | An AC-EX-1 defect forces re-runs after some nights | Fix, re-run only the affected runs (§6.10), using the reserve night; report to the PO if it recurs |
+| R-048 | Run-to-run noise (K-037) hides real differences between arms | Accepted by the design (only large effects count, Wilson intervals reported); paired blocks; noted in the results |
+| R-049 | Offline probes at a rebuilt view differ from what the model would have answered mid-run | The view is rebuilt from the same ledger and operations, so the request is the same one the run would have sent with the probe added; recorded as the method in the freeze amendment |

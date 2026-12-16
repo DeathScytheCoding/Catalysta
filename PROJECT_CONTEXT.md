@@ -1,6 +1,6 @@
 # Catalysta — Project Context
 
-> Last updated: 2026-12-14 (Sprint 6 implemented except the EXP-1 freeze; D-055 docs; America/Indianapolis, UTC-5).
+> Last updated: 2026-12-16 (Sprint 6 merged; Sprint 7 authorized, D-063; America/Indianapolis, UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
 > exact build/test commands, and what hurt while working here.
 
@@ -38,10 +38,13 @@ after the review fixes (D-038 to D-040). Plan and review: [`plans/sprint-4.md`](
 through PR 6 on 2026-12-11. Plan: [`plans/sprint-5.md`](plans/sprint-5.md).
 
 **Sprint 6 (Truncation, compaction, pilot: PB-020, PB-058, PB-022, PB-059, PB-060, PB-054, PB-061; 35 points) is
-authorized (2026-12-12, D-045; S6-Q1–Q12 approved, D-046) and implemented except the EXP-1 freeze** on branch
-`sprint/sprint-6`. Plan and task statuses: [`plans/sprint-6.md`](plans/sprint-6.md). **Workflow:** each feature or
-fix on its own branch, squash-merged into `sprint/sprint-6` (one commit per task); nothing is pushed until the PO
-approves after review. Sprint 7 needs explicit authorization.
+Done**: merged to `main` through PR 8 on 2026-12-16. Plan and Sprint Review: [`plans/sprint-6.md`](plans/sprint-6.md).
+
+**Sprint 7 (Folding and the experiment: PB-021, PB-044) is authorized (2026-12-16, D-063)** on branch
+`sprint/sprint-7`. Plan: [`plans/sprint-7.md`](plans/sprint-7.md). Plan decisions S7-Q1–Q10 await the PO; no
+implementation before they are answered, and no scored EXP-1 run without the PO's go-ahead. **Workflow:** each
+feature or fix on its own branch, squash-merged into `sprint/sprint-7` (one commit per task); nothing is pushed until
+the PO approves after review. Sprint 8 needs explicit authorization.
 
 ### Sprint 6 at a glance (where things live)
 
@@ -316,18 +319,12 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 6 is implemented on `sprint/sprint-6` except S6-13 (A/B/D live smoke results), S6-14 (the freeze), and the
-Sprint Review (2026-12-13).** Nothing is pushed. The next session starts by reading the results of the night runs
-started with `run-tonight.ps1`: the re-pilot (`pilot-2.json`, Arm R, t5 and t6 ×2, ledgerly and mdsite ×1) in
-`Catalysta-pilot\out-2` and the A/B/D smoke (`smoke-abd.json`, ledgerly once per arm at 32k) in `out-smoke`; logs
-`pilot-2.log`, `smoke-abd.log`, and `*.out.log` beside them. The first attempt (`out-2-attempt-1`) was lost to K-035
-after one run (t6 r0 passed). Then: apply the W1 filter (≥ 1 of 2 Arm R passes; ≥ 4 tasks kept) and the size bars
-(W1 ledger > 1.5 × W = 49,152; W2 code + session ≥ 98,304), record results in the plan, write
-`experiments/exp-1/freeze.md` and a Decisions Log entry (PO review first), then the Sprint Review.
-`HANDOFF.md` (untracked) holds the same state in more detail.
+**Sprint 7 is authorized (D-063) and planned; nothing is implemented yet.** `sprint/sprint-7` holds only the plan
+commit. The next session starts by reading the PO's answers to S7-Q1–Q10 in [`plans/sprint-7.md`](plans/sprint-7.md),
+recording them in the Decisions Log and the Scrum document, then S7-01 (branch operations) on its own `feat/` branch.
+The scored runs wait for folding, Arm C, the probes, the Arm C smoke, and the freeze amendment (S7-01 to S7-09).
 
-**Open for the PO:** whether the spec should bound total pinned user content (K-033); a manual look at the
-"Context compacted" note and the Tidewater frontend in the desktop app (S6-10, S6-17); Sprint 7 authorization.
+**Open for the PO:** S7-Q1–Q10; whether the spec should bound total pinned user content (K-033).
 
 **EXP-1 endpoint (from the PO):** `http://127.0.0.1:8080` (PolyStrata), model `qwen4-35b-a3b-ud-q3_k_xl` at reasoning
 `high` (D-047; was Tiel Coder), 131,072-token context, one slot, no API key (set in `experiments/exp-1/plan.json`).
@@ -362,7 +359,7 @@ model (Tiel Coder 35B-A3B) with Arm R at 128k as the reference; DCG = destructiv
 Git CLI with no mutating model tools; memory in SQLite only; three modes; D-020–D-024 accepted. **No PO
 decisions are open.** Backlog total 259 points (PB-055 added).
 
-**Do NOT:** start Sprint 7 work without authorization; push before the PO approves; expose the agent loop or auto-approve in the app; expose the tool
+**Do NOT:** start Sprint 7 implementation before S7-Q1–Q10 are answered, start Sprint 8 work without authorization, or start a scored EXP-1 run without the PO's go-ahead; push before the PO approves; expose the agent loop or auto-approve in the app; expose the tool
 loop through Tauri or the chat page before PB-016; let experiment auto-approve exist outside `catalysta-exp`; implement orchestration, subagents, the knowledge
 base, or scrum views (all deferred); build a chat path that bypasses `context::pipeline::run_turn` (the
 queue and the preflight guard); store an API key anywhere but the credential store; commit to `main`.
