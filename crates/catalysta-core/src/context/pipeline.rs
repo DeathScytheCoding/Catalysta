@@ -1598,7 +1598,7 @@ fn fold_one(
     let fits = |messages: &[Message]| summarizer_estimate(ctx, messages) <= ctx.budget.input_budget;
     let request = |chunk: &[String], item_cap: u32| {
         vec![
-            Message::system(folding::FOLD_PROMPT),
+            Message::system(folding::prompt(cap)),
             Message::user(compaction::transcript_of(
                 items, current, chunk, item_cap, true,
             )),
@@ -1610,7 +1610,7 @@ fn fold_one(
         let room = ctx
             .budget
             .input_budget
-            .saturating_sub(estimate::text_tokens(folding::FOLD_PROMPT))
+            .saturating_sub(estimate::text_tokens(&folding::prompt(cap)))
             * 3
             / 4;
         folding::chunks(items, current, ids, ITEM_CAP, room)
@@ -2638,7 +2638,8 @@ mod tests {
         // branch's original items only.
         let sent = provider.sent.lock().unwrap();
         assert_eq!(sent.len(), 2);
-        assert_eq!(sent[1][0].content, folding::FOLD_PROMPT);
+        assert!(sent[1][0].content.starts_with(folding::FOLD_PROMPT));
+        assert!(sent[1][0].content.contains("must stay under"));
         assert!(sent[1][1].content.contains("fn parse()"));
         assert!(
             !sent[1][1].content.contains("cargo test"),
@@ -2770,7 +2771,7 @@ mod tests {
             let raw =
                 estimate::request_tokens(request.iter().map(|m| estimate::item_tokens(&m.content)));
             assert!(raw <= budget.input_budget, "every chunk request fits");
-            assert_eq!(request[0].content, folding::FOLD_PROMPT);
+            assert!(request[0].content.starts_with(folding::FOLD_PROMPT));
         }
         // Every read's original went to some chunk.
         let all: String = sent[1..].iter().map(|r| r[1].content.clone()).collect();
@@ -3106,10 +3107,9 @@ mod tests {
         assert!(outcome.compaction.is_none(), "folding was enough");
         assert!(outcome.folds[0].first_pass_valid);
         assert_eq!(outcome.folds.iter().filter(|f| f.committed).count(), 1);
-        assert_eq!(
-            provider.sent.lock().unwrap()[0][0].content,
-            folding::FOLD_PROMPT
-        );
+        assert!(provider.sent.lock().unwrap()[0][0]
+            .content
+            .starts_with(folding::FOLD_PROMPT));
         assert_hashes_kept(&ledger, &conv);
     }
 

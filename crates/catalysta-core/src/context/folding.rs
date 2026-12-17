@@ -120,6 +120,17 @@ else, with exactly these keys:\n\
 Keep every entry short. Keep names, values, and decisions exactly as written. Do not invent \
 anything that is not in the history.";
 
+/// The fold summarizer's system prompt for a summary capped at `cap_tokens`:
+/// [`FOLD_PROMPT`] plus the limit, which validation enforces (the Arm C
+/// smoke's summaries ran over a cap they were never told, S7-08).
+pub fn prompt(cap_tokens: u32) -> String {
+    format!(
+        "{FOLD_PROMPT}\nThe whole summary must stay under {cap_tokens} tokens (about {} words): \
+         keep entries brief, and leave out the least important ones first.",
+        cap_tokens * 3 / 4
+    )
+}
+
 /// The keys a branch summary must have.
 const FOLD_KEYS: &[&str] = &[
     "goal",
@@ -749,6 +760,13 @@ mod tests {
         let fitted = fit(d, 60);
         assert!(estimate::text_tokens(&render(&fitted, "", "", "", 0)) <= 60);
         assert_eq!(fitted.goal, "g");
+    }
+
+    #[test]
+    fn the_prompt_states_the_cap() {
+        let p = prompt(200);
+        assert!(p.starts_with(FOLD_PROMPT));
+        assert!(p.contains("under 200 tokens (about 150 words)"));
     }
 
     #[test]
