@@ -125,7 +125,18 @@ Work in this order; each task builds and passes its tests before the next starts
 - **Fold prompt fix confirmed** on C's one fold (first pass valid); C took a different path from S7-08's run and never needed compaction (K-037 noise).
 - **New cost found in A:** absorption worked (one summary shown), but from step 30 A compacted on nearly every step and the model rewrote the carried digest each time at its 3.3k-token cap: 75.6k summarizer completion tokens in 44 steps (about 4,400 per compaction against about 1,100 in Sprint 6's smoke), roughly half the wall clock. D-065 was revised (`d8f6a60`): the model summarizes only the new items and the absorbed summaries are merged in mechanically.
 
-**Re-smoke 2** (`run-smoke-ac.ps1 -Tag -2`, `bin-smoke-ac-2` = `d8f6a60`): results below once it ends.
+**Re-smoke 2** (`run-smoke-ac.ps1 -Tag -2`, `bin-smoke-ac-2` = `d8f6a60`, D-065 as revised), into `Catalysta-pilot\out-smoke-ac-2`:
+
+| Arm | Stop | Score | Steps | Wall clock | Compactions (first-pass valid) | Summarizer completion tokens per compaction | Folds committed / tried (first-pass valid) | p95 U | Re-reads |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| A | step cap (80) | 0/30 | 80 | 33 min | 26 (26) | about 1,190 | — | 0.82 | 62 |
+| C | step cap (80) | 1/30 | 80 | 34 min | 26 (23; 1 fallback) | about 1,000 | 1 / 3 (3) | 0.87 | 55 |
+
+- **The revision works:** summarizer cost per compaction is back to Sprint 6's level (about 1,100), and A reached 80 steps in 33 min instead of 44 steps in 45 min. One summary is shown at a time; it settles at its cap (about 3.4k tokens, 15% of the budget), with the oldest commands and reads trimmed first.
+- **Safety held:** 0 overflows, 0 truncation warnings, 0 defect events, 0 unrecoverable items, no hidden-material flags.
+- **Fold summaries:** 3 of 3 valid on the first reply; 2 folds were not worthwhile and were skipped (recorded, not retried).
+- **Steady state at 32k:** in this ledgerly path both arms compacted about every third step after step 30, with steps of about 5k tokens against a 22k budget, and re-read elided files often (55-62 re-reads, no recalls). This is the frozen compaction trigger (85%, 4 kept steps) meeting large W2 steps; it is what the scored runs measure, not a defect. Scores at 80 steps say nothing (Arm R needs 150+).
+- Decision: build the scored runner from this code (the freeze amendment, D-067).
 
 ## Agent soak results (S7-05, 2026-12-17)
 
