@@ -92,7 +92,7 @@ Work in this order; each task builds and passes its tests before the next starts
 | S7-10 | Scored nights: 48 runs (A, B, C, D × 12 blocks), whole blocks per night, with the PO's go-ahead | PB-044 | Every run record present; M2 at 0 in every arm, or the defect fixed and the affected runs re-run (AC-EX-1) | Ready, waiting for the PO's go-ahead and D-067's confirmation: Arm R's 12 records placed in `out-scored`, runner frozen in `bin-scored-2`, `run-scored-night.ps1` dry-run on the mock |
 | S7-11 | Probe pass over all 60 runs; summary; `docs/experiments/exp-1-results.md`; decision rule applied; Decisions Log entry for the PO to confirm | PB-044, PB-072 | The results file meets §6.10's evidence rule; the gate decision recorded and confirmed by the PO | In progress 2026-12-17: `catalysta-exp analyze --out DIR` (`src/analyze.rs`) applies `AC-EX-1` to `AC-EX-7` as the freeze's run counts and the decision rule, writing `analysis.json` and `analysis.md` (tables for the results file); it reports INCOMPLETE until every arm has every run. Definitions it fixes are listed in its output (baseline the better of A and D, an unrecoverable state is a guard refusal or failure, solved blocks for `AC-EX-7`). Tested on synthetic designs for each outcome (GO-FULL, GO-TRUNCATION-FIRST, ITERATE, DEFECT, incomplete) and on Arm R's 12 placed records (W1 6 of 8, W2 95 of 102, matching the freeze). It runs after the nights, so it is not part of the frozen runner. Waiting for the scored nights |
 | S7-12 | (If S7-Q9) PB-053: collapsible tool calls and results in chat, sanitized markdown, no remote resources, Unicode tricks flagged | PB-053 | Frontend tests per rendering rule; the injection corpus's rendering cases | Done 2026-12-17: tool calls and results attached to the reply that made them when a conversation is resumed (`messagesFromItems`), shown as collapsed rows (name, target, done/failed/no result) that open to the arguments and result (`chat/ToolCalls.tsx`); hidden Unicode (invisible, bidi overrides, tag characters) shown as `⟦U+XXXX⟧` with a notice, in replies, tool arguments, results, and link destinations (`chat/unicode.ts`); links show their destination and open only after a click and a confirm, through a new `open_link` command that accepts `http`, `https`, and `mailto` only and refuses hidden or control characters (`src-tauri/src/links.rs`); `file:` and `javascript:` links are never clickable (react-markdown strips them). The live chat still offers no tools (PB-016), so tool rows appear in resumed conversations that hold tool items. Tests: 7 new frontend tests and a Rust test of the link rules; frontend typecheck, lint, format, 55 tests, and build green; checked by eye on the mock backend (tool rows, expanded result, hidden-character notice, link confirm). There is no injection corpus yet (`PI-10`, PB-016); the cases above stand in |
-| S7-13 | Docs: `PROJECT_CONTEXT.md`, `DECISIONS.md`, `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md`, `MASTER-SPEC.md` (if the gate changes scope), this plan and its Sprint Review | All | Docs match the code and the decision | In progress 2026-12-17: `PROJECT_CONTEXT.md` (Sprint 7 layout and resume point), `DECISIONS.md` (D-063 to D-067), `KNOWN_ISSUES.md` (K-038, K-039), `DYNAMIC-SCRUM.md` (statuses, change log), `MASTER-SPEC.md` (`AC-EX-4` note) and this plan match the code; the results, the gate decision, and the Sprint Review follow the nights |
+| S7-13 | Docs: `PROJECT_CONTEXT.md`, `DECISIONS.md`, `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md`, `MASTER-SPEC.md` (if the gate changes scope), this plan and its Sprint Review | All | Docs match the code and the decision | In progress 2026-12-17: `PROJECT_CONTEXT.md` (Sprint 7 layout and resume point), `DECISIONS.md` (D-063 to D-067), `KNOWN_ISSUES.md` (K-038, K-039), `DYNAMIC-SCRUM.md` (statuses, change log), `MASTER-SPEC.md` (`AC-EX-4` note) and this plan match the code; the Sprint Review is drafted below; the results, the gate decision, and the review's outcome follow the nights |
 
 ## Arm C smoke results (S7-08, 2026-12-16)
 
@@ -204,3 +204,33 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 | R-047 | An AC-EX-1 defect forces re-runs after some nights | Fix, re-run only the affected runs (§6.10), using the reserve night; report to the PO if it recurs |
 | R-048 | Run-to-run noise (K-037) hides real differences between arms | Accepted by the design (only large effects count, Wilson intervals reported); paired blocks; noted in the results |
 | R-049 | Offline probes at a rebuilt view differ from what the model would have answered mid-run | The view is rebuilt from the same ledger and operations, so the request is the same one the run would have sent with the probe added; recorded as the method in the freeze amendment |
+
+## Sprint Review (draft, 2026-12-17; completed after the scored nights)
+
+**State:** on `sprint/sprint-7`, 27 commits ahead of `main`, nothing pushed. Everything up to the scored runs is built and verified; the EXP-1 results, the gate decision, and this review's outcome wait for the scored nights, which need the PO's go-ahead.
+
+**Increment so far:** PB-021 (8, folding), PB-071 (3, Arm C), PB-072 (3, retention probes), PB-053 (5, safe chat rendering): 19 of the sprint's 24 points, all in review. PB-044 (5, scored runs, analysis, gate decision) is in progress: the freeze is amended (D-067, proposed), the runner frozen, Arm R's records placed, and `catalysta-exp analyze` ready.
+
+**Sprint Goal:** folding works on the one pipeline (met); Arm C runs (met: mock and three live smokes); retention probes measure M7 (met: live check on Arm R's 12 runs); the scored runs finish and the gate decision is recorded (**open**).
+
+**Acceptance criteria**
+
+| # | Criterion | Finding |
+|---|---|---|
+| 1 | Branches by segmentation, validated folds or fallback, every folded item restorable, hashes unchanged | Met (S7-01 to S7-04 tests; live smokes: 0 unrecoverable items) |
+| 2 | No request over budget with folding on (AC-CX-1, AC-EX-1) | Met in the agent soak and every smoke; AC-EX-1 itself waits for the scored runs |
+| 3 | R, A, B, C, D end to end on the mock; A, B, D as on the frozen commit | Met; B and D byte-identical to `fcd5863`, A differs by the D-065 prompt sentence only |
+| 4 | Probes offline without touching runs; M6 and M7 reported | Met |
+| 5 | Freeze amendment before the first scored run; all 60 runs recorded | Amendment written (D-067, proposed); runs open |
+| 6 | Results file, decision rule, PO's confirmation | Open (tooling ready) |
+| 7 | fmt, clippy, Rust tests, frontend gates; Sprint 1-6 behavior intact | Met (2026-12-17) |
+
+**Found and fixed this sprint:** fold summaries over an unstated cap; compaction thrash from summaries kept forever (D-065), then the model rewriting the carried digest on every compaction (D-065 revised); the mock replaying old script steps after a fold; probes reading the block seed under the wrong name; probe scoring that missed word forms; a load-sensitive process-tree test (K-038).
+
+**Open for the PO:** confirm D-067 and give the go-ahead for night 1; choose how to treat `AC-EX-4` (every needle is in the pinned prompt, so it cannot tell the arms apart; freeze §11); K-039 (AC-CX-2 and AC-CX-8 not met at 8k) after the gate; K-033.
+
+**Retrospective (so far)**
+
+- *Went well:* live smokes and the live probe check found five defects the mock could not, each before any scored run; the A/B/D equivalence test made shared-machinery changes safe to judge.
+- *Did not go well:* two of D-065's three versions reached the server before their cost showed; my first count of decision needles was wrong (checked one file, generalized), caught before it was committed.
+- *Try next:* check every claim about frozen data against all files before proposing; estimate model-side cost (tokens generated per step) of any summarizer change before a smoke.
