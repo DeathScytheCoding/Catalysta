@@ -1,6 +1,6 @@
 # EXP-1 subject freeze (S6-14)
 
-**Status: frozen on 2026-12-15 (D-061, approved by the PO with S6-Q16 to S6-Q18 as recommended).** `plan.json` matches this document (hash below). Changing anything from here needs a Decisions Log entry; after the first scored run, only an entry marked post-hoc (spec §6.10, Evidence rule). No run is started without the PO's go-ahead.
+**Status: frozen on 2026-12-15 (D-061, approved by the PO with S6-Q16 to S6-Q18 as recommended); amended before any scored run on 2026-12-17 (D-067, §11).** `plan.json` matches this document (hash below). Changing anything from here needs a Decisions Log entry; after the first scored run, only an entry marked post-hoc (spec §6.10, Evidence rule). No run is started without the PO's go-ahead.
 
 Basis: the Arm R re-pilot and the A/B/D smoke on the final settings (`plans/sprint-6.md`, "Re-pilot 3 results"), decisions D-045 to D-060.
 
@@ -22,7 +22,7 @@ Basis: the Arm R re-pilot and the A/B/D smoke on the final settings (`plans/spri
 | R | 131,072 | 110,592 | none (ledger, guard, caps only) |
 | A | 32,768 | 22,118 | compaction only |
 | B | 32,768 | 22,118 | Tier-1 truncation, pressure ladder, compaction, `context_release`/`context_recall` |
-| C | 32,768 | 22,118 | B plus folding (**built in Sprint 7, PB-021**; the scored runs wait for it). `plan.json` lists R, A, B, D until C exists; adding C changes neither the block seeds nor the block order, only the order of arms within a block |
+| C | 32,768 | 22,118 | B plus harness segmentation and eager folding with the ladder's fold actions (PB-021, D-064(5); settings in §11). `plan.json` lists R, A, B, C, D since D-067 |
 | D | 32,768 | 22,118 | sliding window (drop at 85%, down to 70%), experiment-only |
 
 ## 3. Subjects
@@ -131,3 +131,34 @@ Arm R is reused. A, B, C, D: 32 W1 and 16 W2 runs. From the smoke, 32k runs take
 | `Catalysta-exp1-hidden/exp-1/w2/a1-ledgerly/needles.json` | `10d1f997e942e590098936cd17b0241062ba213dae0a7c6aab58bc39f20de784` |
 | `Catalysta-exp1-hidden/exp-1/w2/a2-mdsite/suite/check.py` | `46a308eab14d56e2ad4a5a6d5fc8002576b7cbe7399fc49193187e5519efe8e3` |
 | `Catalysta-exp1-hidden/exp-1/w2/a2-mdsite/needles.json` | `08cb1a25d0e3f53c6976dc21293893605b9550c013cca1628a5551d4b60b2b2f` |
+
+## 11. Amendment (D-067, 2026-12-17, before any scored run)
+
+Folding did not exist when the subjects were frozen. This amendment adds what Arm C and the analysis need and records every change made since; no threshold is lowered (D-066 changes how one part of `AC-EX-4` is measured).
+
+**Arm C's settings** (D-064(3)): segmentation H1 exploration (3 or more read-only steps), H2 fix cycle, H3 repeated error (abandoned after 6 quiet steps), H4 superseded writes; branches nest at most 3 deep; eager folding with `min_fold_savings` 800 (400 at ladder level 1 and up), summary at most 25% of the branch's original and 15% of the input budget, no fold in the last 3 steps; ladder level 2 closes stale open branches. The fold summarizer reads the branch's original items (chunked if too large), its prompt states the size cap, one retry, then the deterministic digest.
+
+**Changes to the shared machinery since the freeze** (they apply to every arm that compacts):
+- D-065: compaction absorbs every shown summary; the model summarizes only the newly replaced items and the absorbed summaries are merged in mechanically. The compaction prompt states its size cap.
+- Each step's usage report records how many items and operations its request was built from (never sent to the model).
+- `tests/arm_equivalence.rs`: on a fixed session, Arms B and D send byte-identical requests to the frozen runner's commit `fcd5863`; Arm A differs only in its compaction request's system prompt (the size-cap sentence).
+
+**Runner:** all four new arms (A, B, C, D) run from one runner frozen in `Catalysta-pilot\bin-scored-2`: release build of `932c170` (D-064(8); executable SHA-256 `43b61904fc305452b68a600568140bb6601faea89be0e0de68b7bd7fb0edf579`), replacing `bin-scored` (`fcd5863`), which cannot run Arm C. Arm R's reused runs (§6) were made by `559176f` and `fcd5863`; Arm R has no context machinery, so none of the changes above touch it.
+
+**Plan:** `plan.json` lists arms R, A, B, C, D. Block order and block seeds are unchanged (checked); run indices change, so Arm R's 12 reused records are placed under the new names by `place-arm-r.ps1` (matched by subject and repeat), and the runner's resume skips them.
+
+**Nights:** `run-scored-night.ps1` runs whole blocks for about 9 hours (`--max-hours 9`, expecting 22 min per W1 and 75 min per W2 run) into `Catalysta-pilot\out-scored`, resuming each night; it refuses to start unless the 12 Arm R records are placed, the copy root is empty, and the server answers. Its background path was dry-run on the mock (two runs, exit 0), and the probe pass ran on those two runs (exit 0). Arm R's 12 records were placed in `out-scored` on 2026-12-17. No night starts without the PO's go-ahead.
+
+**Retention probes (M7, S7-07, D-064(7)):** after the nights, `catalysta-exp probe --plan plan.json --out out-scored` probes every run offline from its ledger, at the middle step (reported) and at the end (used by `AC-EX-4`), with all 10 needles in one numbered message, the run's tools, settings, and block seed; answers are scored by containment (whole words for letter-and-digit answers). Reused Arm R runs are rebuilt by time; all 1,518 steps of `out-3` reproduce their recorded estimates exactly. About 120 probe requests.
+
+**`AC-EX-4`** (D-066): 56 `user_constraint` probes of C all correct; ≥ 22 of C's 24 `decision` probes correct; C within 6 of 120 probes of the baseline. (§7.)
+
+**Cost:** unchanged in shape (§8): 48 runs, about 32-39 h. Fold summarizer requests add to C's time (in the smokes, 3,261 completion tokens over 80 steps); compaction now asks the model only about new items.
+
+### Files changed by the amendment (SHA-256)
+
+| File | SHA-256 |
+|---|---|
+| `experiments/exp-1/plan.json` | `ac9db261baf65a1f9af61d2763999658679afcf63d4932c525283b674f0f7bf6` |
+| `experiments/exp-1/system.md` | unchanged (§10) |
+

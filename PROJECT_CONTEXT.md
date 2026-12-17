@@ -46,6 +46,26 @@ Done**: merged to `main` through PR 8 on 2026-12-16. Plan and Sprint Review: [`p
 feature or fix on its own branch, squash-merged into `sprint/sprint-7` (one commit per task); nothing is pushed until
 the PO approves after review. Sprint 8 needs explicit authorization.
 
+### Sprint 7 at a glance (where things live)
+
+- `crates/catalysta-core/src/context/`: `branch.rs` (branches computed from `branch_open`/`branch_close`/`fold`
+  operations; `ContextOperation.branch_id`, migration 9), `segmentation.rs` (harness heuristics H1 exploration, H2 fix
+  cycle, H3 repeated error, H4 superseded writes, over a step's work: its assistant items plus its calls' results;
+  `close_stale` for ladder level 2), `folding.rs` (candidates, the fold prompt with its cap, `CX-4c` validation,
+  fallback, chunking and merge). The pipeline folds after the step-end batch (`fold_branches`) and in `relieve` at
+  levels 1-2 before compaction. Compaction absorbs every shown summary and merges its fields in without the model
+  (D-065, `compaction::parse`, `absorb`, `expand`). Each step's usage report records `sent_items` and
+  `sent_operations`. `ContextPolicy.segmentation`/`folding` are off in `product()` until the gate (D-064(6)).
+- `crates/catalysta-exp/`: Arm C (`plan::arm("C")` = B + segmentation + folding), M6 and M7 in the metrics, `probe.rs`
+  and `catalysta-exp probe` (offline retention probes from each run's ledger, `probes/NAME.json`).
+  `tests/arm_equivalence.rs` holds request fingerprints of Arms A, B, D from `fcd5863` (A re-recorded for D-065).
+- `crates/catalysta-mock/`: continues a script after folds (reads the step from its tool-call ids) and answers
+  summarizer requests with a valid digest.
+- `apps/desktop/`: tool calls shown in resumed chats (`chat/ToolCalls.tsx`), hidden Unicode flagged (`chat/unicode.ts`),
+  links opened only after a confirm through `open_link` (`src-tauri/src/links.rs`).
+- Tests: `tests/agent_soak.rs` (agent soak with folding; full matrix with `--ignored`), `tests/probe.rs`.
+- `experiments/exp-1/`: `smoke-c.json`, `smoke-ac.json` and their launchers, `place-arm-r.ps1`, `run-scored-night.ps1`.
+
 ### Sprint 6 at a glance (where things live)
 
 - `crates/catalysta-core/src/context/`: everything goes through one pipeline (`pipeline.rs`: `run_step`, shared
