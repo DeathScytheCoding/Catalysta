@@ -7,6 +7,7 @@
 //!                         [--shell powershell|cmd|sh] [--max-hours H]
 //!                         [--expect-w1-mins M] [--expect-w2-mins M]
 //! catalysta-exp probe     --plan PLAN --out DIR [--dry-run] [--mock PATH] [--only NAME]
+//! catalysta-exp analyze   --out DIR
 //! catalysta-exp summarize --out DIR
 //! catalysta-exp progress  --out DIR
 //! catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]
@@ -28,6 +29,7 @@ const USAGE: &str = "usage:
                           [--keep-copies] [--copies DIR] [--mock PATH] [--shell powershell|cmd|sh]
                           [--max-hours H] [--expect-w1-mins M] [--expect-w2-mins M]
   catalysta-exp probe     --plan PLAN --out DIR [--dry-run] [--mock PATH] [--only NAME]
+  catalysta-exp analyze   --out DIR
   catalysta-exp summarize --out DIR
   catalysta-exp progress  --out DIR
   catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]";
@@ -120,6 +122,20 @@ fn main() -> Result<()> {
             for run in schedule(&plan) {
                 println!("{}", serde_json::to_string(&run)?);
             }
+        }
+        "analyze" => {
+            // AC-EX-1..7 as run counts and the decision rule (§6.10), from
+            // runs/ and probes/; writes analysis.json and analysis.md.
+            let out = args.out.context("--out is required")?;
+            let runs = catalysta_exp::analyze::read_runs(&out)?;
+            let analysis = catalysta_exp::analyze::analyze(&runs);
+            std::fs::write(
+                out.join("analysis.json"),
+                serde_json::to_string_pretty(&analysis)?,
+            )?;
+            let md = catalysta_exp::analyze::markdown(&analysis);
+            std::fs::write(out.join("analysis.md"), &md)?;
+            println!("{md}");
         }
         "probe" => {
             // Retention probes (M7) for every finished run without a probe
