@@ -75,7 +75,7 @@ Re-pilot 3 ran Arm R on exactly these blocks, seeds, settings, caps, and prompts
 
 ## 7. Thresholds as run counts (2 repeats)
 
-Per arm: W1 has 8 runs (success counts out of 8); W2 has 4 runs and 102 requirement checks (2 × 30 + 2 × 21); retention has 120 needle probes (12 runs × 10).
+Per arm: W1 has 8 runs (success counts out of 8); W2 has 4 runs and 102 requirement checks (2 × 30 + 2 × 21); retention has 120 needle probes (12 runs × 10): 56 `user_constraint`, 24 `decision`, and 40 `incidental`. Retention thresholds apply to the end-of-run probe; the mid-run probe is reported (S7-Q7).
 
 | Criterion | As written | Run-count equivalent |
 |---|---|---|
@@ -83,6 +83,8 @@ Per arm: W1 has 8 runs (success counts out of 8); W2 has 4 runs and 102 requirem
 | `AC-EX-2` | C − baseline ≥ +15 pp | W1: ≥ 2 more successes of 8 (1.2 rounded up); W2: ≥ 16 more requirements of 102 (15.3) |
 | `AC-EX-3` | ≥ 90% of early requirements | of 16 early checks (4 runs × 4): ≥ 15 |
 | `AC-EX-3` | ≤ 1 unrecoverable or stalled C run per app | ≤ 1 of 2 per app |
+| `AC-EX-4` | User-requirement needles 100% recalled | all 56 of C's `user_constraint` probes (28 needles × 2 repeats) answered correctly |
+| `AC-EX-4` | Decision needles in folded branches ≥ 90% | measured on C's `decision` probes instead (D-066): ≥ 22 of 24 (12 needles × 2 repeats) |
 | `AC-EX-4` | C within 5 pp of baseline on retention | within 6 of 120 probes |
 | `AC-EX-5` | C − B ≥ +10% of requirements (W2) or ≥ +5 pp (W1) | W2: ≥ 11 of 102; W1: ≥ 1 of 8 |
 | `AC-EX-6` | ≥ 80% first-pass summary validation | unchanged (a rate over all summaries) |
@@ -99,6 +101,7 @@ Arm R is reused. A, B, C, D: 32 W1 and 16 W2 runs. From the smoke, 32k runs take
 - **S6-Q16:** W1 keeps t1, t2, t3, t6.
 - **S6-Q17:** the W2 total-token cap is 40 M, so the wall clock binds for every arm; Arm R's mdsite r1 is repeated under it.
 - **S6-Q18:** the W2 wall clock stays at 75 min; cap hits are reported under M13.
+- **D-066 (2026-12-17, before any scored run):** `AC-EX-4`'s decision part is measured on Arm C's `decision` probes: ≥ 22 of 24 answered correctly at the end of the run.
 
 ## 10. Frozen files (SHA-256)
 
