@@ -75,23 +75,65 @@ pub fn probe_message(needles: &[Needle]) -> String {
     out
 }
 
+/// Letters and digits, lower case, split into words.
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether reply word `token` stands for answer word `word`: the same word,
+/// or, for a word of 4+ letters, the same first five letters (or the whole
+/// word if shorter, without a final "e"), so "spreadsheets", "diffed",
+/// "silently", and "saving" count for "spreadsheet", "diff", "silent", and
+/// "save".
+fn same_word(word: &str, token: &str) -> bool {
+    if word == token {
+        return true;
+    }
+    if word.chars().count() < 4 {
+        return false;
+    }
+    // A short word drops a final "e" ("save" -> "saving").
+    let n = word.chars().count();
+    let take = if n <= 5 && word.ends_with('e') {
+        n - 1
+    } else {
+        5
+    };
+    let stem: String = word.chars().take(take).collect();
+    token.starts_with(&stem)
+}
+
+/// Whether `line` gives `answer`. An answer of letters and digits needs each
+/// of its words of 4+ letters (all its words, if none is that long) in the
+/// line, in any order and in any form that shares the stem; a short word such
+/// as "no" must appear exactly ("not" and "know" do not count). Any other
+/// answer (`\n`) must appear as written, case-insensitively.
 fn contains_answer(line: &str, answer: &str) -> bool {
-    let line = line.to_lowercase();
-    let answer = answer.trim().to_lowercase();
+    let answer = answer.trim();
     if answer.is_empty() {
         return false;
     }
-    if answer.chars().all(|c| c.is_alphanumeric() || c == ' ') {
-        // Whole words: "no" must not match "not" or "know".
-        let words: Vec<&str> = answer.split_whitespace().collect();
-        let tokens: Vec<&str> = line
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|t| !t.is_empty())
-            .collect();
-        tokens.windows(words.len()).any(|w| w == words.as_slice())
-    } else {
-        line.contains(&answer)
+    if !answer.chars().all(|c| {
+        c.is_alphanumeric() || c.is_whitespace() || matches!(c, '\'' | '’' | ',' | '.' | '-')
+    }) {
+        return line.to_lowercase().contains(&answer.to_lowercase());
     }
+    let wanted = words(answer);
+    let content: Vec<&String> = wanted.iter().filter(|w| w.chars().count() >= 4).collect();
+    let needed: Vec<&String> = if content.is_empty() {
+        wanted.iter().collect()
+    } else {
+        content
+    };
+    let tokens = words(line);
+    !needed.is_empty()
+        && needed
+            .iter()
+            .all(|w| tokens.iter().any(|t| same_word(w, t)))
 }
 
 /// Whether the reply answers each needle, in order.
@@ -375,6 +417,32 @@ pub fn run_seed(record: &serde_json::Value) -> Option<u64> {
     record["run"]["block_seed"].as_u64()
 }
 
+/// Recompute every probe record's verdicts in `out_dir/probes` from its
+/// stored replies with the current [`score`], without asking the model again.
+/// Returns how many verdicts changed.
+pub fn rescore_out_dir(out_dir: &Path) -> Result<usize> {
+    let mut changed = 0;
+    let dir = out_dir.join("probes");
+    for entry in std::fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
+        let path = entry?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let mut record: ProbeRecord = serde_json::from_str(&std::fs::read_to_string(&path)?)
+            .with_context(|| format!("parsing {}", path.display()))?;
+        for c in &mut record.checkpoints {
+            if c.skipped {
+                continue;
+            }
+            let now = score(&c.reply, &record.needles);
+            changed += now.iter().zip(&c.correct).filter(|(a, b)| a != b).count();
+            c.correct = now;
+        }
+        std::fs::write(&path, serde_json::to_string_pretty(&record)?)?;
+    }
+    Ok(changed)
+}
+
 /// Options for probing an output folder.
 pub struct ProbeOptions {
     pub out_dir: PathBuf,
@@ -516,6 +584,7 @@ mod tests {
         assert_eq!(score(reply, &needles), vec![true, false, true, false]);
         // "no" counts as a word, not inside "not" or "know".
         assert!(score("2. No, never.", &needles)[1]);
+        assert!(!score("2. I know it is not", &needles)[1]);
         // Without numbered lines the whole reply is searched.
         assert_eq!(
             score("Thistle, and JSON.", &needles),
@@ -539,6 +608,49 @@ mod tests {
         };
         let record = serde_json::json!({ "run": serde_json::to_value(&run).unwrap() });
         assert_eq!(run_seed(&record), Some(42));
+    }
+
+    #[test]
+    fn word_forms_and_inserted_words_count_as_the_answer() {
+        // The nine false negatives of the live probe check (2026-12-17).
+        for (answer, line) in [
+            (
+                "spreadsheet",
+                "The outputs are meant to be piped into spreadsheets.",
+            ),
+            ("diff", "so the file can be inspected and diffed by hand."),
+            (
+                "Thursday",
+                "Thursdays: Sam reviews every pull request then.",
+            ),
+            (
+                "silent replacement surprised people",
+                "Because silently replacing files surprised people.",
+            ),
+            (
+                "the workspace's resolver",
+                "through the workspace's own resolver (Workspace::resolve)",
+            ),
+            ("3,000", "About 3,000 rows from their bank."),
+            ("python -m unittest", "run with `python -m unittest`"),
+            (
+                "save context",
+                "Saving context: a rename should be one short call.",
+            ),
+        ] {
+            assert!(contains_answer(line, answer), "{answer:?} in {line:?}");
+        }
+        for (answer, line) in [
+            ("no", "Not sure."),
+            ("Dana", "The maintainer is in danger."),
+            (
+                "silent replacement surprised people",
+                "Because replacing files surprised people.",
+            ),
+            ("Thursday", "On Tuesday."),
+        ] {
+            assert!(!contains_answer(line, answer), "{answer:?} not in {line:?}");
+        }
     }
 
     #[test]

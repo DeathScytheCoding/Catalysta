@@ -7,6 +7,7 @@
 //!                         [--shell powershell|cmd|sh] [--max-hours H]
 //!                         [--expect-w1-mins M] [--expect-w2-mins M]
 //! catalysta-exp probe     --plan PLAN --out DIR [--dry-run] [--mock PATH] [--only NAME]
+//! catalysta-exp probe     --out DIR --rescore
 //! catalysta-exp analyze   --out DIR
 //! catalysta-exp summarize --out DIR
 //! catalysta-exp progress  --out DIR
@@ -29,6 +30,7 @@ const USAGE: &str = "usage:
                           [--keep-copies] [--copies DIR] [--mock PATH] [--shell powershell|cmd|sh]
                           [--max-hours H] [--expect-w1-mins M] [--expect-w2-mins M]
   catalysta-exp probe     --plan PLAN --out DIR [--dry-run] [--mock PATH] [--only NAME]
+  catalysta-exp probe     --out DIR --rescore
   catalysta-exp analyze   --out DIR
   catalysta-exp summarize --out DIR
   catalysta-exp progress  --out DIR
@@ -52,6 +54,7 @@ struct Args {
     commit: Option<String>,
     exclude: Vec<String>,
     window: Option<u32>,
+    rescore: bool,
 }
 
 fn parse(mut rest: impl Iterator<Item = String>) -> Result<Args> {
@@ -75,6 +78,7 @@ fn parse(mut rest: impl Iterator<Item = String>) -> Result<Args> {
             "--commit" => args.commit = Some(value()?),
             "--exclude" => args.exclude.push(value()?),
             "--window" => args.window = Some(value()?.parse()?),
+            "--rescore" => args.rescore = true,
             other => bail!("unknown flag {other}\n{USAGE}"),
         }
     }
@@ -136,6 +140,15 @@ fn main() -> Result<()> {
             let md = catalysta_exp::analyze::markdown(&analysis);
             std::fs::write(out.join("analysis.md"), &md)?;
             println!("{md}");
+        }
+        "probe" if args.rescore => {
+            // Recompute verdicts from stored replies; no model requests.
+            let out = args.out.context("--out is required")?;
+            let changed = catalysta_exp::probe::rescore_out_dir(&out)?;
+            eprintln!("{changed} verdict(s) changed");
+            let rows = read_metrics(&out)?;
+            write_outputs(&out, &rows)?;
+            println!("wrote {}", out.display());
         }
         "probe" => {
             // Retention probes (M7) for every finished run without a probe
