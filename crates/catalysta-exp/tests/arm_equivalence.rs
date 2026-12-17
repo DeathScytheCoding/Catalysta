@@ -25,11 +25,11 @@
 //! (On 2026-12-16 the full requests this tree sends were also byte-identical
 //! to `fcd5863`'s.)
 //!
-//! **Since D-065** compaction absorbs earlier summaries, states its cap, and
-//! asks the summarizer to carry earlier summaries forward, which changes the
-//! compaction prompt. Arm A's golden was re-recorded from the D-065 tree
-//! (`ARM_EQUIVALENCE_LABEL`); against `fcd5863`'s full recording it differs in
-//! one request only, its compaction request's system prompt (request 13).
+//! **Since D-065** compaction absorbs earlier summaries (merged in without the
+//! model) and its prompt states the digest's size cap. Arm A's golden was
+//! re-recorded from the D-065 tree (`ARM_EQUIVALENCE_LABEL`); against
+//! `fcd5863`'s full recording it differs in one request only: its compaction
+//! request's system prompt gains the size-limit sentence (request 13).
 //! B's and D's goldens are still `fcd5863`'s: this session never compacts in
 //! B or D.
 #![cfg(windows)]

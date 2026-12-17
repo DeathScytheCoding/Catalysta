@@ -1337,9 +1337,21 @@ fn compact_now(
     if replaced.is_empty() {
         return Ok(None);
     }
-    // Files changed anywhere in the stretch the digest stands for, including
-    // what absorbed summaries replaced (D-065).
-    let modified = compaction::modified_files(items, &compaction::expand(items, &replaced));
+    // The model summarizes only the newly replaced items; absorbed summaries
+    // are merged in mechanically afterwards (D-065).
+    let fresh: Vec<String> = {
+        let summaries: HashSet<&str> = items
+            .iter()
+            .filter(|i| i.kind == ItemKind::Summary)
+            .map(|i| i.id.as_str())
+            .collect();
+        replaced
+            .iter()
+            .filter(|id| !summaries.contains(id.as_str()))
+            .cloned()
+            .collect()
+    };
+    let modified = compaction::modified_files(items, &fresh);
 
     // The summarizer request is fresh and minimal, and the guard applies to
     // it too (`CX-13`): shrink each item until the transcript fits.
@@ -1347,7 +1359,7 @@ fn compact_now(
     let mut messages = loop {
         let messages = vec![
             Message::system(compaction::prompt(cap)),
-            Message::user(compaction::transcript(items, &current, &replaced, item_cap)),
+            Message::user(compaction::transcript(items, &current, &fresh, item_cap)),
         ];
         if summarizer_estimate(ctx, &messages) <= ctx.budget.input_budget || item_cap <= 100 {
             break messages;
@@ -1375,7 +1387,9 @@ fn compact_now(
         reasoning_budget: thinking_budget(&thinking, ctx.budget),
     };
     let mut digest = None;
-    for attempt in 0..2 {
+    // Only summaries to merge: nothing for the model to summarize.
+    let attempts = if fresh.is_empty() { 0 } else { 2 };
+    for attempt in 0..attempts {
         if summarizer_estimate(ctx, &messages) > ctx.budget.input_budget {
             tracing::warn!(
                 "the summarizer request does not fit the budget; using the fallback digest"
@@ -1430,9 +1444,13 @@ fn compact_now(
             }
         }
     }
-    report.fallback = digest.is_none();
+    report.fallback = digest.is_none() && !fresh.is_empty();
     let digest = compaction::fit(
-        digest.unwrap_or_else(|| compaction::fallback_absorbing(items, &replaced)),
+        compaction::absorb(
+            items,
+            &replaced,
+            digest.unwrap_or_else(|| compaction::fallback(items, &fresh)),
+        ),
         cap,
     );
     let handles = format!(
@@ -3119,6 +3137,107 @@ mod tests {
         assert!(provider.sent.lock().unwrap()[0][0]
             .content
             .starts_with(folding::FOLD_PROMPT));
+        assert_hashes_kept(&ledger, &conv);
+    }
+
+    #[test]
+    fn a_compaction_absorbs_an_earlier_summary_without_sending_it_to_the_model() {
+        // D-065: the earlier summary is replaced and merged in mechanically;
+        // the summarizer sees only the newly replaced items.
+        let window = compaction_window();
+        let ledger = MemoryLedgerStore::default();
+        let conv = long_history(&ledger);
+        let items = ledger.items(&conv).unwrap();
+        let step1: Vec<String> = items
+            .iter()
+            .filter(|i| {
+                i.run_id == "r1" && i.kind != ItemKind::System && i.kind != ItemKind::UserMessage
+            })
+            .map(|i| i.id.clone())
+            .collect();
+        let earlier = compaction::Digest {
+            task: "refactor the parser".into(),
+            decisions: vec!["keep the lexer separate, because tests mock it".into()],
+            files_read: vec!["src/f1.rs".into()],
+            ..Default::default()
+        };
+        let mut summary = NewItem::new(
+            &conv,
+            "r1",
+            1,
+            ItemKind::Summary,
+            compaction::render(&earlier, "ctx_a", step1.len()),
+        );
+        summary.refs = step1.clone();
+        ledger
+            .append_compaction(
+                summary,
+                super::super::NewOperation::new(
+                    OperationKind::Compact,
+                    step1,
+                    "earlier",
+                    compaction::DECIDER,
+                ),
+            )
+            .unwrap();
+        let provider = Sequence::new(vec![Ok(&valid_digest()), Ok("done")]);
+        let queue = RequestQueue::default();
+        let mut profile = profile(Some(window));
+        profile.model.uncalibrated_margin_percent = 0;
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        let settings = CompactionSettings::default();
+        let outcome = run_step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c8".into(),
+                tool: "read_file".into(),
+                text: "ok".into(),
+            }]),
+            StepOptions {
+                compaction: Some(&settings),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |_| {},
+        )
+        .expect("compacted, then sent");
+        assert!(outcome.compaction.is_some());
+        let sent = provider.sent.lock().unwrap();
+        assert!(
+            !sent[0][1].content.contains("keep the lexer separate"),
+            "the model never sees it"
+        );
+        drop(sent);
+        let items = ledger.items(&conv).unwrap();
+        let summaries: Vec<_> = items
+            .iter()
+            .filter(|i| i.kind == ItemKind::Summary)
+            .collect();
+        assert_eq!(summaries.len(), 2);
+        let newest = summaries[1];
+        assert!(
+            newest.refs.contains(&summaries[0].id),
+            "the earlier summary is absorbed"
+        );
+        assert!(newest
+            .content
+            .contains("keep the lexer separate, because tests mock it"));
+        assert!(newest.content.contains("src/new.rs"));
+        let ops = ledger.operations(&conv).unwrap();
+        let shown = view::compute(&items, &ops)
+            .iter()
+            .filter(|v| v.item.kind == ItemKind::Summary && v.state == view::ItemState::Live)
+            .count();
+        assert_eq!(shown, 1);
         assert_hashes_kept(&ledger, &conv);
     }
 
