@@ -57,7 +57,9 @@ the PO approves after review. Sprint 8 needs explicit authorization.
   (D-065, `compaction::parse`, `absorb`, `expand`). Each step's usage report records `sent_items` and
   `sent_operations`. `ContextPolicy.segmentation`/`folding` are off in `product()` until the gate (D-064(6)).
 - `crates/catalysta-exp/`: Arm C (`plan::arm("C")` = B + segmentation + folding), M6 and M7 in the metrics, `probe.rs`
-  and `catalysta-exp probe` (offline retention probes from each run's ledger, `probes/NAME.json`).
+  and `catalysta-exp probe` (offline retention probes from each run's ledger, `probes/NAME.json`), `analyze.rs` and
+  `catalysta-exp analyze` (`AC-EX-1` to `AC-EX-7` as run counts and the decision rule; INCOMPLETE until every arm has
+  every run).
   `tests/arm_equivalence.rs` holds request fingerprints of Arms A, B, D from `fcd5863` (A re-recorded for D-065).
 - `crates/catalysta-mock/`: continues a script after folds (reads the step from its tool-call ids) and answers
   summarizer requests with a valid digest.
@@ -339,11 +341,17 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 7 is authorized (D-063) and its plan approved (D-064).** Task statuses are in
-[`plans/sprint-7.md`](plans/sprint-7.md); continue with the first task not Done, on its own `feat/` branch.
-The scored runs wait for folding, Arm C, the probes, the Arm C smoke, and the freeze amendment (S7-01 to S7-09).
+**Sprint 7 is built up to the scored runs** (S7-01 to S7-09, S7-12 done; task statuses in
+[`plans/sprint-7.md`](plans/sprint-7.md)). Nothing is pushed. The freeze is amended for Arm C (D-067, proposed);
+the scored runner is frozen in `Catalysta-pilot\bin-scored-2` (`932c170`) and Arm R's 12 reused records are placed
+in `Catalysta-pilot\out-scored`. Next, only with the PO's go-ahead: one scored night per evening with
+`experiments/exp-1/run-scored-night.ps1` (resumes each night, about 4-5 nights). After the last night:
+`catalysta-exp probe --plan experiments/exp-1/plan.json --out <out-scored>`, then `catalysta-exp analyze --out
+<out-scored>`, then `docs/experiments/exp-1-results.md` from `analysis.md`, the gate decision for the PO to confirm,
+and the Sprint Review.
 
-**Open for the PO:** whether the spec should bound total pinned user content (K-033).
+**Open for the PO:** confirming D-067 and the go-ahead for night 1; whether the spec should bound total pinned user
+content (K-033); K-039 (AC-CX-2 and AC-CX-8 at 8k) after the gate.
 
 **EXP-1 endpoint (from the PO):** `http://127.0.0.1:8080` (PolyStrata), model `qwen4-35b-a3b-ud-q3_k_xl` at reasoning
 `high` (D-047; was Tiel Coder), 131,072-token context, one slot, no API key (set in `experiments/exp-1/plan.json`).

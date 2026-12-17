@@ -584,6 +584,7 @@ The agent maintaining this document MUST:
 | 2026-12-16 | **Sprint 6 Done; Sprint 7 authorized by the PO (D-063).** Sprint 6 merged to `main` via PR 8; its PBIs marked Done. Cut `sprint/sprint-7` from `main` at `493ceea`; drafted [`plans/sprint-7.md`](../plans/sprint-7.md) with plan decisions S7-Q1–Q10 for the PO. Backlog estimates and new PBIs (PB-070, PB-071, PB-072) wait for the PO's answers | PO authorization |
 | 2026-12-16 | **Sprint 7 plan approved (D-064).** The PO approved S7-Q1–Q10 as recommended. PB-021 13 → 8; new PB-070 (3, gated), PB-071 (3), PB-072 (3); PB-053 (5) pulled forward from Sprint 9; Sprint 7 24 points; total 292 → 296 | PO approval |
 | 2026-12-17 | **Sprint 7 built up to the scored runs.** Branch operations, segmentation, folding, the ladder's fold actions (PB-021), Arm C and M6 with the A/B/D equivalence check (PB-071), offline retention probes (PB-072), the agent soak, and safe chat rendering (PB-053) are in review. Smokes found two defects (fold summaries over an unstated cap; compaction thrash from summaries kept forever), fixed by D-065; AC-EX-4's decision part is measured by probes (D-066); the freeze is amended for Arm C (D-067, proposed). PB-044 waits for the PO's go-ahead for the scored nights | Sprint 7 progress |
+| 2026-12-17 | **EXP-1 analysis tool added** (`catalysta-exp analyze`): `AC-EX-1` to `AC-EX-7` as the freeze's run counts and the decision rule, ready for after the nights. Sprint 7 now waits only on the PO: D-067's confirmation and the go-ahead for the scored nights | Sprint 7 progress |
 
 ---
 
