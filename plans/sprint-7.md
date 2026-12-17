@@ -110,7 +110,7 @@ Work in this order; each task builds and passes its tests before the next starts
 - **Defect 2, compaction thrash from immortal summaries:** from step 57 C compacted on every step (57, 59–66), each time replacing 4 items with a 250–570-token digest. Summaries, from folds and from compactions, are kept verbatim and never compacted again, so they accumulate until the window holds little else and each compaction frees almost nothing. The mechanism is compaction's (PB-022), shared with Arms A and B; folding adds more summaries, so C reached it sooner than B. Arm A's 10 compactions in Sprint 6's smoke may be the same pattern.
 - **Thrash:** 31 re-reads of elided files (B: 7), 0 recalls; the model re-reads rather than recalls.
 
-**Fixes (2026-12-17):** defect 1, the fold prompt now states the summary's cap (`3e4fa46`); defect 2, compaction absorbs every shown summary and carries its content forward (D-065, the PO's option A), with a 30-round test that one summary is ever shown. Arms A and C are re-smoked before the freeze amendment.
+**Fixes (2026-12-17):** defect 1, the fold prompt now states the summary's cap (`3e4fa46`); defect 2, compaction absorbs every shown summary and carries its content forward (D-065, the PO's option A), with a 30-round test that one summary is ever shown. Arms A and C are re-smoked before the freeze amendment: `smoke-ac.json` and `run-smoke-ac.ps1` from `Catalysta-pilot\bin-smoke-ac` (`fc8dff8`), dry-run on the mock (exit 0); waiting for the model server, which was not answering on 2026-12-17.
 
 ## Acceptance summary
 
