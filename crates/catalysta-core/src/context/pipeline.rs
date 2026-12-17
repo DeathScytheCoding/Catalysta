@@ -738,8 +738,13 @@ pub fn run_step_in_slot(
     }
 
     let mut overflow_retried = false;
+    // How many ledger items and operations the sent request was built from
+    // (both prefixes of the ledger's), recorded in the usage report so the
+    // request can be rebuilt exactly afterwards (EXP-1 retention probes).
+    let mut sent_from: (usize, usize);
     let mut response = loop {
         items = deps.ledger.items(conversation_id).map_err(storage)?;
+        sent_from = (items.len(), operations.len());
         let view = view::compute(&items, &operations);
         let messages = view::to_messages(&view::sent_items(&view));
         let thinking = thinking_plan(deps.profile);
@@ -903,6 +908,8 @@ pub fn run_step_in_slot(
             "estimate": estimate,
             "utilization": (pressure::utilization(estimate, budget.input_budget) * 10_000.0).round() / 10_000.0,
             "pressure_level": sent_level.map(Level::number),
+            "sent_items": sent_from.0,
+            "sent_operations": sent_from.1,
         })
         .to_string(),
         Vec::new(),

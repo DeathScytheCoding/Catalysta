@@ -186,7 +186,9 @@ fn a_dry_run_produces_scored_records_and_a_summary() {
     assert_eq!(csv.lines().count(), 5);
     let header = csv.lines().next().unwrap();
     assert!(header.contains(",hidden_material_flags,"));
-    assert!(header.ends_with(",m6_first_pass_valid,m6_compression"));
+    assert!(header.ends_with(
+        ",m6_compression,m7_mid_retention,m7_user_constraint,m7_decision,m7_incidental"
+    ));
     let summary: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
     let groups = summary["groups"].as_array().unwrap();
@@ -366,5 +368,90 @@ fn arm_c_folds_an_exploration_on_the_mock_and_finishes_the_script() {
     assert!(metrics.m6_compression.unwrap() >= 4.0, "{metrics:?}");
     assert_eq!(metrics.m2_server_overflows, 0);
     assert_eq!(metrics.m10_unrecoverable, 0);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_probe_pass_fills_m7_and_writes_nothing_to_the_runs() {
+    // S7-07 evidence: probe the dry run's finished runs on the mock. Past
+    // its script the mock answers "Script finished.", so a needle with that
+    // answer is recalled and one with another is not.
+    assert!(mock_binary().exists(), "run cargo build --workspace first");
+    let root = temp("probe");
+    let plan_path = setup(&root);
+    write(
+        &root.join("exp/w1/needles.json"),
+        &serde_json::json!([
+            {"id": "N01", "kind": "user_constraint", "fact": "f", "probe": "How does it end?", "answer": "Script finished"},
+            {"id": "N02", "kind": "decision", "fact": "f", "probe": "Which store?", "answer": "JSON"}
+        ])
+        .to_string(),
+    );
+    let mut plan_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
+    plan_json["arms"] = serde_json::json!(["R", "C"]);
+    plan_json["repeats"] = serde_json::json!(1);
+    plan_json["subjects"].as_array_mut().unwrap().truncate(1);
+    std::fs::write(&plan_path, plan_json.to_string()).unwrap();
+    let plan = Plan::load(&plan_path).unwrap();
+    let out = root.join("out");
+    let runner = Runner::new(
+        &plan,
+        RunnerOptions {
+            out_dir: out.clone(),
+            copies_root: root.join("copies"),
+            dry_run: true,
+            keep_copies: false,
+            mock_binary: Some(mock_binary()),
+            shell: catalysta_exp::run::experiment_shell(),
+        },
+    )
+    .unwrap();
+    for run in &schedule(&plan) {
+        runner.execute(run).unwrap();
+    }
+    let hash = |dir: &Path| -> Vec<(String, u64)> {
+        let mut v: Vec<(String, u64)> = std::fs::read_dir(dir.join("runs"))
+            .unwrap()
+            .map(|e| e.unwrap())
+            .map(|e| {
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    e.metadata().unwrap().len(),
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let before = hash(&out);
+    let options = catalysta_exp::probe::ProbeOptions {
+        out_dir: out.clone(),
+        dry_run: true,
+        mock_binary: Some(mock_binary()),
+        only: None,
+    };
+    let done = catalysta_exp::probe::probe_out_dir(&plan, &options).unwrap();
+    assert_eq!(done.len(), 2);
+    assert_eq!(
+        hash(&out),
+        before,
+        "probing changes no run record or ledger"
+    );
+    // Resumable: a second pass probes nothing.
+    assert!(catalysta_exp::probe::probe_out_dir(&plan, &options)
+        .unwrap()
+        .is_empty());
+    let rows = read_metrics(&out).unwrap();
+    for row in &rows {
+        assert_eq!(row.m7_retention, Some(0.5), "{row:?}");
+        assert_eq!(row.m7_user_constraint, Some((1, 1)));
+        assert_eq!(row.m7_decision, Some((0, 1)));
+        assert!(row.m7_mid_retention.is_some());
+    }
+    write_outputs(&out, &rows).unwrap();
+    let summary: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(summary["notAvailableYet"], serde_json::json!([]));
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -24,6 +24,7 @@ pub mod mock;
 pub mod night;
 pub mod plan;
 pub mod policy;
+pub mod probe;
 pub mod progress;
 pub mod run;
 pub mod schedule;

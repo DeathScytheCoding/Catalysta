@@ -6,6 +6,7 @@
 //!                         [--max-runs N] [--keep-copies] [--copies DIR] [--mock PATH]
 //!                         [--shell powershell|cmd|sh] [--max-hours H]
 //!                         [--expect-w1-mins M] [--expect-w2-mins M]
+//! catalysta-exp probe     --plan PLAN --out DIR [--dry-run] [--mock PATH] [--only NAME]
 //! catalysta-exp summarize --out DIR
 //! catalysta-exp progress  --out DIR
 //! catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]
@@ -26,6 +27,7 @@ const USAGE: &str = "usage:
   catalysta-exp run       --plan PLAN --out DIR [--dry-run] [--only SUBJECT] [--max-runs N]
                           [--keep-copies] [--copies DIR] [--mock PATH] [--shell powershell|cmd|sh]
                           [--max-hours H] [--expect-w1-mins M] [--expect-w2-mins M]
+  catalysta-exp probe     --plan PLAN --out DIR [--dry-run] [--mock PATH] [--only NAME]
   catalysta-exp summarize --out DIR
   catalysta-exp progress  --out DIR
   catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]";
@@ -118,6 +120,27 @@ fn main() -> Result<()> {
             for run in schedule(&plan) {
                 println!("{}", serde_json::to_string(&run)?);
             }
+        }
+        "probe" => {
+            // Retention probes (M7) for every finished run without a probe
+            // record; resumable. Writes out/probes/NAME.json, then refreshes
+            // metrics.csv and summary.json.
+            let plan = Plan::load(&args.plan.context("--plan is required")?)?;
+            let out = args.out.context("--out is required")?;
+            log_to(&out.join("probe.log"))?;
+            let done = catalysta_exp::probe::probe_out_dir(
+                &plan,
+                &catalysta_exp::probe::ProbeOptions {
+                    out_dir: out.clone(),
+                    dry_run: args.dry_run,
+                    mock_binary: args.mock,
+                    only: args.only,
+                },
+            )?;
+            eprintln!("probed {} run(s)", done.len());
+            let rows = read_metrics(&out)?;
+            write_outputs(&out, &rows)?;
+            println!("wrote {}", out.display());
         }
         "run" => {
             let plan = Plan::load(&args.plan.context("--plan is required")?)?;
