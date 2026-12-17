@@ -112,6 +112,21 @@ Work in this order; each task builds and passes its tests before the next starts
 
 **Fixes (2026-12-17):** defect 1, the fold prompt now states the summary's cap (`3e4fa46`); defect 2, compaction absorbs every shown summary and carries its content forward (D-065, the PO's option A), with a 30-round test that one summary is ever shown. Arms A and C are re-smoked before the freeze amendment: `smoke-ac.json` and `run-smoke-ac.ps1` from `Catalysta-pilot\bin-smoke-ac` (`fc8dff8`), dry-run on the mock (exit 0); waiting for the model server, which was not answering on 2026-12-17.
 
+## Arm A and C re-smokes (2026-12-17)
+
+**Re-smoke 1** (`run-smoke-ac.ps1`, `bin-smoke-ac` = `fc8dff8`, the first D-065 version, in which the model rewrote the carried digest), ledgerly at 32k, 80 steps, 45 min, into `Catalysta-pilot\out-smoke-ac`:
+
+| Arm | Stop | Score | Steps | Compactions | Folds (first-pass valid) | Compression | p95 U | Re-reads | Summarizer completion tokens |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| A | wall clock (45 min) | 0/30 | 44 | 17 | — | — | 0.85 | 31 | 75,588 |
+| C | step cap (80) | **21/30** | 80 | 0 | 1 (1) | 13.5 : 1 | 0.73 | 1 | 3,261 |
+
+- Safety held in both: 0 overflows, 0 defects, 0 unrecoverable items.
+- **Fold prompt fix confirmed** on C's one fold (first pass valid); C took a different path from S7-08's run and never needed compaction (K-037 noise).
+- **New cost found in A:** absorption worked (one summary shown), but from step 30 A compacted on nearly every step and the model rewrote the carried digest each time at its 3.3k-token cap: 75.6k summarizer completion tokens in 44 steps (about 4,400 per compaction against about 1,100 in Sprint 6's smoke), roughly half the wall clock. D-065 was revised (`d8f6a60`): the model summarizes only the new items and the absorbed summaries are merged in mechanically.
+
+**Re-smoke 2** (`run-smoke-ac.ps1 -Tag -2`, `bin-smoke-ac-2` = `d8f6a60`): results below once it ends.
+
 ## Agent soak results (S7-05, 2026-12-17)
 
 `cargo test -p catalysta-core --test agent_soak -- --ignored --nocapture`; thinking off, reply cap 256, mock window enforced.

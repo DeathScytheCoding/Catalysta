@@ -5,15 +5,18 @@
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\experiments\exp-1\run-smoke-ac.ps1
 #
+# -Tag -2 runs the second re-smoke (bin-smoke-ac-2, out-smoke-ac-2), after D-065
+# was revised to merge absorbed summaries without the model.
+#
 # -DryRun runs the same background path against the scripted mock instead
 # (no model server needed) into out-smoke-ac-dry, to check the launcher first.
-param([switch]$DryRun)
+param([switch]$DryRun, [string]$Tag = '')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $pilot = Join-Path (Split-Path -Parent $repo) 'Catalysta-pilot'
-$bin = Join-Path $pilot 'bin-smoke-ac'
+$bin = Join-Path $pilot "bin-smoke-ac$Tag"
 $exe = Join-Path $bin 'catalysta-exp.exe'
-$out = Join-Path $pilot ($(if ($DryRun) { 'out-smoke-ac-dry' } else { 'out-smoke-ac' }))
+$out = Join-Path $pilot ($(if ($DryRun) { "out-smoke-ac$Tag-dry" } else { "out-smoke-ac$Tag" }))
 $copies = Join-Path $pilot 'copies'
 $plan = Join-Path $PSScriptRoot 'smoke-ac.json'
 if (-not (Test-Path $exe)) { throw "missing runner $exe" }
