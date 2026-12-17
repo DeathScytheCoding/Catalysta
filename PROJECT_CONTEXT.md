@@ -342,15 +342,15 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 ## Resume Here
 
 **Sprint 7 is built up to the scored runs** (S7-01 to S7-09, S7-12 done; task statuses in
-[`plans/sprint-7.md`](plans/sprint-7.md)). Nothing is pushed. The freeze is amended for Arm C (D-067, proposed);
+[`plans/sprint-7.md`](plans/sprint-7.md)). Nothing is pushed. The freeze is amended for Arm C (D-067, confirmed; D-068 relaxes `AC-EX-4`'s user-requirement part to 54 of 56);
 the scored runner is frozen in `Catalysta-pilot\bin-scored-2` (`3dad0d9`) and Arm R's 12 reused records are placed
-in `Catalysta-pilot\out-scored`. Next, only with the PO's go-ahead: one scored night per evening with
+in `Catalysta-pilot\out-scored`. Next: the PO starts one scored night per evening with
 `experiments/exp-1/run-scored-night.ps1` (resumes each night, about 4-5 nights). After the last night:
 `catalysta-exp probe --plan experiments/exp-1/plan.json --out <out-scored>`, then `catalysta-exp analyze --out
 <out-scored>`, then `docs/experiments/exp-1-results.md` from `analysis.md`, the gate decision for the PO to confirm,
 and the Sprint Review.
 
-**Open for the PO:** confirming D-067 and the go-ahead for night 1; how to treat `AC-EX-4`, since every needle is in the pinned prompt and cannot be lost by any arm (freeze §11; a live probe check gave Arm R 120 of 120); whether the spec should bound total pinned user
+**Open for the PO:** running the scored nights (keep the machine idle while they run); whether the spec should bound total pinned user
 content (K-033); K-039 (AC-CX-2 and AC-CX-8 at 8k) after the gate.
 
 **EXP-1 endpoint (from the PO):** `http://127.0.0.1:8080` (PolyStrata), model `qwen4-35b-a3b-ud-q3_k_xl` at reasoning

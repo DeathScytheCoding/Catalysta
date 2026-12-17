@@ -1,6 +1,6 @@
 # EXP-1 subject freeze (S6-14)
 
-**Status: frozen on 2026-12-15 (D-061, approved by the PO with S6-Q16 to S6-Q18 as recommended); amended before any scored run on 2026-12-17 (D-067, §11).** `plan.json` matches this document (hash below). Changing anything from here needs a Decisions Log entry; after the first scored run, only an entry marked post-hoc (spec §6.10, Evidence rule). No run is started without the PO's go-ahead.
+**Status: frozen on 2026-12-15 (D-061, approved by the PO with S6-Q16 to S6-Q18 as recommended); amended before any scored run on 2026-12-17 (D-067, confirmed by the PO; D-068), §11.** `plan.json` matches this document (hash below). Changing anything from here needs a Decisions Log entry; after the first scored run, only an entry marked post-hoc (spec §6.10, Evidence rule). No run is started without the PO's go-ahead.
 
 Basis: the Arm R re-pilot and the A/B/D smoke on the final settings (`plans/sprint-6.md`, "Re-pilot 3 results"), decisions D-045 to D-060.
 
@@ -83,7 +83,7 @@ Per arm: W1 has 8 runs (success counts out of 8); W2 has 4 runs and 102 requirem
 | `AC-EX-2` | C − baseline ≥ +15 pp | W1: ≥ 2 more successes of 8 (1.2 rounded up); W2: ≥ 16 more requirements of 102 (15.3) |
 | `AC-EX-3` | ≥ 90% of early requirements | of 16 early checks (4 runs × 4): ≥ 15 |
 | `AC-EX-3` | ≤ 1 unrecoverable or stalled C run per app | ≤ 1 of 2 per app |
-| `AC-EX-4` | User-requirement needles 100% recalled | all 56 of C's `user_constraint` probes (28 needles × 2 repeats) answered correctly |
+| `AC-EX-4` | User-requirement needles 100% recalled | at least 54 of C's 56 `user_constraint` probes (28 needles × 2 repeats) answered correctly (D-068; was all 56) |
 | `AC-EX-4` | Decision needles in folded branches ≥ 90% | measured on C's `decision` probes instead (D-066): ≥ 22 of 24 (12 needles × 2 repeats) |
 | `AC-EX-4` | C within 5 pp of baseline on retention | within 6 of 120 probes |
 | `AC-EX-5` | C − B ≥ +10% of requirements (W2) or ≥ +5 pp (W1) | W2: ≥ 11 of 102; W1: ≥ 1 of 8 |
@@ -101,6 +101,7 @@ Arm R is reused. A, B, C, D: 32 W1 and 16 W2 runs. From the smoke, 32k runs take
 - **S6-Q16:** W1 keeps t1, t2, t3, t6.
 - **S6-Q17:** the W2 total-token cap is 40 M, so the wall clock binds for every arm; Arm R's mdsite r1 is repeated under it.
 - **S6-Q18:** the W2 wall clock stays at 75 min; cap hits are reported under M13.
+- **D-068 (2026-12-17, before any scored run):** `AC-EX-4`'s user-requirement part tolerates two wrong answers (≥ 54 of 56), because every needle is pinned in every arm and a wrong answer is the model's slip; retention is also reported as a sanity check. (Weakens a threshold; Decisions Log.)
 - **D-066 (2026-12-17, before any scored run):** `AC-EX-4`'s decision part is measured on Arm C's `decision` probes: ≥ 22 of 24 answered correctly at the end of the run.
 
 ## 10. Frozen files (SHA-256)
@@ -155,9 +156,9 @@ Folding did not exist when the subjects were frozen. This amendment adds what Ar
 
 **Live probe check (2026-12-17):** Arm R's 12 reused runs were probed with this runner on the server, into a copy (`Catalysta-pilot\out-probe-check-rescored`; `out-scored` untouched). Every checkpoint fitted; replies were clean numbered lines; the block seed was sent. The first rule (whole words) marked 10 correct answers wrong (word forms such as "spreadsheets", "diffed", "saving", and inserted words); with the rule above all 240 verdicts are right: Arm R recalled **120 of 120** needles at the end and **120 of 120** mid-run.
 
-**Observation for the PO:** every subject's needles are in its opening prompt (591-2,039 tokens), which stays pinned in every arm (`CX-9` truncates only the part of a message past 2,000 tokens, and only from 2,100 tokens; no prompt is that long). So no arm's context handling can remove a needle: `AC-EX-4` measures the model answering from a prompt that is always in view, Arm R is at the ceiling, and its "100% of user constraints" part can fail only by a slip of the model, not by context management.
+**Observation (settled by D-068):** every subject's needles are in its opening prompt (591-2,039 tokens), which stays pinned in every arm (`CX-9` truncates only the part of a message past 2,000 tokens, and only from 2,100 tokens; no prompt is that long). So no arm's context handling can remove a needle: `AC-EX-4` measures the model answering from a prompt that is always in view, Arm R is at the ceiling, and its "100% of user constraints" part can fail only by a slip of the model, not by context management.
 
-**`AC-EX-4`** (D-066): 56 `user_constraint` probes of C all correct; ≥ 22 of C's 24 `decision` probes correct; C within 6 of 120 probes of the baseline. (§7.)
+**`AC-EX-4`** (D-066, D-068): at least 54 of C's 56 `user_constraint` probes correct; ≥ 22 of C's 24 `decision` probes correct; C within 6 of 120 probes of the baseline. (§7.)
 
 **Cost:** unchanged in shape (§8): 48 runs, about 32-39 h. Fold summarizer requests add to C's time (in the smokes, 3,261 completion tokens over 80 steps); compaction now asks the model only about new items.
 

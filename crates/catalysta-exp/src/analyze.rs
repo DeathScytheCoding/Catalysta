@@ -14,7 +14,8 @@
 //! * **Solved block (`AC-EX-7`):** W1, the oracle passed; W2, every
 //!   requirement passed. With no block solved by both, `AC-EX-7` is not
 //!   measurable and does not count against GO.
-//! * **`AC-EX-4`** (D-066): every `user_constraint` probe of C correct; at
+//! * **`AC-EX-4`** (D-066, D-068): all but at most 2 of C's `user_constraint`
+//!   probes correct (54 of 56); at
 //!   least `⌈0.9 n⌉` of C's `decision` probes correct; C's correct probes at
 //!   least the baseline's minus `⌈0.05 n⌉` (end-of-run checkpoint).
 //! * **`AC-EX-1`:** C's server overflows, truncation warnings, and
@@ -26,6 +27,11 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde::Serialize;
+
+/// Wrong `user_constraint` answers `AC-EX-4` tolerates (D-068): every needle
+/// is in the pinned prompt, so a wrong answer is the model's slip, not a loss
+/// by context management.
+pub const USER_CONSTRAINT_SLIPS: u32 = 2;
 
 /// One run, as the analysis needs it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -290,16 +296,19 @@ pub fn analyze(runs: &[Run]) -> Analysis {
         (Some(uc), Some(dec), Some(rc), Some(rb)) => {
             let need_dec = ceil(0.9, dec.1);
             let slack = ceil(0.05, rc.1);
-            let ok = uc.0 == uc.1 && dec.0 >= need_dec && rc.0 + slack >= rb.0;
+            // D-068: at most two wrong (54 of 56 in the frozen design).
+            let need_uc = uc.1.saturating_sub(USER_CONSTRAINT_SLIPS);
+            let ok = uc.0 >= need_uc && dec.0 >= need_dec && rc.0 + slack >= rb.0;
             Criterion {
                 id: "AC-EX-4".into(),
                 verdict: Verdict::from(ok),
                 checks: vec![
                     format!(
-                        "user constraints: {} of {} (all): {}",
+                        "user constraints: {} of {} >= {} - {USER_CONSTRAINT_SLIPS} = {need_uc}: {}",
                         uc.0,
                         uc.1,
-                        uc.0 == uc.1
+                        uc.1,
+                        uc.0 >= need_uc
                     ),
                     format!(
                         "decisions: {} of {} >= ceil(0.9 x {}) = {need_dec}: {}",
@@ -759,6 +768,37 @@ mod tests {
         ]);
         runs.pop();
         assert!(analyze(&runs).decision.starts_with("INCOMPLETE"));
+    }
+
+    #[test]
+    fn ac_ex_4_tolerates_two_wrong_user_constraint_answers() {
+        // D-068: 54 of 56 passes, 53 fails (12 C runs x 6 needles = 72 here).
+        let base = design(&[
+            ("R", 7, 29),
+            ("A", 3, 15),
+            ("B", 4, 18),
+            ("C", 6, 27),
+            ("D", 2, 10),
+        ]);
+        let verdict = |wrong: u32| {
+            let mut runs = base.clone();
+            for r in runs
+                .iter_mut()
+                .filter(|r| r.arm == "C")
+                .take(wrong as usize)
+            {
+                r.user_constraint = Some((5, 6));
+            }
+            analyze(&runs)
+                .criteria
+                .into_iter()
+                .find(|c| c.id == "AC-EX-4")
+                .unwrap()
+                .verdict
+        };
+        assert_eq!(verdict(0), Verdict::Pass);
+        assert_eq!(verdict(2), Verdict::Pass);
+        assert_eq!(verdict(3), Verdict::Fail);
     }
 
     #[test]
