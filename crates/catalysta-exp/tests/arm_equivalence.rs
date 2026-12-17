@@ -1,5 +1,5 @@
 //! Arms A, B, and D send the requests they sent on the frozen runner's commit
-//! (S7-06, D-064(8), R-045).
+//! (S7-06, D-064(8), R-045), except where D-065 changed compaction (below).
 //!
 //! Folding was built into the pipeline the other arms share, so before the
 //! scored runner is rebuilt for Arm C this test shows that A, B, and D are
@@ -24,6 +24,14 @@
 //!
 //! (On 2026-12-16 the full requests this tree sends were also byte-identical
 //! to `fcd5863`'s.)
+//!
+//! **Since D-065** compaction absorbs earlier summaries, states its cap, and
+//! asks the summarizer to carry earlier summaries forward, which changes the
+//! compaction prompt. Arm A's golden was re-recorded from the D-065 tree
+//! (`ARM_EQUIVALENCE_LABEL`); against `fcd5863`'s full recording it differs in
+//! one request only, its compaction request's system prompt (request 13).
+//! B's and D's goldens are still `fcd5863`'s: this session never compacts in
+//! B or D.
 #![cfg(windows)]
 
 use std::path::PathBuf;
@@ -311,14 +319,15 @@ fn golden(arm_id: &str) -> PathBuf {
 }
 
 #[test]
-fn arms_a_b_and_d_send_what_the_frozen_runner_sent() {
+fn arms_a_b_and_d_send_what_the_frozen_runner_sent_except_d065() {
     for arm_id in ["A", "B", "D"] {
         if let Ok(dir) = std::env::var("ARM_EQUIVALENCE_FROM_FULL") {
             let path = PathBuf::from(dir).join(format!("arm-equivalence-{arm_id}.json"));
             let full: Vec<serde_json::Value> =
                 serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let label = std::env::var("ARM_EQUIVALENCE_LABEL").unwrap_or_else(|_| "fcd5863".into());
             let golden_json = serde_json::json!({
-                "recordedOn": "fcd5863",
+                "recordedOn": label,
                 "requests": full.iter().map(fingerprint).collect::<Vec<_>>(),
             });
             std::fs::create_dir_all(golden(arm_id).parent().unwrap()).unwrap();

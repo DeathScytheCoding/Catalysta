@@ -7,9 +7,20 @@
 //! mechanical validation, the deterministic fallback, and the summary text.
 //! The pipeline makes the summarizer request and commits the result.
 //!
-//! * **Kept verbatim:** pinned items (system and user messages), earlier
-//!   summaries, and the last `keep_steps` steps. A tool result whose call is
-//!   replaced is replaced with it, so no pair is split.
+//! * **Kept verbatim:** pinned items (system and user messages) and the last
+//!   `keep_steps` steps. A tool result whose call is replaced is replaced
+//!   with it, so no pair is split.
+//! * **Earlier summaries are absorbed (D-065):** summaries (from folds and
+//!   compactions) are replaced too, and the new
+//!   digest carries their content forward. Kept verbatim forever, they piled
+//!   up until each compaction freed almost nothing (the Arm C smoke, S7-08).
+//!   Every shown summary is absorbed, also one recorded within the kept tail,
+//!   since a summary always stands for older history; a lone summary is
+//!   never re-summarized on its own.
+//!   The summarizer reads them whole, is told to keep their decisions,
+//!   modified files, unresolved errors, open issues, and facts, and the
+//!   modified-files check covers everything they replaced ([`expand`]); the
+//!   fallback merges their sections ([`carried`]).
 //! * **Validation (`CX-4c`):** the reply must be one JSON object with every
 //!   digest field; `files_modified` must list every file the replaced steps
 //!   changed (from the ledger's successful file-changing calls); the rendered
@@ -75,7 +86,20 @@ nothing else, with exactly these keys:\n\
 - \"errors\": list of objects {\"error\": string, \"status\": \"resolved\" or \"unresolved\"}\n\
 - \"open_issues\": list of strings\n\
 - \"facts\": list of objects {\"fact\": string, \"label\": \"confirmed\" or \"assumed\"}\n\
-Keep every entry short. Do not invent anything that is not in the history.";
+Keep every entry short. Do not invent anything that is not in the history.\n\
+The history may begin with earlier summaries (\"[Context summary\" or \"[Folded branch\"). \
+Carry their important content into your digest: every decision, every modified file, every \
+unresolved error, every open issue, and the facts; drop only what later work made obsolete.";
+
+/// The compaction summarizer's system prompt for a digest capped at
+/// `cap_tokens`: [`SUMMARIZER_PROMPT`] plus the limit validation enforces.
+pub fn prompt(cap_tokens: u32) -> String {
+    format!(
+        "{SUMMARIZER_PROMPT}\nThe whole digest must stay under {cap_tokens} tokens (about {} \
+         words): keep entries brief, and leave out the least important ones first.",
+        cap_tokens * 3 / 4
+    )
+}
 
 /// A state digest (`CX-7`), or a branch summary (`CX-4`), which adds the
 /// branch's goal, outcome, and key findings and leaves `task` empty.
@@ -120,8 +144,9 @@ fn step_index(items: &[LedgerItem]) -> HashMap<&str, usize> {
 }
 
 /// The ids of the items a compaction replaces, in ledger order: shown items
-/// older than the last `keep_steps` steps, except pinned items and summaries,
-/// plus any result whose call is replaced. Empty when nothing qualifies.
+/// older than the last `keep_steps` steps, except pinned items, plus every
+/// shown summary, plus any result whose call is replaced. Empty when nothing
+/// qualifies or only a lone summary would be replaced.
 pub fn select(items: &[LedgerItem], view: &[ViewItem], keep_steps: u32) -> Vec<String> {
     let steps = step_index(items);
     let last = steps.len().saturating_sub(1);
@@ -134,15 +159,18 @@ pub fn select(items: &[LedgerItem], view: &[ViewItem], keep_steps: u32) -> Vec<S
             Some(ItemState::Live | ItemState::Truncated | ItemState::Reduced)
         )
     };
+    // Every shown summary is absorbed, whatever step recorded it: a summary
+    // always stands for older history (D-065).
     let mut chosen: Vec<&LedgerItem> = items
         .iter()
-        .filter(|i| steps[i.run_id.as_str()] < cutoff)
         .filter(|i| shown(i))
         .filter(|i| {
-            matches!(
-                i.kind,
-                ItemKind::AssistantMessage | ItemKind::ToolCall | ItemKind::ToolResult
-            )
+            i.kind == ItemKind::Summary
+                || (steps[i.run_id.as_str()] < cutoff
+                    && matches!(
+                        i.kind,
+                        ItemKind::AssistantMessage | ItemKind::ToolCall | ItemKind::ToolResult
+                    ))
         })
         .collect();
     let replaced_calls: HashSet<&str> = chosen
@@ -161,7 +189,15 @@ pub fn select(items: &[LedgerItem], view: &[ViewItem], keep_steps: u32) -> Vec<S
         chosen.push(item);
     }
     chosen.sort_by_key(|i| i.seq);
-    // A replaced range must leave something worth summarizing.
+    // A replaced range must leave something worth summarizing, and more than
+    // a lone summary (re-summarizing one summary frees nothing).
+    let summaries = chosen
+        .iter()
+        .filter(|i| i.kind == ItemKind::Summary)
+        .count();
+    if summaries == chosen.len() && summaries < 2 {
+        return Vec::new();
+    }
     if !chosen
         .iter()
         .any(|i| i.kind != ItemKind::AssistantMessage || !i.content.is_empty())
@@ -169,6 +205,108 @@ pub fn select(items: &[LedgerItem], view: &[ViewItem], keep_steps: u32) -> Vec<S
         return Vec::new();
     }
     chosen.into_iter().map(|i| i.id.clone()).collect()
+}
+
+/// `replaced` plus, recursively, the items each replaced summary replaced:
+/// the whole stretch of history the new digest stands for.
+pub fn expand(items: &[LedgerItem], replaced: &[String]) -> Vec<String> {
+    let by_id: HashMap<&str, &LedgerItem> = items.iter().map(|i| (i.id.as_str(), i)).collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut stack: Vec<String> = replaced.iter().rev().cloned().collect();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if let Some(item) = by_id.get(id.as_str()) {
+            if item.kind == ItemKind::Summary {
+                stack.extend(item.refs.iter().rev().cloned());
+            }
+        }
+        out.push(id);
+    }
+    let order: HashMap<&str, u64> = items.iter().map(|i| (i.id.as_str(), i.seq)).collect();
+    out.sort_by_key(|id| order.get(id.as_str()).copied().unwrap_or(u64::MAX));
+    out
+}
+
+/// The sections of rendered summaries among `replaced` that must survive a
+/// fallback: decisions, open issues, unresolved errors, facts, and (from
+/// fold summaries) key findings, as decisions.
+pub fn carried(items: &[LedgerItem], replaced: &[String]) -> Digest {
+    let set: HashSet<&str> = replaced.iter().map(String::as_str).collect();
+    let mut out = Digest::default();
+    for summary in items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Summary && set.contains(i.id.as_str()))
+    {
+        let mut section = "";
+        for line in summary.content.lines() {
+            if let Some(entry) = line.strip_prefix("- ") {
+                let entry = entry.trim().to_string();
+                let push = |list: &mut Vec<String>| {
+                    if !list.contains(&entry) {
+                        list.push(entry.clone());
+                    }
+                };
+                match section {
+                    "Decisions:" | "Key findings:" => push(&mut out.decisions),
+                    "Open issues:" => push(&mut out.open_issues),
+                    "Errors:" => {
+                        if let Some(e) = entry.strip_prefix("[unresolved] ") {
+                            let e = e.to_string();
+                            if !out.errors.iter().any(|x| x.error == e) {
+                                out.errors.push(DigestError {
+                                    error: e,
+                                    status: "unresolved".into(),
+                                });
+                            }
+                        }
+                    }
+                    "Facts:" => {
+                        let (label, fact) = match entry.split_once("] ") {
+                            Some((l, f)) if l.starts_with('[') => {
+                                (l[1..].to_string(), f.to_string())
+                            }
+                            _ => ("assumed".to_string(), entry.clone()),
+                        };
+                        let fact = Fact { fact, label };
+                        if !out.facts.contains(&fact) {
+                            out.facts.push(fact);
+                        }
+                    }
+                    _ => {}
+                }
+            } else {
+                section = line.trim();
+            }
+        }
+    }
+    out
+}
+
+/// The deterministic digest for a compaction that absorbs earlier
+/// summaries: [`carried`] content first (so [`fit`] drops it last), then the
+/// ledger-built [`fallback`] over everything the summaries stood for.
+pub fn fallback_absorbing(items: &[LedgerItem], replaced: &[String]) -> Digest {
+    let expanded = expand(items, replaced);
+    let ledger = fallback(items, &expanded);
+    let mut digest = carried(items, replaced);
+    digest.task = ledger.task;
+    digest.files_read = ledger.files_read;
+    digest.files_modified = ledger.files_modified;
+    digest.commands = ledger.commands;
+    for e in ledger.errors {
+        if !digest.errors.iter().any(|x| x.error == e.error) {
+            digest.errors.push(e);
+        }
+    }
+    for f in ledger.facts {
+        if !digest.facts.contains(&f) {
+            digest.facts.push(f);
+        }
+    }
+    digest
 }
 
 pub(crate) fn calls_by_id(items: &[LedgerItem]) -> HashMap<String, ToolCall> {
@@ -251,6 +389,13 @@ pub fn transcript_of(
         } else {
             v.stub.as_deref().unwrap_or(&v.item.content)
         };
+        // Earlier summaries are read whole: their content is what the new
+        // digest must carry forward (D-065).
+        let cap = if v.item.kind == ItemKind::Summary {
+            u32::MAX
+        } else {
+            item_cap_tokens
+        };
         let label = match v.item.kind {
             ItemKind::AssistantMessage => "assistant".to_string(),
             ItemKind::ToolCall => "tool calls".to_string(),
@@ -270,10 +415,7 @@ pub fn transcript_of(
         if content.trim().is_empty() {
             continue;
         }
-        out.push_str(&format!(
-            "### {label}\n{}\n\n",
-            cap_text(content, item_cap_tokens)
-        ));
+        out.push_str(&format!("### {label}\n{}\n\n", cap_text(content, cap)));
     }
     out
 }
@@ -538,6 +680,7 @@ pub fn render(digest: &Digest, handles: &str, replaced_count: usize) -> String {
 mod tests {
     use super::*;
     use crate::context::view::compute;
+    use crate::context::ContextOperation;
     use crate::context::{content_hash, new_id, Provenance};
     use serde_json::json;
 
@@ -667,6 +810,224 @@ mod tests {
             "the result follows its call"
         );
         assert!(select(&items, &view, 100).is_empty());
+    }
+
+    /// `session()` with steps r1..r4's items compacted into a summary that
+    /// was recorded in r5 (as a compaction at step 5 would record it).
+    fn session_with_summary() -> (Vec<LedgerItem>, Vec<ContextOperation>, LedgerItem) {
+        let mut items = session();
+        let old: Vec<String> = items
+            .iter()
+            .filter(|i| ["r1", "r2", "r3", "r4"].contains(&i.run_id.as_str()))
+            .filter(|i| !matches!(i.kind, ItemKind::System | ItemKind::UserMessage))
+            .map(|i| i.id.clone())
+            .collect();
+        let digest = Digest {
+            task: "fix the parser".into(),
+            decisions: vec!["keep parse() pure, because callers share it".into()],
+            files_modified: vec!["src/parse.rs".into()],
+            errors: vec![DigestError {
+                error: "cargo test: E0425".into(),
+                status: "unresolved".into(),
+            }],
+            open_issues: vec!["tests still fail".into()],
+            facts: vec![Fact {
+                fact: "codename Bluefinch".into(),
+                label: "confirmed".into(),
+            }],
+            ..Digest::default()
+        };
+        let mut summary = item(
+            "r5",
+            ItemKind::Summary,
+            &render(&digest, "ctx_a … ctx_b", old.len()),
+            &[],
+        );
+        summary.refs = old.clone();
+        summary.seq = items.len() as u64 + 1;
+        // Recorded where r5's items are, before the rest of r5..r7.
+        let at = items.iter().position(|i| i.run_id == "r5").unwrap();
+        items.insert(at, summary.clone());
+        for (i, it) in items.iter_mut().enumerate() {
+            it.seq = i as u64 + 1;
+        }
+        let summary = items
+            .iter()
+            .find(|i| i.kind == ItemKind::Summary)
+            .unwrap()
+            .clone();
+        let ops = vec![ContextOperation {
+            id: "op1".into(),
+            seq: 1,
+            conversation_id: "c".into(),
+            kind: crate::context::OperationKind::Compact,
+            item_ids: old,
+            reason: String::new(),
+            decided_by: DECIDER.into(),
+            branch_id: None,
+            created_at: 0,
+        }];
+        (items, ops, summary)
+    }
+
+    #[test]
+    fn select_absorbs_an_earlier_summary_and_expand_reaches_what_it_replaced() {
+        let (items, ops, summary) = session_with_summary();
+        let view = compute(&items, &ops);
+        let replaced = select(&items, &view, 2);
+        assert!(
+            replaced.contains(&summary.id),
+            "the old summary is absorbed"
+        );
+        // The items the old summary replaced are already out of the view.
+        assert!(summary.refs.iter().all(|id| !replaced.contains(id)));
+        let expanded = expand(&items, &replaced);
+        assert!(summary.refs.iter().all(|id| expanded.contains(id)));
+        // src/parse.rs was edited in r2, inside the old summary's range: the
+        // new digest must still list it.
+        let modified = modified_files(&items, &expanded);
+        assert!(modified.iter().any(|f| f == "src/parse.rs"), "{modified:?}");
+        assert!(!modified_files(&items, &replaced)
+            .iter()
+            .any(|f| f == "src/parse.rs"));
+        // Keeping 4 steps leaves nothing older but the summary itself: a lone
+        // summary is not re-summarized.
+        assert!(select(&items, &view, 4).is_empty());
+    }
+
+    #[test]
+    fn the_absorbing_fallback_carries_decisions_issues_errors_and_facts() {
+        let (items, ops, summary) = session_with_summary();
+        let view = compute(&items, &ops);
+        let replaced = select(&items, &view, 2);
+        let carried = carried(&items, &replaced);
+        assert_eq!(
+            carried.decisions,
+            vec!["keep parse() pure, because callers share it"]
+        );
+        assert_eq!(carried.open_issues, vec!["tests still fail"]);
+        assert_eq!(carried.errors[0].error, "cargo test: E0425");
+        assert_eq!(carried.facts[0].fact, "codename Bluefinch");
+        let digest = fallback_absorbing(&items, &replaced);
+        assert_eq!(digest.decisions[0], carried.decisions[0]);
+        assert!(digest.files_modified.iter().any(|f| f == "src/parse.rs"));
+        assert!(digest.files_modified.iter().any(|f| f == "src/new.rs"));
+        // Fitting a tight cap drops ledger detail before carried content.
+        let fitted = fit(digest, 120);
+        assert_eq!(fitted.decisions.first(), carried.decisions.first());
+        // The transcript shows the old summary whole, however small the cap.
+        let text = transcript(&items, &view, &replaced, 5);
+        assert!(text.contains("keep parse() pure, because callers share it"));
+        let _ = summary;
+    }
+
+    #[test]
+    fn repeated_compactions_keep_one_summary_instead_of_piling_them_up() {
+        // The Arm C smoke's thrash (S7-08): summaries kept verbatim piled up
+        // until compaction freed nothing. Thirty rounds of two new steps and
+        // a compaction keeping the last two: one summary is ever shown.
+        let mut items = vec![
+            item("r0", ItemKind::System, "sys", &[]),
+            item("r0", ItemKind::UserMessage, "task", &[]),
+        ];
+        let mut ops: Vec<ContextOperation> = Vec::new();
+        let mut step = 0;
+        for round in 0..30 {
+            for _ in 0..2 {
+                step += 1;
+                let id = format!("c{step}");
+                items.push(item(
+                    &format!("r{step}"),
+                    ItemKind::AssistantMessage,
+                    "work",
+                    &[],
+                ));
+                items.push(item(
+                    &format!("r{step}"),
+                    ItemKind::ToolCall,
+                    &calls(&[(&id, "read_file", json!({"path": format!("f{step}.rs")}))]),
+                    &[&id],
+                ));
+                items.push(item(
+                    &format!("r{}", step + 1),
+                    ItemKind::ToolResult,
+                    &"text ".repeat(200),
+                    &[&id, "read_file"],
+                ));
+            }
+            for (i, it) in items.iter_mut().enumerate() {
+                it.seq = i as u64 + 1;
+            }
+            let view = compute(&items, &ops);
+            let replaced = select(&items, &view, 2);
+            assert!(!replaced.is_empty(), "round {round}");
+            let mut summary = item(
+                &format!("r{}", step + 1),
+                ItemKind::Summary,
+                "[Context summary]",
+                &[],
+            );
+            summary.refs = replaced.clone();
+            summary.seq = items.len() as u64 + 1;
+            items.push(summary);
+            ops.push(ContextOperation {
+                id: format!("op{round}"),
+                seq: round + 1,
+                conversation_id: "c".into(),
+                kind: crate::context::OperationKind::Compact,
+                item_ids: replaced,
+                reason: String::new(),
+                decided_by: DECIDER.into(),
+                branch_id: None,
+                created_at: 0,
+            });
+            let shown = compute(&items, &ops)
+                .iter()
+                .filter(|v| v.item.kind == ItemKind::Summary && v.state == ItemState::Live)
+                .count();
+            assert_eq!(shown, 1, "round {round}");
+        }
+    }
+
+    #[test]
+    fn the_prompt_states_the_cap_and_asks_to_carry_summaries_forward() {
+        let p = prompt(400);
+        assert!(p.starts_with(SUMMARIZER_PROMPT));
+        assert!(p.contains("under 400 tokens"));
+        assert!(SUMMARIZER_PROMPT.contains("Carry their important content"));
+    }
+
+    #[test]
+    fn a_digest_that_absorbed_a_summary_takes_its_place_in_the_view() {
+        let (mut items, mut ops, old) = session_with_summary();
+        let view = compute(&items, &ops);
+        let replaced = select(&items, &view, 2);
+        let mut new = item("r7", ItemKind::Summary, "[Context summary: new]", &[]);
+        new.refs = replaced.clone();
+        new.seq = items.len() as u64 + 1;
+        items.push(new.clone());
+        ops.push(ContextOperation {
+            id: "op2".into(),
+            seq: 2,
+            conversation_id: "c".into(),
+            kind: crate::context::OperationKind::Compact,
+            item_ids: replaced,
+            reason: String::new(),
+            decided_by: DECIDER.into(),
+            branch_id: None,
+            created_at: 0,
+        });
+        let view = compute(&items, &ops);
+        let sent = crate::context::view::sent_items(&view);
+        let kinds: Vec<ItemKind> = sent.iter().map(|s| s.kind).collect();
+        // system, user, then the new digest where the old one was.
+        assert_eq!(
+            &kinds[..3],
+            &[ItemKind::System, ItemKind::UserMessage, ItemKind::Summary]
+        );
+        assert_eq!(sent[2].id, new.id);
+        assert!(sent.iter().all(|s| s.id != old.id));
+        assert_eq!(kinds.iter().filter(|k| **k == ItemKind::Summary).count(), 1);
     }
 
     #[test]

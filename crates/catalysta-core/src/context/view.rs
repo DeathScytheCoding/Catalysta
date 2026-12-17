@@ -168,17 +168,30 @@ pub fn compute(items: &[LedgerItem], operations: &[ContextOperation]) -> Vec<Vie
 
     let calls = calls_by_id(items);
     let mut view: Vec<ViewItem> = Vec::with_capacity(items.len());
-    // Summaries go where the first item they replaced was.
+    // Summaries go where the first item they replaced was; a summary that
+    // replaced an earlier summary goes where that one went (D-065).
+    fn anchor(i: usize, items: &[LedgerItem], index: &HashMap<&str, usize>, depth: u32) -> usize {
+        items[i]
+            .refs
+            .iter()
+            .filter_map(|id| index.get(id.as_str()).copied())
+            .map(|r| {
+                if items[r].kind == ItemKind::Summary && r != i && depth < 16 {
+                    anchor(r, items, index, depth + 1)
+                } else {
+                    r
+                }
+            })
+            .min()
+            .unwrap_or(i)
+    }
     let mut summaries_at: HashMap<usize, Vec<usize>> = HashMap::new();
     for (i, item) in items.iter().enumerate() {
         if item.kind == ItemKind::Summary {
-            let anchor = item
-                .refs
-                .iter()
-                .filter_map(|id| index.get(id.as_str()).copied())
-                .min()
-                .unwrap_or(i);
-            summaries_at.entry(anchor).or_default().push(i);
+            summaries_at
+                .entry(anchor(i, items, &index, 0))
+                .or_default()
+                .push(i);
         }
     }
     let push = |view: &mut Vec<ViewItem>, i: usize| {

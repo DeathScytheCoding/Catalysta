@@ -1330,14 +1330,16 @@ fn compact_now(
     if replaced.is_empty() {
         return Ok(None);
     }
-    let modified = compaction::modified_files(items, &replaced);
+    // Files changed anywhere in the stretch the digest stands for, including
+    // what absorbed summaries replaced (D-065).
+    let modified = compaction::modified_files(items, &compaction::expand(items, &replaced));
 
     // The summarizer request is fresh and minimal, and the guard applies to
     // it too (`CX-13`): shrink each item until the transcript fits.
     let mut item_cap = 1_500u32;
     let mut messages = loop {
         let messages = vec![
-            Message::system(compaction::SUMMARIZER_PROMPT),
+            Message::system(compaction::prompt(cap)),
             Message::user(compaction::transcript(items, &current, &replaced, item_cap)),
         ];
         if summarizer_estimate(ctx, &messages) <= ctx.budget.input_budget || item_cap <= 100 {
@@ -1423,7 +1425,7 @@ fn compact_now(
     }
     report.fallback = digest.is_none();
     let digest = compaction::fit(
-        digest.unwrap_or_else(|| compaction::fallback(items, &replaced)),
+        digest.unwrap_or_else(|| compaction::fallback_absorbing(items, &replaced)),
         cap,
     );
     let handles = format!(
