@@ -369,6 +369,12 @@ pub fn probe_run(
     })
 }
 
+/// The block seed a run record holds (`run.block_seed`, as `ScheduledRun`
+/// serializes it).
+pub fn run_seed(record: &serde_json::Value) -> Option<u64> {
+    record["run"]["block_seed"].as_u64()
+}
+
 /// Options for probing an output folder.
 pub struct ProbeOptions {
     pub out_dir: PathBuf,
@@ -415,7 +421,7 @@ pub fn probe_out_dir(plan: &crate::plan::Plan, options: &ProbeOptions) -> Result
         let arm_id = record["run"]["arm"]
             .as_str()
             .context("record without arm")?;
-        let seed = record["run"]["blockSeed"].as_u64();
+        let seed = run_seed(&record);
         let subject = plan
             .subjects
             .iter()
@@ -520,6 +526,19 @@ mod tests {
             score("1. JSON\n4. Thistle", &needles),
             vec![false, false, false, false]
         );
+    }
+
+    #[test]
+    fn the_seed_is_read_as_run_records_write_it() {
+        let run = crate::schedule::ScheduledRun {
+            index: 3,
+            subject: "s".into(),
+            repeat: 1,
+            arm: "C".into(),
+            block_seed: 42,
+        };
+        let record = serde_json::json!({ "run": serde_json::to_value(&run).unwrap() });
+        assert_eq!(run_seed(&record), Some(42));
     }
 
     #[test]
