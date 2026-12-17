@@ -128,6 +128,7 @@ pub fn run() {
             crate::chat::conversations_list,
             crate::chat::conversation_create,
             crate::chat::context_usage,
+            crate::links::open_link,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build the Tauri app");

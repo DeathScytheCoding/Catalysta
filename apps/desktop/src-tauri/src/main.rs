@@ -6,6 +6,7 @@
 //! events back to the frontend. See `docs/MASTER-SPEC.md` §3 (ARCH-1–5).
 
 mod chat;
+mod links;
 mod tauri_app;
 
 fn main() {
