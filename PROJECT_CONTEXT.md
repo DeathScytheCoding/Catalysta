@@ -25,6 +25,15 @@ scrum-style Backlog/Sprint/Task views over project memory.
 - **Subordinate:** [`docs/DYNAMIC-SCRUM.md`](docs/DYNAMIC-SCRUM.md), [`docs/DECISIONS.md`](docs/DECISIONS.md),
   [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
 
+## Research roadmap (approved 2026-12-18, D-063)
+
+The [master spec §6.11](docs/MASTER-SPEC.md) and [research consolidation](docs/research/2026-12-18-consolidation.md) describe approved experiments, **not implemented features**. Main contains Sprint 6 merge PR #8; Sprint 7 still needs explicit authorization. EXP-1's D-061 freeze remains authoritative and unchanged. Do not insert later compaction/recovery/workflow/profile behavior into any EXP-1 arm.
+
+- Extend the Rust context pipeline with typed ledger-derived execution state, transparent extraction and hybrid summary candidates. Keep original ledger and provenance, budget guard and rollback; measure before choosing a default.
+- Use existing tool registry/agent loop and completion protocol for opt-in safe error repair and evidence-based verification. Never change authorization or fabricate results.
+- EXP-2 reuses the headless experiment infrastructure and adopts Compact-Bench as an external suite; see [protocol](docs/experiments/exp-2-plan.md). EXP-3–5 measure verification, recovery and model-profile pairing; run experiments separately after EXP-1 with approval.
+- Bounded memory layers reuse existing schema if project memory is GO-authorized. Sequential isolated Manager/worker architecture (EXP-6), semantic retrieval and advanced consolidation remain post-MVP.
+
 ## Phase / Sprint
 
 **Phase 0 = Foundation** (Sprint 1 + Sprint 2) is Done and committed.

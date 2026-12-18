@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Document purpose** | Primary source of truth for product scope, architecture, requirements, acceptance criteria, and roadmap |
-| **Version** | 3.4 (context-first MVP re-scope, 3.0; plan-review corrections, 3.1, D-025; PO decisions and EXP-1 rewrite, 3.2, D-026 and D-027; permissions and projects, 3.3, D-044; system prompt sizes and the completion protocol, 3.4, D-055 and D-056; all in `docs/DECISIONS.md`) |
-| **Date** | 2026-12-14 |
+| **Version** | 3.5 (D-063 research extensions; EXP-1 unchanged; earlier revisions and decisions in `docs/DECISIONS.md`) |
+| **Date** | 2026-12-18 |
 | **Status** | Planning / pre-MVP. Re-scoped 2026-12-09 (Decisions D-019–D-024); the superseded orchestrator-first scope is preserved in §8, not deleted |
 | **Working title** | Catalysta |
 | **Primary language** | Rust (core), TypeScript (frontend) |
@@ -782,6 +782,23 @@ The small window W is **32k**; 16k is a secondary tier if time allows. **The bas
 **Evidence rule.** Results are recorded in `docs/experiments/exp-1-results.md` (created when runs complete) with run logs, prompts, and hidden suites retained. No GO decision is claimed without that file. Changing any threshold before the first scored run requires a Decisions Log entry; after it, only an entry marked post-hoc.
 
 ---
+
+### 6.11 Research-driven validation extensions (D-063, 2026-12-18)
+
+**Scope and sequencing.** The Product Owner approved the research roadmap, not a new implementation sprint. D-061 and §6.10 remain frozen, including all arms, prompts, completion semantics, subjects, seeds, caps, metrics and decision thresholds. Do not change EXP-1 or its Arm C implementation contract to accommodate the following experiments. New behavior belongs in separate opt-in policies and benchmark runs after EXP-1, subject to its GO/ITERATE/NO-GO outcome, sprint authorization and existing safety guarantees. No additional gate for ungated IDE/Git work is introduced.
+
+#### Research requirements (experimental, not release gates)
+
+- `RX-1` **Mechanical execution state (CX-4b, CX-4c, CX-7).** Build a bounded, typed digest directly from the ledger: source event/call IDs, tool identity, path and known content version, command exit/status, observed test results (unknown if not established), unresolved errors, accepted user commitments, and recovery handles. Distinguish evidence from interpretation and preserve trust labels. A model summary may add rationale, findings, assumptions and proposed next steps, but cannot overwrite authoritative facts. Keep full originals and make omissions explicit. Do not infer that a zero exit code proves unobserved tests passed.
+- `RX-2` **Compaction strategies (CX-7, CX-10–13).** Compare existing model-summary, deterministic transparent extraction and hybrid (RX-1 plus semantic summary). Preserve user commitments verbatim where required by CX-9, bounded prose where affordable, and legal tool-call/result pairing. All strategies use the same preflight, rollback, atomic recovery, trust, recency, recall and pinning guarantees. Audit strategy, omitted items, token counts, elapsed time, model calls, cache metrics if available and validation failures. Do not change the product default until measured results and a recorded decision support it.
+- `RX-3` **Bounded tool recovery (PR-6, TL-*, PM-*, PI-*).** Classify malformed/truncated calls, schema errors, unknown tools, stale versions and repeated failures. Repair only uniquely determined syntax without altering semantic arguments; otherwise send a concise diagnostic and retry within limits. Recheck schema, path scope, policy and approvals on every repaired invocation; denied operations are never automatically retried or substituted. Record original and repaired call, outcome and stop reason, avoiding new secret exposure. Never synthesize missing arguments or execute partial/truncated commands.
+- `RX-4` **Evidence-gated completion (TL-7, CH-9).** Optional user-authorized checklists can require recorded reproduction, verification and protected-path compliance before submitting a completion attempt. Check actual tool results against explicit requirements, distinguish pass/fail/unknown/skipped, keep bounded corrective retries and allow a blocked report. Subjective requirements remain reviewable, not falsely marked verified. Do not alter permission modes, auto-accept, user approval, or plain-chat behavior. Full workflow engine is deferred.
+- `RX-5` **Model behavior profiles (TI-8, SP-9, CX-6, CX-10).** Reuse provider settings to benchmark opt-in strategy, fold eagerness/thresholds, prompt size, optional tool exposure, bounded recovery, reasoning allowance and completion guidance. Key measured profiles to model/version, quantization, backend, window and harness revision; invalidate or revalidate on configuration change. Keep baseline guard and permissions invariant. No automatic routing or online self-modification.
+- `RX-6` **Bounded memory hierarchy (MEM-1–15).** Distinguish raw ledger, branch digests, current task/request state and curated project memory, with separate retention priorities and bounded allocations under the binding budget. Store references, not duplicate growing histories; do not promote untrusted content to instructions. Project memory remains conditional on EXP-1; MVP does not add task/sprint tools, embeddings or recursive learned consolidation.
+- `RX-7` **External benchmark integration.** Adopt Compact-Bench as a planned external validation suite in EXP-2 (see [protocol](experiments/exp-2-plan.md)). Retain the native upstream reports separately from Catalysta-adapted results; pin data/code, model/backend and configuration, isolate task oracles, label missing data and failures. No claims of upstream-equivalent scores for adapted protocols. Other benchmark candidates require approval before integration.
+- `RX-8` **Deferred orchestration refinement (§8.1).** When authorized, sequential same-model workers receive scoped packages, isolated fresh contexts, bounded budgets and verified handoffs; Manager retains global constraints, dependencies, acceptance state and ledger references rather than worker traces. Compare shared vs isolated contexts before changing defaults. Dedicated compactors, concurrent workers and semantic consolidation remain deferred.
+
+**Experiments:** EXP-2 (paired continuation and Compact-Bench), EXP-3 (workflow enforcement), EXP-4 (tool recovery/fault injection), EXP-5 (cross-model pairing, extend PB-070/TI-8), EXP-6 (deferred isolated workers). Prioritize end-to-end correctness, retention, security and recovery over speed; count tokens including all support calls and report overhead. See [research consolidation](research/2026-12-18-consolidation.md) for evidence, limits and test candidates; research estimates are not results.
 
 ## 7. Roadmap (MVP)
 
