@@ -138,6 +138,7 @@ The backlog is ordered by a combination of product value, architectural dependen
 | 23a | PB-071 | Experimental mechanical execution-state extractor (RX-1); extend existing CX-4/7 paths without changing EXP-1; deterministic evidence, conflict protection and recall tests | P0 | 5 | Backlog | After EXP-1 | RX-1; PB-021; PB-022 |
 | 23b | PB-072 | Experimental transparent and hybrid compaction policies; atomic preflight, validation/rollback, trust and audit; keep model-summary baseline | P0 | 8 | Backlog | After EXP-1 | RX-2; PB-071; PB-021; PB-022 |
 | 23c | PB-073 | EXP-2 paired continuation and Compact-Bench integration: pin upstream code/data, run production/mechanical controls, retention and isolated task pilot; adapter and provenance; compare strategies using task success, damage and retention | P0 | 5 | Backlog | After EXP-1 | RX-7; PB-071–072; PB-030; PB-043 |
+| 23d | PB-080 | Evaluate and integrate CompAct-Bench as a distinct EXP-2 secondary suite: confirm runnable public subset/licensing, pin cutoff/retention protocol and measure paired continuation; preserve upstream vs adapted results | P0 | 5 | Backlog | After EXP-1; PB-073 pilot | RX-7; PB-071–073 |
 | 24 | PB-044 | **New.** Run EXP-1 on the reference models, analyze against `AC-EX-*`, write `docs/experiments/exp-1-results.md`, and log the gate decision | P0 | 5 | Backlog | S7 | §6.10; D-022 |
 | | | **EXP-1 GATE (GO-FULL / GO-TRUNCATION-FIRST / ITERATE / NO-GO): only project memory (PB-035, PB-045, PB-046) waits for it (D-026). Everything below may proceed while the experiment runs** | | | | | |
 | 24a | PB-062 | **New (D-052).** Refactor sprint baseline: measure before changing anything. Benchmarks and timings for the hot paths (preflight and token estimation, view rebuild, Tier-1 batch, compaction, ledger reads and writes, tool execution, streaming, the chat UI under long conversations), a duplication and size survey, and the targets each later item is judged against | P1 | 3 | Backlog | S8 | NF performance; D-052 |
@@ -166,11 +167,14 @@ The backlog is ordered by a combination of product value, architectural dependen
 | 37f | PB-075 | EXP-3 optional evidence-gated completion experiment; compare prompt-only workflow with mechanical verifier using recorded tool evidence; preserve user review and mode permissions | P1 | 5 | Backlog | After EXP-1 | RX-4; PB-070; TL-7 |
 | 37g | PB-076 | Extend provider profiles with experimental context/recovery configuration; record model/backend/version, quantization and profile provenance; keep guards and permissions invariant | P1 | 3 | Backlog | After EXP-1 | RX-5; PB-070; TI-8 |
 | 37h | PB-077 | EXP-5 cross-model configuration matrix: extend PB-070/PB-032 rather than duplicate their existing prompt experiments; measure paired task success, retention, recovery and cost | P1 | 5 | Backlog | After EXP-1 | RX-5; PB-076; PB-032 |
+| 37i | PB-081 | Integrate BFCL V4 selected function-call and multi-turn cases for EXP-4/5; compare same model before/after recovery, preserve tool authorization, distinguish upstream vs adapted scores | P1 | 5 | Backlog | After EXP-1; PB-074 | RX-7; PB-074; PB-077 |
+| 37j | PB-082 | Evaluate LongMemEval-V2 (agent experience and reuse) with typed lexical project memory; pin public tasks and compare matched memory-enabled/disabled runs, with provenance and abstention | P1 | 5 | Backlog | After EXP-1 GO; PB-035/045 | RX-6–7; PB-035; PB-045 |
 | 38 | PB-029 | Implement crash recovery, interrupted-run handling, and event/context/memory replay | P0 | 13 | Backlog | S12 | ARCH-6; DA-4; AC-RL-1 |
 | 39 | PB-030 | Build synthetic session generator, retention harness, fault injection, and context-tier test suite | P0 | 13 | Backlog | S13 | TI-2–7; AC-CX-* |
 | 40 | PB-031 | Build security injection corpus (including Git and memory payloads) and permission/path-scope regression suite | P0 | 8 | Backlog | S13 | PI-10; AC-SF-* |
 | 41 | PB-032 | Run reference-model validation matrix and record measured provider/model profiles, including the project-memory checks (dead-end re-exploration, decision recall after restart; SHOULD, D-026) | P1 | 8 | Backlog | S13 | TI-8–9; PD-19–PD-20 |
 | 42 | PB-033 | Complete performance, 8-hour soak, Windows packaging, documentation, and release hardening | P0 | 13 | Backlog | S14 | NF-*; WIN-5; AC-RL-*; §6.9 |
+| 42a | PB-083 | Implement benchmark reporting and release workflow: versioned reports, README best released results, historical release-note deltas/regressions, missing-data labels and comparison provenance | P1 | 3 | Backlog | Before first scored public release report | RX-9; PB-073; PB-080–082 |
 | 43 | PB-026 | Implement orchestrator delegation, worker profiles, scoped execution packages, isolated subagent contexts, Manager-reviewed completion, and run state | P3 | 13 | Deferred | Post-MVP | OR-1–8; OCM §4, §5.3 |
 | 44 | PB-027 | Implement loop/stuck detection, escalation report, bounded resolution, task revision tracking, and recovery after interruptions | P3 | 13 | Deferred | Post-MVP | OR-9–14; OCM §5.5, §12.5, §16 |
 | 45 | PB-028 | Implement three-pane orchestrator / subagent / editor layout and run controls | P3 | 8 | Deferred | Post-MVP | OR-14; §8.1 |
@@ -280,7 +284,14 @@ Net effect: +3 points (PB-054). Arm R and the pilot run while truncation, compac
 - PB-035/PB-045, if GO authorizes them, should preserve bounded ledger/branch/task-state/project-memory layers (RX-6) using current typed records, without shipping new task tools or semantic indexing. PB-078 remains deferred.
 - PB-026/PB-037–041 retain their post-MVP status, with verified handoffs, Manager state isolation and deterministic workflow checkpoints (PB-079), not a renewed orchestration MVP.
 - Planning order: close Sprint 6 (main contains merge PR #8), obtain Sprint 7 authorization, complete unchanged EXP-1, then plan EXP-2 before any default-strategy decision. EXP-3/4/5 can follow in authorized reliability work; ungated IDE/Git may proceed independently. Do not begin context research if the gate says NO-GO unless the PO authorizes a redesign.
-- **Unscheduled estimates:** 36 provisional points across PB-071–077, not added to the existing committed/indicative sprint totals. Re-estimate after the external benchmark adapter spike; deferred PBIs remain TBD. No sprint is authorized by this docs approval. Additional external benchmark candidates are recommendations only, not selected work.
+- **Unscheduled estimates:** 36 provisional points across PB-071–077, not added to the existing committed/indicative sprint totals. Re-estimate after the external benchmark adapter spike; deferred PBIs remain TBD. No sprint is authorized by this docs approval. D-064 approves three additional external suites; see §5.2e. Other candidates remain recommendations only.
+
+### 5.2e Approved benchmark suite and release reporting (2026-12-18, D-064)
+
+- PB-080/PB-081/PB-082 extend PB-073's Compact-Bench work with CompAct-Bench, BFCL and LongMemEval-V2 respectively. Start with version-pinned, small representative pilots on one model at a time; inspect runnable artifacts, licenses and local transport before implementation. CompAct-Bench is not Compact-Bench.
+- LongMemEval-V2 is gated on EXP-1 GO and implemented project memory, not a reason to expand memory scope into embeddings or orchestration. The other suites follow EXP-1 and require authorized work; none modifies D-061 or becomes an additional release gate.
+- PB-083 establishes per-release benchmark history and a README living best-release table. Read [benchmark reporting policy](experiments/benchmark-reporting.md); compare like-for-like, document regressions and link evidence. No synthetic claims or benchmark scores from an unrun suite.
+- **Unscheduled estimates:** 18 additional provisional points (PB-080–083), separate from the 36 in §5.2d; not added to existing sprint commitments. Re-estimate after adapter review. No implementation sprint is authorized by this docs update.
 
 ### 5.3 Sprint roadmap (indicative, from Sprint 4)
 
@@ -597,6 +608,7 @@ The agent maintaining this document MUST:
 | 2026-12-14 | **Plan mode may write Markdown files and project memory (D-056).** `SP-2`'s Plan posture adds `.md`-only `write_file`/`edit_file`; PB-023 updated | PO decision |
 | 2026-12-16 | **Sprint 6 Review written** ([`plans/sprint-6.md`](../plans/sprint-6.md), Sprint Review). Goal met; 35 points; EXP-1 subjects frozen (D-061) after three pilot rounds; proposed: PB-020, PB-058, PB-059, PB-060, PB-054 accepted, PB-022 and PB-061 once the PO has checked them in the app. Sprint 6 closes when its pull request merges; Sprint 7 (folding, Arm C, scored runs) needs the PO's authorization. | Sprint 6 review |
 | 2026-12-18 | Approved research consolidation (D-063): RX-1–8, PB-071–079, EXP-2–6 and Compact-Bench plan. No implementation or changes to EXP-1, existing estimates or sprint commitments. | PO approval of docs and research roadmap |
+| 2026-12-18 | D-064 approved CompAct-Bench, BFCL and LongMemEval-V2, plus release benchmark reporting policy and PB-080–083. EXP-1 unchanged; no implementation or new sprint commitments. | PO approval |
 
 ---
 

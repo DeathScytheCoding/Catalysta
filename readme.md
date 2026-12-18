@@ -231,6 +231,23 @@ See docs/MASTER-SPEC.md (authoritative), docs/DYNAMIC-SCRUM.md, and docs/DECISIO
 
 ⸻
 
+## Benchmarks
+
+Catalysta aims to demonstrate the effect of the harness on the same underlying model, not just compare different models. Our approved testing suite is planned; the external evaluations have not yet been run.
+
+| Benchmark | Evaluation focus | Status |
+|---|---|---|
+| [Compact-Bench](https://github.com/cai-jianfeng/compact-bench) | Context compaction and continuation reliability | Planned (EXP-2) |
+| [CompAct-Bench](https://compaction-eval.github.io/CompAct-Bench/) | Compaction generalization across task states | Planned (EXP-2 secondary suite) |
+| [BFCL](https://gorilla.cs.berkeley.edu/leaderboard) | Function calling and tool-use reliability | Planned (EXP-4/5) |
+| [LongMemEval-V2](https://github.com/xiaowu0162/LongMemEval-V2/) | Long-term agent memory and knowledge reuse | Planned after EXP-1 GO and project memory |
+
+**Best verified released results:** Not yet available. Once measured, this section will show the best comparable result achieved in a released Catalysta version, alongside its baseline, test/model configuration, version and evidence link. New releases update these results when a comparable score improves; release notes retain the historical results and disclose regressions or changes to evaluation conditions.
+
+See the [benchmark reporting policy](docs/experiments/benchmark-reporting.md) for the comparison rules. The existing early validation experiment (EXP-1) remains separate and unchanged.
+
+⸻
+
 Getting Started
 
 Catalysta is currently in early development and does not yet have a general-use release.

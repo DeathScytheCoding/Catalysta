@@ -34,6 +34,10 @@ The [master spec §6.11](docs/MASTER-SPEC.md) and [research consolidation](docs/
 - EXP-2 reuses the headless experiment infrastructure and adopts Compact-Bench as an external suite; see [protocol](docs/experiments/exp-2-plan.md). EXP-3–5 measure verification, recovery and model-profile pairing; run experiments separately after EXP-1 with approval.
 - Bounded memory layers reuse existing schema if project memory is GO-authorized. Sequential isolated Manager/worker architecture (EXP-6), semantic retrieval and advanced consolidation remain post-MVP.
 
+### Benchmark suite and reporting (D-064)
+
+The PO approved CompAct-Bench, BFCL and LongMemEval-V2 in addition to Compact-Bench. PB-080–083 are unscheduled; CompAct-Bench follows the EXP-2 pilot, BFCL extends EXP-4/5, and LongMemEval-V2 follows EXP-1 GO and project memory. Do not alter the frozen EXP-1 or begin an implementation sprint on this authority. Maintain release-tagged benchmark reports and historical release-note deltas; refresh the README best-verified-release table when a comparable result improves, label regressions/noncomparability, and link evidence. See [reporting policy](docs/experiments/benchmark-reporting.md).
+
 ## Phase / Sprint
 
 **Phase 0 = Foundation** (Sprint 1 + Sprint 2) is Done and committed.
