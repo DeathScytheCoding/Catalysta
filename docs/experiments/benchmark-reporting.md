@@ -1,22 +1,22 @@
 # Core benchmark suite and release reporting
 
-**Status:** D-064, approved 2026-12-18. Planning only; no new sprint authorized or benchmark run. This policy does not change EXP-1, D-061, or any acceptance threshold. No additional release gate.
+**Status:** D-070, approved 2026-12-18. Planning only; no new sprint authorized or benchmark run. This policy does not change EXP-1, D-061, or any acceptance threshold. No additional release gate.
 
 ## Suite
 
 | Suite | Work item | Start condition |
 |---|---|---|
-| [Compact-Bench](https://github.com/cai-jianfeng/compact-bench) | PB-073, EXP-2 | EXP-1 complete and context research authorized |
-| [CompAct-Bench](https://compaction-eval.github.io/CompAct-Bench/) | PB-080, EXP-2 | After the Compact-Bench pilot; verify public runnable subset |
-| [BFCL](https://gorilla.cs.berkeley.edu/leaderboard) | PB-081, EXP-4/5 | After EXP-1 and tool-recovery implementation; verify selected function-call and multi-turn tracks |
-| [LongMemEval-V2](https://github.com/xiaowu0162/LongMemEval-V2/) | PB-082 | After EXP-1 GO and project memory is implemented |
+| [Compact-Bench](https://github.com/cai-jianfeng/compact-bench) | PB-076, EXP-2 | EXP-1 complete and context research authorized |
+| [CompAct-Bench](https://compaction-eval.github.io/CompAct-Bench/) | PB-083, EXP-2 | After the Compact-Bench pilot; verify public runnable subset |
+| [BFCL](https://gorilla.cs.berkeley.edu/leaderboard) | PB-084, EXP-4/5 | After EXP-1 and tool-recovery implementation; verify selected function-call and multi-turn tracks |
+| [LongMemEval-V2](https://github.com/xiaowu0162/LongMemEval-V2/) | PB-085 | After EXP-1 GO and project memory is implemented |
 
 Start each with a small, fixed pilot subset and sequential runs on the local endpoint. Pin upstream code/data, review licenses and upstream notices, check runnable workloads, preserve isolated oracles, and record any unavailable cases. Do not imply upstream leaderboard comparability for an adapted subset/protocol. Keep safety, permissions, guards and approvals invariant across variants. Compare the same model/backend/settings on matched tasks with optional enhancement disabled vs enabled, not the unsafe removal of critical protections. Use a separate official upstream baseline if supported. No score is inferred from research-paper claims.
 
 - **BFCL:** Evaluate call/schema correctness, multi-turn completion, bounded recovery, errors and unauthorized invocations; combine with Catalysta fault-injection fixtures. Record scores by track and whether native/prompt tool calling was used.
 - **LongMemEval-V2:** Compare memory-enabled and memory-disabled conditions on identical session histories and test items, with typed lexical memory, source provenance, knowledge updates, abstention and cross-session reuse. No semantic/vector requirement for MVP. Track cost and correctness; preserve separation of scoring material from agent access.
 
-## Release-linked report format (PB-083)
+## Release-linked report format (PB-086)
 
 Create a versioned Markdown report for each release with available benchmark evidence, e.g. `docs/benchmarks/vX.Y.Z.md`, with links to immutable test configuration and raw artifacts (redact secrets/private data). Record:
 

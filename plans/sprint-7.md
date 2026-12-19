@@ -63,7 +63,7 @@ The recency window (last 3 steps) is never folded, and an open branch is never f
 
 | ID | Question | Recommendation |
 |---|---|---|
-| S7-Q1 | PB-021 is a 13-point epic (the refinement rule splits 13-point items before pulling them in), and its model-declared branch tools are an enhancement that the spec makes optional per model profile | Re-estimate PB-021 to **8** (branch operations, segmentation, folding with validation and fallback, ladder actions, recall) and split `context_branch_open`/`context_branch_close` with per-profile exposure into **PB-070** (3), **gated** with project memory: under GO-TRUNCATION-FIRST it would not be built at all |
+| S7-Q1 | PB-021 is a 13-point epic (the refinement rule splits 13-point items before pulling them in), and its model-declared branch tools are an enhancement that the spec makes optional per model profile | Re-estimate PB-021 to **8** (branch operations, segmentation, folding with validation and fallback, ladder actions, recall) and split `context_branch_open`/`context_branch_close` with per-profile exposure into **PB-073** (3), **gated** with project memory: under GO-TRUNCATION-FIRST it would not be built at all |
 | S7-Q2 | Arm C and retention probes are in no PBI (PB-059 covered A, B, D; M7 was left for "Sprint 7") | New **PB-071** (3): Arm C, M6, the A/B/D request-equality check, five-arm dry run, live smoke. New **PB-072** (3): offline retention probes, scoring, M7, the decision-needle check |
 | S7-Q3 | Segmentation defaults the spec leaves open | H1 to H4 as above: exploration burst at 3 read-only steps, H3 abandoned after 6 steps, depth 3; `min_fold_savings` 800, `max_summary_ratio` 0.25 (AC-CX-6's 4:1), summary cap 15% of `InputBudget` as for compaction; recorded in the freeze amendment, changed afterwards only by a Decisions Log entry |
 | S7-Q4 | What the summarizer reads | The branch's **original** items (the ledger, not the stubbed view), chunked when they do not fit one request. Better summaries; costs prefill, counted in M3 and bounded by AC-EX-7 |
@@ -191,7 +191,7 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 - ~~Answers to S7-Q1 to S7-Q10.~~ Approved as recommended 2026-12-16 (D-064).
 - The PolyStrata server (`qwen4-35b-a3b-ud-q3_k_xl`, D-047) for the Arm C smoke (about 1 hour), then four to five nights of about 9 hours for the scored runs, one more in reserve, and 1 to 2 hours for the probe pass.
 - The go-ahead before each scored night (`freeze.md`: no run is started without it).
-- Confirmation of the gate decision (§6.10 decision rule).
+- Confirmation of the gate decision (§6.10 decision rule), including what it switches on in the desktop chat now that the research roadmap orders EXP-2 before any default-strategy decision (see below).
 
 ## Risks
 
@@ -205,9 +205,19 @@ Use the msvc toolchain pinned in `rust-toolchain.toml`. If the incremental cache
 | R-048 | Run-to-run noise (K-037) hides real differences between arms | Accepted by the design (only large effects count, Wilson intervals reported); paired blocks; noted in the results |
 | R-049 | Offline probes at a rebuilt view differ from what the model would have answered mid-run | The view is rebuilt from the same ledger and operations, so the request is the same one the run would have sent with the probe added; recorded as the method in the freeze amendment |
 
+## Research roadmap merged from `main` (2026-12-18)
+
+The PO approved two docs-only changes on `main` during the sprint (PRs 9 and 10): the research roadmap (RX-1 to RX-8, EXP-2 to EXP-6, Compact-Bench) and the core benchmark suite with release reporting (CompAct-Bench, BFCL, LongMemEval-V2, RX-9). They were merged into `sprint/sprint-7` on 2026-12-18 and are D-069 and D-070 here.
+
+- **No change to Sprint 7's scope, points or scored runs.** Every new item (PB-074 to PB-086) is unscheduled and starts after EXP-1. The roadmap forbids putting its behaviour into any EXP-1 arm, which the frozen runner (`bin-scored-2`, `3dad0d9`) already guarantees: the merge touched no code.
+- **IDs renumbered** (Decisions Log note): `main`'s D-063 and D-064 are D-069 and D-070, its PB-071 to PB-083 are PB-074 to PB-086, and this sprint's gated branch-tools item, approved as PB-070 (a number D-055 had already used), is PB-073. This sprint's D-063 to D-068, PB-071 and PB-072 keep their numbers, which its commits and the freeze cite.
+- **For the gate decision (S7-11):** `DYNAMIC-SCRUM.md` §5.2d orders EXP-2 before any default-strategy decision, and RX-2 keeps the product default until measured results and a recorded decision support a change. The proposal will therefore state separately (1) the gate outcome under §6.10's rule and (2) what, if anything, it changes in the desktop chat's policy (S7-Q6), leaving the choice of compaction strategy to EXP-2.
+- D-065's mechanical merge of absorbed summaries is part of Arm A's compaction in EXP-1, not RX-1's typed execution state, and is not evidence for RX-1/RX-2.
+- The release-reporting policy (`docs/experiments/benchmark-reporting.md`) covers external suites; EXP-1's results stay in `docs/experiments/exp-1-results.md` and do not go in the README's benchmark table.
+
 ## Sprint Review (draft, 2026-12-17; completed after the scored nights)
 
-**State:** on `sprint/sprint-7`, 27 commits ahead of `main`, nothing pushed. Everything up to the scored runs is built and verified; the EXP-1 results, the gate decision, and this review's outcome wait for the scored nights, which need the PO's go-ahead.
+**State:** on `sprint/sprint-7`, nothing pushed; `main`'s PRs 9 and 10 merged in on 2026-12-18. Everything up to the scored runs is built and verified; the EXP-1 results, the gate decision, and this review's outcome wait for the scored nights, which need the PO's go-ahead.
 
 **Increment so far:** PB-021 (8, folding), PB-071 (3, Arm C), PB-072 (3, retention probes), PB-053 (5, safe chat rendering): 19 of the sprint's 24 points, all in review. PB-044 (5, scored runs, analysis, gate decision) is in progress: the freeze is amended (D-067, proposed), the runner frozen, Arm R's records placed, and `catalysta-exp analyze` ready.
 

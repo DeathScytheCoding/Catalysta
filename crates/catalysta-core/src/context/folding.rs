@@ -14,7 +14,7 @@
 //! * **Summary production (`CX-4b`, D-064(4), D-064(5)):** a fresh summarizer
 //!   request over the branch's **original** items; a branch too large for one
 //!   request is summarized in chunks whose digests are merged mechanically.
-//!   No model-declared summaries (PB-070).
+//!   No model-declared summaries (PB-073).
 //! * **Validation (`CX-4c`):** every field present, every file the branch
 //!   changed listed, at least one `unresolved` error when the ledger shows a
 //!   failure the branch never recovered from, and the size within the cap.
