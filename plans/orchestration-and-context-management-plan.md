@@ -1465,6 +1465,17 @@ After the rescope, only part of the groupings above is in the MVP. Sequencing fo
 
 ---
 
+### 18.2 Research refinements (2026-12-18, D-063)
+
+This extends the design reference only; `MASTER-SPEC.md` §6.11 controls current MVP experiments, and §8.1 remains deferred. EXP-1 is not modified.
+
+- Manager state contains authoritative requirements, dependencies, accepted decisions, task revisions, evidence links, unresolved issues and current approval status. Worker traces remain in an immutable, recallable ledger, not copied into Manager context by default.
+- Spawn workers sequentially with a fresh scoped package: goal, approved relevant constraints, limited file/knowledge references, allowed tools, budgets, acceptance criteria and prior relevant verified findings. Use the same loaded model by default.
+- A submission carries outcome, changed files and versions, commands/result status, actual verification evidence, open failures, confidence/assumptions and ledger IDs. Mechanical facts come from runtime records, not the worker's textual claim; unknown or unverifiable evidence stays explicit. Manager can request bounded recall or a follow-up worker.
+- Rust owns allowed phase transitions, dependency readiness, retry/rollover limits and evidence-based completion checkpoints. The model proposes, reasons, implements and reviews; only the user or authorized policy can approve actions. Denied operations cannot be reinterpreted or bypassed.
+- Keep bounded layers (ledger, branch fold, task state, project memory), no indefinitely expanding summary of every branch. Use transparent/hybrid compaction only if validated in EXP-2; advanced knowledge consolidation is a separate deferred experiment.
+- EXP-6 compares single agent, broadly shared history, fresh isolated workers and scoped verified handoffs on paired tasks. Record success, process adherence, repeated mistakes, information transfer, total tokens and wall time. No concurrent inference or dedicated compactor is needed for the initial comparison.
+
 ## 19. Acceptance Criteria for the Overall Architecture
 
 The architecture should eventually satisfy the following scenarios.
