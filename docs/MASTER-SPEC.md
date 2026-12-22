@@ -3,8 +3,8 @@
 | | |
 |---|---|
 | **Document purpose** | Primary source of truth for product scope, architecture, requirements, acceptance criteria, and roadmap |
-| **Version** | 3.6 (D-070 external benchmark suite and release reporting; D-069 research extensions; EXP-1 unchanged; earlier decisions in `docs/DECISIONS.md`) |
-| **Date** | 2026-12-18 |
+| **Version** | 3.7 (D-071 deferred direction: coordinator projects, scrum record store and progress bars, Markdown memory; D-070 external benchmark suite; EXP-1 unchanged; earlier decisions in `docs/DECISIONS.md`) |
+| **Date** | 2026-12-21 |
 | **Status** | Planning / pre-MVP. Re-scoped 2026-12-09 (Decisions D-019–D-024); the superseded orchestrator-first scope is preserved in §8, not deleted |
 | **Working title** | Catalysta |
 | **Primary language** | Rust (core), TypeScript (frontend) |
@@ -66,7 +66,7 @@ Specifically, each of the following is a failure:
 - **Single agent.** No orchestrator mode, subagents, worker profiles, task/subtask/todo scheduler, or stalled-agent detection and escalation (**[DEFERRED]**, §8.1). Every conversation is a single direct conversation with one model.
 - No separate models, providers, or machines per agent role. No Anthropic-compatible (Messages API) provider; the MVP supports OpenAI-compatible endpoints only.
 - **No full persistent knowledge base**: no semantic/vector search, no source-code indexing, no historical-conversation retrieval, no knowledge subagent (**[DEFERRED]**, §8). Project memory (§4.6) is the MVP's lightweight substitute and is structured/keyword only.
-- **No scrum views in the MVP.** Backlog/Sprint/Task tabs are a planned v2 layer over project memory (§8.2). The MVP only guarantees the schema can support them (`MEM-13`).
+- **No scrum views in the MVP.** Backlog/Sprint/Task tabs are a planned v2 layer (§8.2); since D-071 they use their own SQLite scrum record store rather than project memory.
 - No mobile/PWA interface, no remote access or remote supervision, no network-exposed server (**[DEFERRED]**, §8).
 - No MCP, LSP, debugger integration, or extension system.
 - No automatic Git staging or committing by the model. Git operations in the Git panel are user actions (`GIT-4`, `GIT-5`).
@@ -466,6 +466,8 @@ Branches are opened/closed by the following sources, in order of reliability. In
 ### 4.6 Project memory
 
 Project memory is a structured, agent-maintained store of typed entries that records what the project's agent and user have *concluded*, outside the model's context. It is a lightweight replacement for the deferred knowledge base: no semantic indexing and no embeddings. It also holds the data that a later scrum-style view would be built on (`MEM-13`, §8.2).
+
+> **Pending revision (D-071, 2026-12-21).** The PO has directed that project memory be kept as **Markdown files** with an index loaded each session, and that the agent record **anything it needs to remember**, not only the fixed types below. Backlog items, sprints, and todo lists move to a separate SQLite scrum record store (§8.2). This section and `AC-MEM-*` are rewritten under PB-089 before any memory work starts; until then the text below is the record of the earlier design, not the build target. Requirements that are not about storage or types (trust `MEM-9`, `PI-11`; limits `MEM-14`; context integration `MEM-8`) are expected to carry over.
 
 - `MEM-1` **Purpose and relation to the ledger.** The ledger (`CX-1`) is the immutable record of *what happened*. Project memory is the curated record of *what was decided, learned, and planned*. Memory entries reference ledger items; they never replace them, and folding or truncating context never deletes a memory entry.
 - `MEM-2` **Entry types (MVP).** `decision`, `architecture_note`, `known_issue`, `dead_end`, `backlog_item`, `plan`. The type registry is extensible without migrating existing entries. Types `sprint` and `task` are **reserved** for the v2 scrum layer (§8.2); the MVP MUST NOT ship tools or UI for them.
@@ -868,7 +870,9 @@ Nothing below was deleted. Each item keeps its requirement text or plan referenc
 | Reviewer-subagent "Auto-approve" permission mode | MVP | Deferred | §2.1 | PB-016 (reduced) |
 | Full persistent knowledge base: semantic/hybrid search, source indexing, historical conversation retrieval, consolidation | Post-MVP (a narrowed record store was MVP, PB-035) | Deferred; project memory replaces it in the MVP | §8.3 Phases 8–10; OCM §10 | PB-049 (PB-035 re-scoped) |
 | Mobile / remote agent supervision (PWA) | Post-MVP Phase 7 | Deferred (unchanged) | §8.3 Phase 7 | PB-034 |
-| Scrum-style views (Backlog / Sprint / Task) | Not planned | Planned v2 layer over project memory | §8.2 | PB-051 |
+| Scrum-style views (Backlog / Sprint / Task) | Not planned | Planned v2 layer; since D-071 a SQLite scrum record store with a Scrum tab and progress bars | §8.2 | PB-051, PB-090 |
+| Project mode setting (Classic / Coordinator) with coordinator threads, user-message forwarding, and a concurrency setting (D-071) | Not planned | Deferred; one request at a time first, parallel threads later | §8.1.4 | PB-087, PB-088 |
+| Markdown project memory with free-form entries and a session index (D-071) | Not planned | Deferred; replaces the §4.6 storage and type design, gated with project memory | §4.6 note | PB-089 |
 | Live agent-edit follow, per-hunk revert, review-before-apply | MUST | SHOULD | §4.1 (`ED-7`, `ED-8`, `ED-11`) | PB-025 (reduced) |
 
 ### 8.1 Deferred requirements, preserved: orchestrator mode and subagents
@@ -922,16 +926,24 @@ Nothing below was deleted. Each item keeps its requirement text or plan referenc
 | AC-OR-5 | Isolation: a subagent's first request contains no orchestrator history beyond the brief (asserted); after completion the orchestrator view contains only summary + status + changed files |
 | AC-OR-6 | Full subagent transcript persisted and viewable; `files_changed` matches ground truth |
 
-### 8.2 Planned v2 layer: scrum-style views over project memory
+#### 8.1.4 Coordinator projects (D-071, 2026-12-21)
 
-A future direction, not an MVP deliverable. A scrum-style interface with **Backlog**, **Sprint**, and **Task** tabs, built as *views over the project memory store* (§4.6), not as a separate system:
+**[DEFERRED]** Post-MVP. This is the form the PO wants §8.1 to take when it is reinstated, modeled on Claude's projects: a coordinator chat that opens threads with subagents.
 
-- **Backlog tab:** `backlog_item` entries ordered by priority, filtered by status, with estimates.
-- **Sprint tab:** `sprint` entries (reserved type) with `backlog_item`s attached through `in_sprint` links, and status-derived progress.
-- **Task tab:** `task` entries (reserved type) linked `child_of` a backlog item, with status and acceptance criteria.
-- The agent and the user edit the same entries through the same tools (`MEM-7`), so the scrum view is another lens on shared state. The `backlog_item` status vocabulary already matches `DYNAMIC-SCRUM.md`.
+- `OR-15` **Project mode setting.** Each project has a mode chosen by the user: **Classic**, one agent working in the project folder (the MVP model, D-044), or **Coordinator**, where the project's main chat is the coordinator (`OR-1`) and work runs in **threads**. A thread is a subagent run (`OR-2`–`OR-4`) shown as its own conversation the user can open, read, and stop; it starts from a fresh context holding only its brief, and returns only its summary, status, and changed files to the coordinator. Changing a project's mode never deletes chats or threads.
+- `OR-16` **Messages both ways.** A thread forwards its errors and stuck states to the coordinator (`OR-10`, `OR-11`). The coordinator may also forward a message the user wrote in the coordinator chat to a running or paused thread, whole or with the coordinator's note; the thread receives it labeled with its origin as user text relayed by the coordinator. The coordinator decides whether a message is for itself or a thread; the user can also write in a thread directly (`OR-8`). A relayed message carries the same authority as the user's own words only when the user wrote it; text the coordinator adds is data to the thread (`PI-1`).
+- `OR-17` **Concurrency setting.** A user setting gives the most model requests that may run at once across the coordinator and its threads. The first delivery (PB-087) supports only **one at a time**: the coordinator waits while a thread runs, as `OR-5` and `PR-9` require. A later delivery (PB-088) allows more than one, with rules that keep two threads from editing the same files and a request queue that respects the provider's limits.
 
-**Design constraints applied now (`MEM-13`):** typed entries, explicit status fields, nullable priority and estimate, `child_of` and `in_sprint` links, stable IDs, and revision history. Not committed: sprint/task tools or UI, velocity analytics, multi-user support, generating `DYNAMIC-SCRUM.md` from memory.
+### 8.2 Planned v2 layer: scrum record store, Scrum tab, and progress bars
+
+A future direction, not an MVP deliverable. *Revised by D-071 (2026-12-21): the scrum data is its own SQLite record store, not views over project memory (which becomes Markdown, §4.6 note).*
+
+- **Records.** Backlog items, sprints, and each sprint's todo items are rows in the workspace's SQLite database with stable IDs, a recorded status, nullable priority and estimate, links (todo item to backlog item, backlog item to sprint, sprint to its plan), and revision history. Backlog statuses match `DYNAMIC-SCRUM.md`.
+- **Agent tools.** The agent creates and updates these records through tools instead of keeping backlogs and todo lists in files. Keeping the backlog and the current sprint's todo list current is part of the agent's normal work (`SP-5`), not something the views ask for.
+- **Scrum tab.** A Scrum (or project management) tab shows the backlog, a board by status, each sprint, and its todo list. The agent and the user edit the same records.
+- **Progress bars.** Along the top of a project: one long bar for **project progress** (done backlog items over the whole backlog) and, below it, a shorter bar per **sprint** (done todo items over that sprint's todo list; for a closed sprint, its final state). Values come only from recorded statuses, so the bars need no extra agent output and no reading of files. Progress weights by estimate where every item has one and otherwise counts items, and the bar says which it used, since it is an estimate. Clicking a sprint's bar opens that sprint's plan.
+
+Not committed: velocity analytics, burndown charts, multi-user support, generating `DYNAMIC-SCRUM.md` from the store.
 
 ### 8.3 Later phases
 
@@ -948,10 +960,10 @@ Codebase semantic + keyword hybrid search (tree-sitter-based chunking), project-
 Dedicated knowledge role with same-model queued execution and independent asynchronous execution on a separate model.
 
 **Phase 11: Scrum views (planned v2 layer)**
-Backlog / Sprint / Task views over project memory (§8.2). Order relative to other post-MVP phases is not fixed.
+The scrum record store, Scrum tab, and progress bars (§8.2, D-071). Order relative to other post-MVP phases is not fixed.
 
 **Phase 12: Orchestration and subagents (deferred from the MVP)**
-Everything in §8.1 and the OCM plan: Manager mode, isolated workers, task/subtask scheduling, escalation, and user-approved rollover. Reinstating it requires a Decisions Log entry and a fresh look at which parts folding actually needs.
+Everything in §8.1 and the OCM plan: Manager mode, isolated workers, task/subtask scheduling, escalation, and user-approved rollover. Delivered first as Coordinator projects with one request at a time (§8.1.4, PB-087), then parallel threads (PB-088). Reinstating it requires a Decisions Log entry and a fresh look at which parts folding actually needs.
 
 **Later**
 **System prompt profiles** (D-055): named sets of the nine prompts (e.g., "Strict Engineering", "Rust Development") that can be created, duplicated, renamed, deleted, imported, exported, assigned to provider profiles, and compared against the defaults, with per-prompt restore and version history; `SP-3` already keys overrides by prompt set, so no data migration is needed. Additional specialised modes. **Anthropic-compatible provider** (Messages API, thinking blocks, prompt caching; PD-21); **per-subagent provider/model selection** in the Agents settings page (PD-22); MCP client and external tool trust model; automatic model routing; concurrent subagents; research/web tools; LSP and debugger integration; dependency/symbol graphs; Git hosting and issue-tracker integrations; native mobile apps; user-configurable agent workflows; adaptive, model-specific context strategies.
