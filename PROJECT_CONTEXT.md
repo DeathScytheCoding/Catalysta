@@ -1,6 +1,6 @@
 # Catalysta — Project Context
 
-> Last updated: 2026-12-18 (Sprint 7 scored nights under way; research roadmap D-069 and benchmark suite D-070 merged from `main`; America/Indianapolis, UTC-5).
+> Last updated: 2026-12-23 (EXP-1 complete, ITERATE proposed as D-071; research roadmap D-069 and benchmark suite D-070 merged from `main`; America/Indianapolis, UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
 > exact build/test commands, and what hurt while working here.
 
@@ -354,17 +354,14 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 7 is built up to the scored runs** (S7-01 to S7-09, S7-12 done; task statuses in
-[`plans/sprint-7.md`](plans/sprint-7.md)). Nothing is pushed. The freeze is amended for Arm C (D-067, confirmed; D-068 relaxes `AC-EX-4`'s user-requirement part to 54 of 56);
-the scored runner is frozen in `Catalysta-pilot\bin-scored-2` (`3dad0d9`) and Arm R's 12 reused records are placed
-in `Catalysta-pilot\out-scored`. Next: the PO starts one scored night per evening with
-`experiments/exp-1/run-scored-night.ps1` (resumes each night, about 4-5 nights). After the last night:
-`catalysta-exp probe --plan experiments/exp-1/plan.json --out <out-scored>`, then `catalysta-exp analyze --out
-<out-scored>`, then `docs/experiments/exp-1-results.md` from `analysis.md`, the gate decision for the PO to confirm,
-and the Sprint Review.
+**Sprint 7: EXP-1 is complete (2026-12-23).** All 60 scored runs and their retention probes are done; results in
+[`docs/experiments/exp-1-results.md`](docs/experiments/exp-1-results.md) (run data in `Catalysta-pilot\out-scored`). The decision
+rule gives **ITERATE**, proposed as D-071 with a remediation focus (K-040 to K-042) and the re-run's design problems. Nothing is
+pushed. Next: the PO confirms D-071; then the PO reviews the Sprint Review in [`plans/sprint-7.md`](plans/sprint-7.md) and approves
+the push and pull request.
 
-**Open for the PO:** running the scored nights (keep the machine idle while they run); whether the spec should bound total pinned user
-content (K-033); K-039 (AC-CX-2 and AC-CX-8 at 8k) after the gate.
+**Open for the PO:** confirm D-071 (ITERATE), its remediation focus and the re-run design problems; the order of the remediation sprint
+and the refactor sprint after Sprint 08 (the dev-standards migration, authorized to start once Sprint 7 merges); K-039 and K-033.
 
 **EXP-1 endpoint (from the PO):** `http://127.0.0.1:8080` (PolyStrata), model `qwen4-35b-a3b-ud-q3_k_xl` at reasoning
 `high` (D-047; was Tiel Coder), 131,072-token context, one slot, no API key (set in `experiments/exp-1/plan.json`).
