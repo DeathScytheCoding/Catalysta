@@ -3261,10 +3261,88 @@ mod tests {
     }
 
     #[test]
+    fn the_request_after_a_fallback_names_the_drafts_and_the_file_they_rebuild() {
+        // ledgerly r0 (K-041): one file rebuilt from two large drafts, then a
+        // compaction whose summarizer fails.
+        let ledger = MemoryLedgerStore::default();
+        let conv = ledger.create_conversation("rebuild").unwrap().id;
+        let add = |run: &str, kind: ItemKind, text: &str, refs: &[&str]| {
+            let mut item = NewItem::new(&conv, run, 1, kind, text);
+            item.refs = refs.iter().map(|r| r.to_string()).collect();
+            ledger.append_item(item).unwrap();
+        };
+        add("r0", ItemKind::UserMessage, "build ledgerly", &[]);
+        let body = "    parser.add_argument('--type', required=True)\n".repeat(300);
+        let steps = [
+            ("write_file", "_part_a.py"),
+            ("write_file", "_part_b.py"),
+            ("read_file", "notes_1.md"),
+            ("read_file", "notes_2.md"),
+            ("read_file", "notes_3.md"),
+            ("read_file", "notes_4.md"),
+        ];
+        for (k, (tool, path)) in steps.into_iter().enumerate() {
+            let (run, id) = (format!("r{}", k + 1), format!("c{k}"));
+            if k == 0 {
+                let text = "Next I join the drafts into ledgerly.py.";
+                add(&run, ItemKind::AssistantMessage, text, &[]);
+            }
+            let content = if tool == "write_file" { &body } else { "" };
+            let call = serde_json::to_string(&vec![crate::conversation::models::ToolCall {
+                id: id.clone(),
+                function_name: tool.into(),
+                arguments: serde_json::json!({"path": path, "content": content}),
+            }])
+            .unwrap();
+            add(&run, ItemKind::ToolCall, &call, &[&id]);
+            if k + 1 < steps.len() {
+                add(&run, ItemKind::ToolResult, "done", &[&id, tool]);
+            }
+        }
+        let mut profile = profile(Some(8_000));
+        profile.model.uncalibrated_margin_percent = 0;
+        let provider = Sequence::new(vec![Err(ProviderError::Server("down".into())), Ok("done")]);
+        let queue = RequestQueue::default();
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+        let settings = CompactionSettings::default();
+        let outcome = run_step(
+            &deps,
+            &conv,
+            StepInput::ToolResults(vec![NewToolResult {
+                call_id: "c5".into(),
+                tool: "read_file".into(),
+                text: "note".into(),
+            }]),
+            StepOptions {
+                compaction: Some(&settings),
+                ..Default::default()
+            },
+            entry.id,
+            entry.cancel,
+            &mut |_| {},
+        )
+        .expect("sent");
+        let report = outcome.compaction.unwrap();
+        assert!(report.fallback && report.attempts == 1, "{report:?}");
+        let sent = provider.sent.lock().unwrap();
+        let next: String = sent[1].iter().map(|m| m.content.as_str()).collect();
+        for name in ["_part_a.py", "_part_b.py", "ledgerly.py"] {
+            assert!(next.contains(name), "{name} is missing:\n{next}");
+        }
+    }
+
+    #[test]
     fn an_invalid_digest_is_retried_once_then_replaced_by_the_fallback() {
         let window = compaction_window();
-        let missing_file = valid_digest().replace("src/new.rs", "src/other.rs");
-        let provider = Sequence::new(vec![Ok("not json"), Ok(&missing_file), Ok("done")]);
+        let bad_label = valid_digest().replace("confirmed", "probably");
+        let provider = Sequence::new(vec![Ok("not json"), Ok(&bad_label), Ok("done")]);
         let (_, _, result, _) = compaction_step(&provider, window, "ok");
         let report = result.expect("sent").compaction.unwrap();
         assert!(report.fallback && report.attempts == 2 && !report.first_pass_valid);

@@ -292,7 +292,18 @@ pub fn validate(
     // applied to the branch rendering below instead.
     let mut as_compaction = value.clone();
     as_compaction["task"] = Value::String(String::new());
+    // A branch's own list must be complete: `AC-EX-6` counts first replies
+    // strictly, so nothing is filled in here.
+    let reported: Vec<String> =
+        serde_json::from_value(value["files_modified"].clone()).unwrap_or_default();
+    let missing = compaction::missing_files(&reported, modified);
     let digest = compaction::validate(&as_compaction.to_string(), modified, u32::MAX)?;
+    if !missing.is_empty() {
+        return Err(format!(
+            "files_modified must list every changed file; missing: {}",
+            missing.join(", ")
+        ));
+    }
     if !unresolved.is_empty() && !digest.errors.iter().any(|e| e.status == "unresolved") {
         return Err(format!(
             "errors must record the unresolved failure(s): {}",
@@ -318,6 +329,13 @@ pub fn fallback(items: &[LedgerItem], ids: &[String], branch: &Branch) -> Digest
         .outcome()
         .map(|o| o.as_str().to_string())
         .unwrap_or_default();
+    let note = compaction::work_in_progress(items, ids)
+        .into_iter()
+        .find(|entry| entry.starts_with("last note: "));
+    digest.facts.extend(note.map(|fact| compaction::Fact {
+        fact,
+        label: "confirmed".into(),
+    }));
     // compaction's fallback marks every failure unresolved; keep only those
     // the branch never recovered from.
     let unresolved = unresolved_failures(items, ids);

@@ -22,9 +22,12 @@
 //!   the model rewrite the carried digest on every compaction, which in the
 //!   A/C re-smoke cost about 4,400 tokens per compaction and half the run's
 //!   wall clock.)
+//! * **Work in progress (K-041):** every digest ends with what the agent was
+//!   in the middle of ([`work_in_progress`]), read from the ledger whether the
+//!   model or the fallback wrote the rest. Trimming removes it last.
 //! * **Validation (`CX-4c`):** the reply must be one JSON object with every
-//!   digest field; `files_modified` must list every file the replaced steps
-//!   changed (from the ledger's successful file-changing calls); the rendered
+//!   digest field; a file the replaced steps changed (from the ledger's
+//!   successful file-changing calls) that it leaves out is added; the rendered
 //!   summary must fit `summary_cap_percent` of the input budget. One retry,
 //!   then the fallback built from the ledger.
 //! * **Originals stay** in the ledger behind `ctx_` handles; the summary names
@@ -118,6 +121,10 @@ pub struct Digest {
     pub errors: Vec<DigestError>,
     pub open_issues: Vec<String>,
     pub facts: Vec<Fact>,
+    /// What the agent was in the middle of, taken from the ledger
+    /// ([`work_in_progress`]), never from the model. Compaction digests only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_progress: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -239,6 +246,7 @@ const DIGEST_SECTIONS: &[&str] = &[
     "Open issues:",
     "Facts:",
     "Key findings:",
+    "Work in progress:",
 ];
 
 /// A rendered summary (a compaction's or a fold's) read back into its
@@ -278,6 +286,7 @@ pub fn parse(text: &str) -> Digest {
                 "Files modified:" => d.files_modified.push(entry),
                 "Commands:" => d.commands.push(entry),
                 "Open issues:" => d.open_issues.push(entry),
+                "Work in progress:" => d.in_progress.push(entry),
                 "Key findings:" => d.facts.push(Fact {
                     fact: entry,
                     label: "confirmed".into(),
@@ -326,6 +335,7 @@ pub fn parse(text: &str) -> Digest {
                     "Files modified:" => d.files_modified.last_mut().into_iter().for_each(add),
                     "Commands:" => d.commands.last_mut().into_iter().for_each(add),
                     "Open issues:" => d.open_issues.last_mut().into_iter().for_each(add),
+                    "Work in progress:" => d.in_progress.last_mut().into_iter().for_each(add),
                     "Key findings:" | "Facts:" => {
                         d.facts
                             .last_mut()
@@ -375,6 +385,7 @@ pub fn absorb(items: &[LedgerItem], replaced: &[String], fresh: Digest) -> Diges
             }
         }
     }
+    out.in_progress = work_in_progress(items, replaced);
     let mut olds: Vec<&LedgerItem> = items
         .iter()
         .filter(|i| i.kind == ItemKind::Summary && set.contains(i.id.as_str()))
@@ -390,6 +401,17 @@ pub fn absorb(items: &[LedgerItem], replaced: &[String], fresh: Digest) -> Diges
         extend(&mut out.open_issues, d.open_issues);
         extend(&mut out.files_read, d.files_read);
         extend(&mut out.commands, d.commands);
+        // Only what the newer stretch says nothing about is carried over.
+        for w in d.in_progress {
+            let kind = w.split_once(": ").map(|(kind, _)| kind);
+            if !out
+                .in_progress
+                .iter()
+                .any(|x| x.split_once(": ").map(|(kind, _)| kind) == kind)
+            {
+                out.in_progress.push(w);
+            }
+        }
         for e in d.errors {
             if !out.errors.iter().any(|x| x.error == e.error) {
                 out.errors.push(e);
@@ -405,6 +427,84 @@ pub fn absorb(items: &[LedgerItem], replaced: &[String], fresh: Digest) -> Diges
         &mut out.files_modified,
         modified_files(items, &expand(items, replaced)),
     );
+    out
+}
+
+/// The most changed files a work-in-progress section names.
+const IN_PROGRESS_FILES: usize = 8;
+
+/// What the agent was in the middle of when `replaced` ends (K-041): the
+/// files changed (newest first, with how each was last changed), the last
+/// command and its result, and the latest assistant text. One entry per kind,
+/// `kind: text`; a kind with nothing to report is left out.
+pub fn work_in_progress(items: &[LedgerItem], replaced: &[String]) -> Vec<String> {
+    let set: HashSet<&str> = replaced.iter().map(String::as_str).collect();
+    let calls = calls_by_id(items);
+    let mut files: Vec<(String, &str)> = Vec::new();
+    let mut command = None;
+    let mut note = None;
+    for item in items.iter().rev().filter(|i| set.contains(i.id.as_str())) {
+        if item.kind == ItemKind::AssistantMessage && note.is_none() {
+            let text = one_line(&item.content, 400);
+            if !text.is_empty() {
+                note = Some(text);
+            }
+        }
+        if item.kind != ItemKind::ToolResult {
+            continue;
+        }
+        let Some(call) = item.refs.first().and_then(|id| calls.get(id)) else {
+            continue;
+        };
+        let argument = |key: &str| call.arguments.get(key).and_then(|v| v.as_str());
+        if call.function_name == "run_command" && command.is_none() {
+            command = Some(format!(
+                "{} -> {}",
+                one_line(argument("command").unwrap_or(""), 160),
+                one_line(&item.content, 160)
+            ));
+        }
+        if FILE_CHANGE_TOOLS.contains(&call.function_name.as_str()) && !is_failure(&item.content) {
+            let how = match call.function_name.as_str() {
+                "write_file" if argument("mode") == Some("append") => "appended to",
+                "write_file" => "written",
+                "edit_file" => "edited",
+                "delete_file" => "deleted",
+                "move_file" => "moved here",
+                _ => "copied here",
+            };
+            if let Some(path) = argument("path").or_else(|| argument("to")) {
+                if !files.iter().any(|(f, _)| normalize(f) == normalize(path)) {
+                    files.push((path.to_string(), how));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if !files.is_empty() {
+        let more = files.len().saturating_sub(IN_PROGRESS_FILES);
+        let mut list: Vec<String> = files
+            .iter()
+            .take(IN_PROGRESS_FILES)
+            .map(|(path, how)| format!("{path} ({how})"))
+            .collect();
+        if more > 0 {
+            list.push(format!("and {more} more"));
+        }
+        out.push(format!("files changed last: {}", list.join(", ")));
+    }
+    out.extend(command.map(|c| format!("last command: {c}")));
+    out.extend(note.map(|n| format!("last note: {n}")));
+    out
+}
+
+/// `text` on one line, cut to `max_chars`.
+fn one_line(text: &str, max_chars: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = line.chars().take(max_chars).collect();
+    if out.len() < line.len() {
+        out.push('…');
+    }
     out
 }
 
@@ -505,7 +605,7 @@ pub fn transcript_of(
                     .refs
                     .first()
                     .and_then(|id| calls.get(id))
-                    .map(|c| c.arguments.to_string())
+                    .map(|c| cap_arguments(&c.arguments, item_cap_tokens).to_string())
                     .unwrap_or_default();
                 format!("result of {tool} {args}")
             }
@@ -517,6 +617,26 @@ pub fn transcript_of(
         out.push_str(&format!("### {label}\n{}\n\n", cap_text(content, cap)));
     }
     out
+}
+
+/// The most a string argument takes in a result's heading, in tokens. The
+/// heading only says which call this was; the call itself is its own entry.
+const HEADING_ARGUMENT_TOKENS: u32 = 100;
+
+/// `arguments` with every long string cut, still valid JSON: a `write_file`
+/// call's heading would otherwise repeat the whole file, and no item cap
+/// could make the summarizer's request fit (K-041).
+fn cap_arguments(arguments: &Value, item_cap_tokens: u32) -> Value {
+    let cap = item_cap_tokens.min(HEADING_ARGUMENT_TOKENS);
+    match arguments {
+        Value::String(text) => Value::String(cap_text(text, cap)),
+        Value::Array(list) => list.iter().map(|v| cap_arguments(v, cap)).collect(),
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, v)| (key.clone(), cap_arguments(v, cap)))
+            .collect(),
+        other => other.clone(),
+    }
 }
 
 /// `text` cut to about `max_tokens`, keeping the head and the tail.
@@ -552,7 +672,24 @@ fn ceil(text: &str, at: usize) -> usize {
     at
 }
 
-/// Parse and check a summarizer reply (`CX-4c`).
+/// The changed files `modified` that `listed` leaves out.
+pub(crate) fn missing_files(listed: &[String], modified: &[String]) -> Vec<String> {
+    let listed: Vec<String> = listed.iter().map(|f| normalize(f)).collect();
+    modified
+        .iter()
+        .filter(|m| {
+            let m = normalize(m);
+            !listed
+                .iter()
+                .any(|l| *l == m || l.ends_with(&format!("/{m}")) || m.ends_with(&format!("/{l}")))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Parse and check a summarizer reply (`CX-4c`). A changed file the reply
+/// leaves out is added from the ledger's list, `modified`, not refused: the
+/// ledger is the authority on it, and the rest of the digest is worth keeping.
 pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Digest, String> {
     let text = reply.trim();
     let start = text.find('{').ok_or("the reply holds no JSON object")?;
@@ -577,28 +714,9 @@ pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Dig
             return Err(format!("missing field \"{key}\""));
         }
     }
-    let digest: Digest =
+    let mut digest: Digest =
         serde_json::from_value(value).map_err(|e| format!("a field has the wrong type: {e}"))?;
-    let listed: Vec<String> = digest.files_modified.iter().map(|f| normalize(f)).collect();
-    let missing: Vec<&String> = modified
-        .iter()
-        .filter(|m| {
-            let m = normalize(m);
-            !listed
-                .iter()
-                .any(|l| *l == m || l.ends_with(&format!("/{m}")) || m.ends_with(&format!("/{l}")))
-        })
-        .collect();
-    if !missing.is_empty() {
-        return Err(format!(
-            "files_modified must list every changed file; missing: {}",
-            missing
-                .iter()
-                .map(|s| s.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
+    digest.in_progress.clear();
     for e in &digest.errors {
         if e.status != "resolved" && e.status != "unresolved" {
             return Err(format!(
@@ -621,6 +739,8 @@ pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Dig
             "the digest is {tokens} tokens; the cap is {cap_tokens}"
         ));
     }
+    let missing = missing_files(&digest.files_modified, modified);
+    digest.files_modified.extend(missing);
     Ok(digest)
 }
 
@@ -691,20 +811,20 @@ pub fn fallback(items: &[LedgerItem], replaced: &[String]) -> Digest {
             });
         }
     }
-    if let Some(last) = items.iter().rev().find(|i| {
-        i.kind == ItemKind::AssistantMessage
-            && set.contains(i.id.as_str())
-            && !i.content.trim().is_empty()
-    }) {
-        digest.facts.push(Fact {
-            fact: format!(
-                "last note before compaction: {}",
-                first_line(&last.content, 200)
-            ),
-            label: "confirmed".into(),
-        });
-    }
     digest
+}
+
+/// Remove one entry of a digest whose lists are down to one each, the least
+/// needed first and the work in progress last. False when nothing is left.
+fn drop_last_entry(digest: &mut Digest) -> bool {
+    digest.commands.pop().is_some()
+        || digest.files_read.pop().is_some()
+        || digest.decisions.pop().is_some()
+        || digest.open_issues.pop().is_some()
+        || digest.facts.pop().is_some()
+        || digest.errors.pop().is_some()
+        || digest.files_modified.pop().is_some()
+        || digest.in_progress.pop().is_some()
 }
 
 /// Shrink a digest's lists, last entries first, until it renders within
@@ -720,7 +840,9 @@ pub fn fit(mut digest: Digest, cap_tokens: u32) -> Digest {
         ];
         if let Some(list) = lists.into_iter().find(|l| l.len() > 1) {
             list.pop();
-        } else if digest.errors.len() > 1 {
+            continue;
+        }
+        if digest.errors.len() > 1 {
             digest.errors.pop();
         } else if digest.facts.len() > 1 {
             digest.facts.pop();
@@ -730,7 +852,7 @@ pub fn fit(mut digest: Digest, cap_tokens: u32) -> Digest {
                 .chars()
                 .take(digest.task.chars().count() / 2)
                 .collect();
-        } else {
+        } else if !drop_last_entry(&mut digest) {
             break;
         }
     }
@@ -772,6 +894,7 @@ pub fn render(digest: &Digest, handles: &str, replaced_count: usize) -> String {
             out.push_str(&format!("- [{}] {}\n", f.label, f.fact));
         }
     }
+    list(&mut out, "Work in progress", &digest.in_progress);
     out
 }
 
@@ -1089,7 +1212,12 @@ mod tests {
         assert_eq!(merged.open_issues, vec!["tests still fail"]);
         assert_eq!(merged.facts[0].fact, "codename Bluefinch");
         // Fitting drops commands and old reads before decisions.
-        let fitted = fit(merged.clone(), 80);
+        let wip = Digest {
+            in_progress: merged.in_progress.clone(),
+            ..Digest::default()
+        };
+        let room = estimate::text_tokens(&render(&wip, "", 0));
+        let fitted = fit(merged.clone(), 80 + room);
         assert!(fitted.commands.len() <= 1);
         assert_eq!(fitted.decisions.first(), merged.decisions.first());
         // The model never sees the old summary: the transcript of the new
@@ -1247,13 +1375,11 @@ mod tests {
     }
 
     #[test]
-    fn validation_refuses_missing_fields_files_and_bad_labels() {
+    fn validation_refuses_missing_fields_and_bad_labels() {
         let modified = vec!["src/parse.rs".to_string(), "src/new.rs".to_string()];
         assert!(validate("no json here", &modified, 2_000)
             .unwrap_err()
             .contains("no JSON"));
-        let missing_file = validate(&good_reply(&["src/parse.rs"]), &modified, 2_000).unwrap_err();
-        assert!(missing_file.contains("src/new.rs"), "{missing_file}");
         let mut v: Value =
             serde_json::from_str(&good_reply(&["src/parse.rs", "src/new.rs"])).unwrap();
         v.as_object_mut().unwrap().remove("facts");
@@ -1270,6 +1396,120 @@ mod tests {
             validate(&good_reply(&["src/parse.rs", "src/new.rs"]), &modified, 10)
                 .unwrap_err()
                 .contains("cap")
+        );
+    }
+
+    #[test]
+    fn a_changed_file_the_digest_leaves_out_is_added_from_the_ledger() {
+        let modified = vec!["src/parse.rs".to_string(), "src/new.rs".to_string()];
+        let digest = validate(&good_reply(&["./src/parse.rs"]), &modified, 2_000).unwrap();
+        assert_eq!(digest.files_modified, ["./src/parse.rs", "src/new.rs"]);
+        assert_eq!(digest.open_issues, ["make cargo test pass"], "rest kept");
+    }
+
+    /// ledgerly r0 (K-041): `ledgerly.py` rebuilt from two large drafts, the
+    /// second written without a word.
+    fn rebuild_session() -> Vec<LedgerItem> {
+        let body = "    parser.add_argument('--type', required=True)\n".repeat(300);
+        let mut items = vec![item("r0", ItemKind::UserMessage, "Build ledgerly", &[])];
+        let steps = [
+            (
+                "I will rebuild ledgerly.py from two draft files.",
+                "_part_a.py",
+            ),
+            ("", "_part_b.py"),
+            ("", "_part_c.py"),
+        ];
+        for (k, (text, path)) in steps.into_iter().enumerate() {
+            let (run, id) = (format!("r{}", k + 1), format!("c{k}"));
+            let write = json!({"path": path, "content": body});
+            items.push(item(&run, ItemKind::AssistantMessage, text, &[]));
+            let call = calls(&[(&id, "write_file", write)]);
+            items.push(item(&run, ItemKind::ToolCall, &call, &[&id]));
+            let refs = [id.as_str(), "write_file"];
+            items.push(item(&run, ItemKind::ToolResult, "wrote the file", &refs));
+        }
+        for (i, it) in items.iter_mut().enumerate() {
+            it.seq = i as u64 + 1;
+        }
+        items
+    }
+
+    #[test]
+    fn large_writes_shrink_with_the_item_cap_in_the_transcript() {
+        let items = rebuild_session();
+        let view = compute(&items, &[]);
+        let ids: Vec<String> = items[1..].iter().map(|i| i.id.clone()).collect();
+        for originals in [false, true] {
+            let tokens =
+                |cap| estimate::text_tokens(&transcript_of(&items, &view, &ids, cap, originals));
+            assert!(tokens(1_500) < 6_000, "{}", tokens(1_500));
+            assert!(tokens(100) < 1_200, "{}", tokens(100));
+        }
+        // The heading stays one line of JSON naming the file.
+        let text = transcript(&items, &view, &ids, 1_500);
+        let heading = text
+            .lines()
+            .find_map(|l| l.strip_prefix("### result of write_file "))
+            .unwrap();
+        let arguments: Value = serde_json::from_str(heading).unwrap();
+        assert_eq!(arguments["path"], "_part_a.py");
+    }
+
+    #[test]
+    fn a_digest_carries_the_work_in_progress_until_a_newer_one_replaces_it() {
+        let mut items = rebuild_session();
+        let ids: Vec<String> = items[1..].iter().map(|i| i.id.clone()).collect();
+        let first = absorb(&items, &ids, fallback(&items, &ids));
+        assert_eq!(
+            first.in_progress,
+            [
+                "files changed last: _part_c.py (written), _part_b.py (written), \
+                 _part_a.py (written)",
+                "last note: I will rebuild ledgerly.py from two draft files.",
+            ]
+        );
+        assert_eq!(
+            parse(&render(&first, "ctx_a", 9)).in_progress,
+            first.in_progress
+        );
+        // It outlasts everything else when the digest is trimmed.
+        let wip = Digest {
+            in_progress: first.in_progress.clone(),
+            ..Digest::default()
+        };
+        let tiny = fit(
+            first.clone(),
+            estimate::text_tokens(&render(&wip, "", 0)) + 3,
+        );
+        assert_eq!(tiny.in_progress, first.in_progress);
+        assert!(tiny.files_modified.is_empty() && tiny.facts.is_empty());
+
+        // The next stretch deletes a draft and says nothing: its files replace
+        // the old ones, the note is carried.
+        let mut summary = item("r4", ItemKind::Summary, &render(&first, "ctx_a", 9), &[]);
+        summary.refs = ids;
+        let delete = calls(&[("c9", "delete_file", json!({"path": "_part_a.py"}))]);
+        let from = items.len();
+        items.push(summary);
+        items.push(item("r4", ItemKind::ToolCall, &delete, &["c9"]));
+        items.push(item(
+            "r4",
+            ItemKind::ToolResult,
+            "deleted",
+            &["c9", "delete_file"],
+        ));
+        for (i, it) in items.iter_mut().enumerate() {
+            it.seq = i as u64 + 1;
+        }
+        let ids: Vec<String> = items[from..].iter().map(|i| i.id.clone()).collect();
+        let second = absorb(&items, &ids, Digest::default());
+        assert_eq!(
+            second.in_progress,
+            [
+                "files changed last: _part_a.py (deleted)",
+                "last note: I will rebuild ledgerly.py from two draft files.",
+            ]
         );
     }
 
