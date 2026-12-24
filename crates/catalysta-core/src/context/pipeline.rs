@@ -1294,6 +1294,38 @@ fn summarizer_estimate(ctx: &CompactionContext<'_, '_>, messages: &[Message]) ->
     ctx.calibration.apply(raw, ctx.margin)
 }
 
+/// How many recent steps a compaction keeps whole, and the items it replaces.
+/// The most steps that reach `target` beside a summary at its cap, but at
+/// least [`compaction::TARGET_KEEP_STEPS`]; when none does, the fewest of
+/// those that fit the budget, which leaves the most room. When even those do
+/// not fit, the newest step alone (D-060), and the real summary's size
+/// decides later. A tail longer than the conversation replaces nothing, so
+/// shorter ones are tried.
+fn choose_tail(
+    ctx: &CompactionContext<'_, '_>,
+    items: &[LedgerItem],
+    operations: &[ContextOperation],
+    current: &[view::ViewItem],
+    settings: &CompactionSettings,
+    cap: u32,
+    target: u32,
+) -> (u32, Vec<String>) {
+    let most = settings.keep_steps.max(1);
+    let mut fitting = None;
+    for keep in (compaction::TARGET_KEEP_STEPS.min(most)..=most).rev() {
+        let replaced = compaction::select(items, current, keep);
+        if replaced.is_empty() {
+            continue;
+        }
+        match trial_estimate(ctx, items, operations, &replaced, "", cap) {
+            Some(tokens) if tokens <= target => return (keep, replaced),
+            Some(_) => fitting = Some((keep, replaced)),
+            None => {}
+        }
+    }
+    fitting.unwrap_or_else(|| (1, compaction::select(items, current, 1)))
+}
+
 /// Compact the oldest part of the view (`CX-7`). Returns `None`, with
 /// nothing committed, when there is nothing to compact or the result would
 /// still not fit: the caller then refuses (or sends, if the request already
@@ -1309,29 +1341,14 @@ fn compact_now(
     let current = view::compute(items, operations);
     let cap = (u64::from(ctx.budget.input_budget) * u64::from(settings.summary_cap_percent) / 100)
         .max(64) as u32;
-    // Keep the configured number of recent steps whole, or fewer when those
-    // alone would not fit next to a summary at its cap: a fixed tail refused
-    // once one large step filled a small window (D-060). The newest step is
-    // always kept. When no tail fits even then, summarize with the newest
-    // step alone and let the real summary's size decide below.
-    let mut keep = settings.keep_steps.max(1);
-    // An empty selection (no step older than the tail) also tries a
-    // shorter tail: a short conversation over budget can still be helped by
-    // summarizing all but its newest step.
-    let replaced = loop {
-        let replaced = compaction::select(items, &current, keep);
-        if keep == 1
-            || (!replaced.is_empty() && trial_fits(ctx, items, operations, &replaced, "", cap))
-        {
-            break replaced;
-        }
-        keep -= 1;
-    };
+    let target =
+        (u64::from(ctx.budget.input_budget) * u64::from(settings.target_percent) / 100) as u32;
+    let (keep, replaced) = choose_tail(ctx, items, operations, &current, settings, cap, target);
     if keep < settings.keep_steps {
         tracing::info!(
             kept_steps = keep,
             configured = settings.keep_steps,
-            "compaction keeps fewer recent steps so the request can fit"
+            "compaction keeps fewer recent steps to leave room"
         );
     }
     if replaced.is_empty() {
@@ -1445,7 +1462,7 @@ fn compact_now(
         }
     }
     report.fallback = digest.is_none() && !fresh.is_empty();
-    let digest = compaction::fit(
+    let mut digest = compaction::fit(
         compaction::absorb(
             items,
             &replaced,
@@ -1458,15 +1475,35 @@ fn compact_now(
         super::handle_for(&replaced[0]),
         super::handle_for(replaced.last().expect("non-empty"))
     );
-    let text = compaction::render(&digest, &handles, replaced.len());
-    let mut summary = NewItem::new(
-        ctx.conversation_id,
-        ctx.run_id,
-        ctx.turn,
-        ItemKind::Summary,
-        text,
-    );
-    summary.refs = replaced.clone();
+    let build = |digest: &compaction::Digest| {
+        let mut summary = NewItem::new(
+            ctx.conversation_id,
+            ctx.run_id,
+            ctx.turn,
+            ItemKind::Summary,
+            compaction::render(digest, &handles, replaced.len()),
+        );
+        summary.refs = replaced.clone();
+        summary
+    };
+    let mut summary = build(&digest);
+    // Still over the target with the shortest tail: trim the summary, if that
+    // is enough to reach it, but never below a third of its cap.
+    if let Some(tokens) = trial_estimate(
+        ctx,
+        items,
+        operations,
+        &replaced,
+        &summary.content,
+        summary.token_estimate,
+    ) {
+        let size = estimate::text_tokens(&compaction::render(&digest, "", 0));
+        let room = size.saturating_sub(tokens.saturating_sub(target));
+        if tokens > target && room >= cap / 3 {
+            digest = compaction::fit(digest, room);
+            summary = build(&digest);
+        }
+    }
     report.summary_tokens = summary.token_estimate;
     let operation = super::NewOperation::new(
         OperationKind::Compact,
@@ -1476,14 +1513,15 @@ fn compact_now(
     );
 
     // Commit only a compaction that makes the request fit (`CX-7`, `CX-11`).
-    let fits = trial_fits(
+    let fits = trial_estimate(
         ctx,
         items,
         operations,
         &replaced,
         &summary.content,
         summary.token_estimate,
-    );
+    )
+    .is_some();
 
     // The summarizer's usage is recorded whatever happens next (M3).
     if report.attempts > 0 {
@@ -1812,16 +1850,17 @@ fn fold_one(
     Ok(Some(report))
 }
 
-/// Whether the request would fit with `replaced` compacted into a summary of
-/// `summary_tokens` tokens (`summary_content` only feeds its hash).
-fn trial_fits(
+/// The request's estimate with `replaced` compacted into a summary of
+/// `summary_tokens` tokens (`summary_content` only feeds its hash), or `None`
+/// when it would not fit the budget.
+fn trial_estimate(
     ctx: &CompactionContext<'_, '_>,
     items: &[LedgerItem],
     operations: &[ContextOperation],
     replaced: &[String],
     summary_content: &str,
     summary_tokens: u32,
-) -> bool {
+) -> Option<u32> {
     let mut trial_items = items.to_vec();
     trial_items.push(LedgerItem {
         id: new_id("itm"),
@@ -1858,7 +1897,8 @@ fn trial_fits(
         ctx.margin,
         ctx.budget,
     )
-    .is_ok()
+    .ok()
+    .map(|(_, tokens)| tokens)
 }
 
 /// Raw token estimate of a message, for callers that check before enqueuing.
@@ -2240,6 +2280,8 @@ mod tests {
     struct Sequence {
         replies: Mutex<Vec<Result<NormalizedResponse, ProviderError>>>,
         sent: Mutex<Vec<Vec<Message>>>,
+        /// Answers every compaction request, when set, instead of `replies`.
+        digest: Option<String>,
     }
 
     impl Sequence {
@@ -2260,6 +2302,7 @@ mod tests {
                         .collect(),
                 ),
                 sent: Mutex::new(Vec::new()),
+                digest: None,
             }
         }
     }
@@ -2288,7 +2331,13 @@ mod tests {
             _cancel: Option<CancellationHandle>,
             _on_event: &mut dyn FnMut(NormalizedResponse) -> Result<(), ProviderError>,
         ) -> Result<NormalizedResponse, ProviderError> {
+            let summarize = messages[0]
+                .content
+                .starts_with(compaction::SUMMARIZER_PROMPT);
             self.sent.lock().unwrap().push(messages);
+            if let (true, Some(digest)) = (summarize, &self.digest) {
+                return Ok(NormalizedResponse::text(digest));
+            }
             let mut replies = self.replies.lock().unwrap();
             assert!(!replies.is_empty(), "an unexpected request was sent");
             replies.remove(0)
@@ -3510,6 +3559,112 @@ mod tests {
             .unwrap();
         assert!(compact.item_ids.contains(&step7.id), "{compact:?}");
         assert_hashes_kept(&ledger, &conv);
+    }
+
+    /// The steps at which a session of large tool results is compacted, and
+    /// the share of the budget the request sent right after each takes.
+    fn compacted_steps(target_percent: u32) -> (Vec<usize>, Vec<f64>) {
+        const STEPS: usize = 16;
+        let ledger = MemoryLedgerStore::default();
+        let conv = ledger.create_conversation("large steps").unwrap().id;
+        let add = |run: &str, kind: ItemKind, text: &str, refs: &[&str]| {
+            let mut item = NewItem::new(&conv, run, 1, kind, text);
+            item.refs = refs.iter().map(|r| r.to_string()).collect();
+            ledger.append_item(item).unwrap();
+        };
+        let call = |k: usize| {
+            serde_json::to_string(&vec![crate::conversation::models::ToolCall {
+                id: format!("c{k}"),
+                function_name: "read_file".into(),
+                arguments: serde_json::json!({"path": format!("src/f{k}.rs")}),
+            }])
+            .unwrap()
+        };
+        let line = "fn body() { let x = 1; }\n";
+        let text = |tokens: u32| {
+            let mut text = String::new();
+            while estimate::text_tokens(&text) < tokens {
+                text.push_str(&line.repeat(50));
+            }
+            text
+        };
+        add("r0", ItemKind::UserMessage, &text(6_500), &[]);
+        let result = text(3_250);
+        add("r0", ItemKind::ToolCall, &call(0), &["c0"]);
+        // A digest near its cap, as in ledgerly r0.
+        let decisions: Vec<String> = (0..280)
+            .map(|i| format!("decision {i}: keep module {i} apart from the others"))
+            .collect();
+        let mut digest: serde_json::Value = serde_json::from_str(&valid_digest()).unwrap();
+        digest["decisions"] = serde_json::json!(decisions);
+        let mut provider = Sequence::new(vec![Ok("next"); STEPS]);
+        provider.digest = Some(digest.to_string());
+        // The canned usage would teach the calibration a wrong token count.
+        for reply in provider.replies.lock().unwrap().iter_mut().flatten() {
+            reply.usage_reported = false;
+        }
+        let mut profile = profile(Some(32_768));
+        profile.model.uncalibrated_margin_percent = 0;
+        let budget = profile_budget(&profile).unwrap().input_budget;
+        let settings = CompactionSettings {
+            target_percent,
+            ..CompactionSettings::default()
+        };
+        let queue = RequestQueue::default();
+        let (mut steps, mut shares) = (Vec::new(), Vec::new());
+        for k in 0..STEPS {
+            let deps = TurnDeps {
+                ledger: &ledger,
+                calibration: &ledger,
+                queue: &queue,
+                provider: &provider,
+                profile: &profile,
+            };
+            let (entry, _) = queue.enqueue(Priority::Foreground, "t").unwrap();
+            let mut share = 0.0;
+            let outcome = run_step(
+                &deps,
+                &conv,
+                StepInput::ToolResults(vec![NewToolResult {
+                    call_id: format!("c{k}"),
+                    tool: "read_file".into(),
+                    text: result.clone(),
+                }]),
+                StepOptions {
+                    compaction: Some(&settings),
+                    ..Default::default()
+                },
+                entry.id,
+                entry.cancel,
+                &mut |event| {
+                    if let TurnEvent::ToolResultsRecorded { estimate, .. } = event {
+                        share = f64::from(estimate) / f64::from(budget);
+                    }
+                },
+            )
+            .expect("sent");
+            if outcome.compaction.is_some() {
+                steps.push(k);
+                shares.push(share);
+            }
+            let run = outcome.items.last().unwrap().run_id.clone();
+            let id = format!("c{}", k + 1);
+            add(&run, ItemKind::ToolCall, &call(k + 1), &[&id]);
+        }
+        (steps, shares)
+    }
+
+    #[test]
+    fn a_compaction_leaves_room_for_the_next_steps() {
+        let gaps =
+            |steps: &[usize]| -> Vec<usize> { steps.windows(2).map(|w| w[1] - w[0]).collect() };
+        // Without a target, as before K-041's fix, every step compacts.
+        let (before, _) = compacted_steps(100);
+        let (after, shares) = compacted_steps(CompactionSettings::default().target_percent);
+        assert!(gaps(&before).iter().all(|g| *g == 1), "{before:?}");
+        assert!(after.len() > 2, "{after:?}");
+        assert!(gaps(&after).iter().all(|g| *g >= 3), "{after:?}");
+        assert!(shares.iter().all(|s| *s <= 0.70), "{shares:?}");
     }
 
     #[test]

@@ -10,6 +10,9 @@
 //! * **Kept verbatim:** pinned items (system and user messages) and the last
 //!   `keep_steps` steps. A tool result whose call is replaced is replaced
 //!   with it, so no pair is split.
+//! * **Target (K-041):** the request should end at or below `target_percent`
+//!   of the budget. Fewer recent steps are kept, down to
+//!   [`TARGET_KEEP_STEPS`], and then the summary is trimmed, to reach it.
 //! * **Earlier summaries are absorbed (D-065):** every shown summary (from
 //!   folds and earlier compactions) is replaced too, so one summary is ever
 //!   shown; kept verbatim forever, they piled up until each compaction freed
@@ -62,16 +65,31 @@ pub struct CompactionSettings {
     /// Compact when the request would exceed this share of the input budget
     /// (level 3), or the guard would refuse it.
     pub trigger_percent: u32,
+    /// A compaction aims to leave the request at or below this share of the
+    /// input budget, so the next one is not due a step later (K-041). When
+    /// that cannot be reached, a result that fits is accepted.
+    #[serde(default = "default_target_percent")]
+    pub target_percent: u32,
     /// The last this many steps are kept verbatim.
     pub keep_steps: u32,
     /// The summary may take at most this share of the input budget.
     pub summary_cap_percent: u32,
 }
 
+/// The sliding window's target, so the two are compared alike (D-081).
+fn default_target_percent() -> u32 {
+    70
+}
+
+/// The fewest recent steps kept to reach the target; only a request that
+/// would not fit at all goes down to the newest step alone.
+pub const TARGET_KEEP_STEPS: u32 = 2;
+
 impl Default for CompactionSettings {
     fn default() -> Self {
         Self {
             trigger_percent: 85,
+            target_percent: default_target_percent(),
             keep_steps: 4,
             summary_cap_percent: 15,
         }
