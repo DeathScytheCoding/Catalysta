@@ -119,9 +119,9 @@ No test setup item: the workspace already has 461 Rust tests and 55 frontend tes
 
 Added 2026-12-24 at the PO's request (D-075).
 
-- [ ] Tags `0.3.0` to `0.7.0` exist on GitHub, each on the commit its `v`-prefixed tag pointed to: `379433b`, `b5b1a22`, `a4a2082`, `493ceea`, `34602fe`; `0.1.0` and `0.2.0` are unchanged
-- [ ] Tags `v0.3.0` to `v0.7.0` are deleted, only after the new ones are confirmed
-- [ ] `AGENTS.md` Project notes record the exception to dev-standards, and `CHANGELOG.md` names versions without the `v`
+- [x] Tags `0.3.0` to `0.7.0` exist on GitHub, each on the commit its `v`-prefixed tag pointed to: `379433b`, `b5b1a22`, `a4a2082`, `493ceea`, `34602fe`; `0.1.0` and `0.2.0` are unchanged
+- [x] Tags `v0.3.0` to `v0.7.0` are deleted, only after the new ones are confirmed
+- [x] `AGENTS.md` Project notes record the exception to dev-standards, and `CHANGELOG.md` names versions without the `v`
 
 ## Risks and dependencies
 
