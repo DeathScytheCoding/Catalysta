@@ -102,6 +102,8 @@ Problems that come up again, and the way around them.
 - **A pipeline test whose scripted provider reports usage** teaches the calibration a wrong token factor, so estimates drift during a long scripted
   session. Leave `usage_reported` false unless calibration is what is tested.
 - **`cargo audit` older than 0.22** stops at advisories scored with CVSS 4.0. Use 0.22 or later.
+- **npm 10 fails with `Cannot read properties of null (reading 'edgesOut')`** when `vite` and `vitest` move several major versions at once. Run that one
+  install with `npx npm@11 install`; `npm ci` with npm 10 reads the resulting lock file.
 
 ## Dead ends (don't retry)
 
