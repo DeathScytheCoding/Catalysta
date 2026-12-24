@@ -130,7 +130,7 @@ Added 2026-12-24 at the PO's request (D-075).
 | New dependencies | none (`cargo-audit` is a tool installed once, not a project dependency) | |
 | Moving about 20 files breaks links in docs and code comments | Readers land on missing files | Search for every old path after the moves; part of B-002's criteria |
 | The board has about 90 items to place | A misplaced or duplicated row | Check that every ID in `BACKLOG.md` appears once on `KANBAN.md` with a script before the review |
-| The commit hook rejects the trailer this repository's commits used so far | Earlier habits fail the hook | The new `AGENTS.md` forbids AI attribution; this sprint's commits carry none |
+| The commit hook rejects the trailer this repository's commits used so far | Earlier habits fail the hook | The new `AGENTS.md` forbids AI attribution; this sprint's commits carry none. _2026-12-24: the PO allowed crediting Claude again (D-077), so commits from then on may carry it_ |
 | Workspace lints surface new warnings under `-D warnings` | Clippy fails | Fix each one in B-003; `clippy::all` is already the default set, so few are expected |
 
 ## Expected version bump
@@ -186,6 +186,7 @@ npm run build
 - `v` tags `v0.3.0` to `v0.7.0` replaced at the PO's request (B-007)
 - two decisions with the ID D-071; the older one is now D-074
 - three statements in `PROJECT_CONTEXT.md` that were no longer true (the only stylesheet, the `tokio-util` warning, the database version) went to the archive instead of `docs/LESSONS.md`
+- the ban on crediting Claude, which came in with dev-standards, was lifted at the PO's request (D-077)
 
 ### Left for the user to verify
 

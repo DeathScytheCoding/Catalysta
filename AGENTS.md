@@ -528,6 +528,10 @@ writes `vX.Y.Z` (tags, GitHub releases, release commits, PR titles), leave out t
 **Old file names.** Older entries and archived files use the names from before Sprint 08; [docs/archive/README.md](docs/archive/README.md) maps them.
 [docs/archive/project-context.md](docs/archive/project-context.md) and [docs/archive/dynamic-scrum.md](docs/archive/dynamic-scrum.md) hold what was left of the two old overview documents.
 
+**Crediting Claude is allowed.** This replaces the "Never add AI attribution" rule under "Rules for agents" the "no other text in the body"
+rule under "Commits" for these lines, and "no AI attribution" under "Pull requests" (D-077). A commit may end with `Co-Authored-By:` and `Claude-Session:` lines, after a blank line
+that follows the bullets; the commit hook accepts them. A pull request may end with a "Generated with Claude Code" line. Credit is optional.
+
 **EXP-1.**
 
 - Do not start a scored EXP-1 run without the user's go-ahead.
