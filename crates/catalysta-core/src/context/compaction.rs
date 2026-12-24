@@ -228,14 +228,41 @@ pub fn expand(items: &[LedgerItem], replaced: &[String]) -> Vec<String> {
     out
 }
 
+/// The list headings [`render`] and the fold renderer write, as [`parse`]
+/// recognises them.
+const DIGEST_SECTIONS: &[&str] = &[
+    "Decisions:",
+    "Files read:",
+    "Files modified:",
+    "Commands:",
+    "Errors:",
+    "Open issues:",
+    "Facts:",
+    "Key findings:",
+];
+
 /// A rendered summary (a compaction's or a fold's) read back into its
 /// fields. A fold's goal and outcome become one confirmed fact and its key
 /// findings confirmed facts, since a compaction digest has no such fields.
+/// An entry or field rendered over several lines (its text held a newline)
+/// is read back whole: a line that is neither an entry, a heading nor a
+/// labelled field continues the one before it.
 pub fn parse(text: &str) -> Digest {
+    /// Where a line that is neither an entry nor a heading belongs: an entry
+    /// or a field that held a newline was rendered over several lines.
+    #[derive(Clone, Copy)]
+    enum Last {
+        Nothing,
+        Task,
+        Goal,
+        Outcome,
+        Entry,
+    }
     let mut d = Digest::default();
     let mut section = "";
     let mut goal = String::new();
     let mut outcome = String::new();
+    let mut last = Last::Nothing;
     for line in text.lines() {
         if let Some(entry) = line.strip_prefix("- ") {
             let entry = entry.trim().to_string();
@@ -244,6 +271,7 @@ pub fn parse(text: &str) -> Digest {
                 let (tag, body) = rest.split_once("] ")?;
                 Some((tag.to_string(), body.to_string()))
             };
+            last = Last::Entry;
             match section {
                 "Decisions:" => d.decisions.push(entry),
                 "Files read:" => d.files_read.push(entry),
@@ -263,19 +291,56 @@ pub fn parse(text: &str) -> Digest {
                     let (label, fact) = tagged(&entry).unwrap_or(("assumed".into(), entry.clone()));
                     d.facts.push(Fact { fact, label });
                 }
-                _ => {}
+                _ => last = Last::Nothing,
             }
         } else if let Some(t) = line.strip_prefix("Task: ") {
             d.task = t.trim().to_string();
             section = "";
+            last = Last::Task;
         } else if let Some(g) = line.strip_prefix("Goal: ") {
             goal = g.trim().to_string();
             section = "";
+            last = Last::Goal;
         } else if let Some(o) = line.strip_prefix("Outcome: ") {
             outcome = o.trim().to_string();
             section = "";
+            last = Last::Outcome;
+        } else if let Some(heading) = DIGEST_SECTIONS.iter().find(|h| line.trim() == **h) {
+            section = heading;
+            last = Last::Nothing;
+        } else if line.trim().is_empty() || line.starts_with('[') && matches!(last, Last::Nothing) {
+            // A blank line, or the summary's bracketed header.
         } else {
-            section = line.trim();
+            let more = line.trim_end();
+            let add = |s: &mut String| {
+                s.push('\n');
+                s.push_str(more);
+            };
+            match last {
+                Last::Task => add(&mut d.task),
+                Last::Goal => add(&mut goal),
+                Last::Outcome => add(&mut outcome),
+                Last::Entry => match section {
+                    "Decisions:" => d.decisions.last_mut().into_iter().for_each(add),
+                    "Files read:" => d.files_read.last_mut().into_iter().for_each(add),
+                    "Files modified:" => d.files_modified.last_mut().into_iter().for_each(add),
+                    "Commands:" => d.commands.last_mut().into_iter().for_each(add),
+                    "Open issues:" => d.open_issues.last_mut().into_iter().for_each(add),
+                    "Key findings:" | "Facts:" => {
+                        d.facts
+                            .last_mut()
+                            .into_iter()
+                            .for_each(|f| add(&mut f.fact));
+                    }
+                    "Errors:" => d
+                        .errors
+                        .last_mut()
+                        .into_iter()
+                        .for_each(|e| add(&mut e.error)),
+                    _ => {}
+                },
+                Last::Nothing => {}
+            }
         }
     }
     if !goal.is_empty() {
@@ -965,6 +1030,36 @@ mod tests {
         let parsed = parse(&fold);
         assert_eq!(parsed.facts[0].fact, "finished part: find the bug (found)");
         assert_eq!(parsed.facts[1].fact, "it is in a.rs");
+    }
+
+    #[test]
+    fn parsing_keeps_entries_that_span_several_lines() {
+        // Review fix: a summarizer string with a newline renders over two
+        // lines; reading it back must keep the second line in the entry, and
+        // the entries after it, instead of taking it for a heading.
+        let digest = Digest {
+            task: "Build the ledger.\nKeep it small.".into(),
+            decisions: vec![
+                "Use JSON.\nKeep timestamps in UTC.".into(),
+                "Amounts are integer cents.".into(),
+            ],
+            files_modified: vec!["ledger.py".into()],
+            errors: vec![DigestError {
+                error: "pytest failed:\nassert 2 == 3".into(),
+                status: "unresolved".into(),
+            }],
+            facts: vec![Fact {
+                fact: "The CLI is argparse.\nSubcommands nest.".into(),
+                label: "confirmed".into(),
+            }],
+            ..Digest::default()
+        };
+        let back = parse(&render(&digest, "ctx_a … ctx_b", 3));
+        assert_eq!(back.task, digest.task);
+        assert_eq!(back.decisions, digest.decisions);
+        assert_eq!(back.files_modified, digest.files_modified);
+        assert_eq!(back.errors, digest.errors);
+        assert_eq!(back.facts, digest.facts);
     }
 
     #[test]
