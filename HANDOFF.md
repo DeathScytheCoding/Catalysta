@@ -25,11 +25,13 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 ## Next steps
 
-1. The B-015 smoke runs were started from `E:\Software Projects\Catalysta-smoke` at `8c17354` (the user's go-ahead of 2026-12-24); records in `Catalysta-pilot\out-rerun-smoke`.
-2. When the smoke runs are done, compare them with EXP-1 (table in `experiments/exp-1-rerun/README.md`) and judge them by the table in the sprint plan.
+1. The smoke runs are done and judged: go on ([report](docs/experiments/exp-1-rerun-smoke.md)).
+2. After pull request 16 is merged: merge `main` into the sprint branch, run `build.ps1`, then the build check and the pilot, with the user's go-ahead.
+3. Settle K-057 (which tests a task's oracle counts) before the pilot.
 
 ## Waiting on the user
 
+- A go-ahead for the build check and the pilot, and the decision on K-057.
 - Merge of pull request 16 before the build.
 - The tag `0.8.0` on `8c17354`.
 - Confirm that the 2026-12-21 decision may be D-074 instead of a second D-071.

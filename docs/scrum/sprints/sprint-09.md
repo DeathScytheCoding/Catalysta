@@ -61,7 +61,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-012 | Early-requirement regression review | docs | 2 | `docs/early-requirement-regression-review` | Four runs traced in [results §4.5](../../experiments/exp-1-results.md): two were ordinary bugs unrelated to context, one a test the prompt does not support, and one (B mdsite r1) lost its repairs to compaction. K-041's count of fallbacks is corrected. **New cause, not covered by this sprint: K-048** |
 | B-013 | Experiment threshold check | feat | 3 | `feat/experiment-threshold-check` | `catalysta-exp thresholds` on EXP-1's scores reports `AC-EX-2` (111 of 102) and `AC-EX-5` (108 of 102) on W2 and exits with an error; four tests; the design is in `exp-1-rerun-plan.md` |
 | B-014 | Retention needles in files | feat | 5 | `feat/retention-needles-in-files` | The same session under Arms R and D: the needle in a file stays in R's context and leaves D's, and an unread needle is not scored; older probe records are tallied as before |
-| B-015 | Remediation smoke runs | test | 2 | `test/remediation-smoke-runs` | Prepared: `smoke.json` and `run-smoke.ps1`; the four runs finish on the mock on Linux with stand-in suites. **The live runs have not been made** |
+| B-015 | Remediation smoke runs | test | 2 | `test/remediation-smoke-runs` | Prepared: `smoke.json` and `run-smoke.ps1`; the four runs finish on the mock on Linux with stand-in suites. The live runs were made on 2026-12-24 and are reported in [exp-1-rerun-smoke.md](../../experiments/exp-1-rerun-smoke.md) |
 | B-016 | Decisions lost from reasoning | fix | 3 | `fix/decisions-lost-from-reasoning` | Test of a repair decided only in a long reasoning. Replayed on mdsite r1's ledger: both error classes in 15 of 45 summarizer inputs (4 before), and the lost repair present at step 74. Arms B and D unchanged; Arm A differs in its compaction prompt only |
 
 _2026-12-24: B-016 added at the user's decision (D-082), after B-012 found K-048._
@@ -121,9 +121,9 @@ _2026-12-24: B-016 added at the user's decision (D-082), after B-012 found K-048
 ### B-015 Remediation smoke runs
 
 - [x] A plan and a launcher for the four runs, tested on the mock, with the exact command for the user
-- [ ] The results next to the same blocks in EXP-1: compactions per 100 steps (then: ledgerly r0 A 27.3, C 21.5; t3 r0 A 21.1, C 10.9), fallbacks and their reasons, first-reply validity, appends and cut-off writes
-- [ ] Zero over-limit requests
-- [ ] Four runs cannot prove an improvement, so the report says what they show and recommends whether to go on to the re-run
+- [x] The results next to the same blocks in EXP-1: compactions per 100 steps (then: ledgerly r0 A 27.3, C 21.5; t3 r0 A 21.1, C 10.9), fallbacks and their reasons, first-reply validity, appends and cut-off writes
+- [x] Zero over-limit requests
+- [x] Four runs cannot prove an improvement, so the report says what they show and recommends whether to go on to the re-run
 
 ### B-016 Decisions lost from reasoning
 

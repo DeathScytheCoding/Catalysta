@@ -153,7 +153,7 @@ IDs B-017 to B-019, D-083 to D-089 and K-049 to K-054 are left free for the depe
 
 ### B-023 Re-run build check and pilot
 
-- [ ] The smoke runs are judged by the table above, and the result is recorded, before the build is made
+- [x] The smoke runs are judged by the table above, and the result is recorded, before the build is made
 - [ ] One release build after the K-044 and K-045 merge, with its commit and SHA-256 recorded
 - [ ] Build check: four Arm C runs on t1, t2, t6 and mdsite, with first-reply validity of folds and Arm C's recall of facts it read in files
 - [ ] Pilot: Arm R on every candidate, then Arms A and D on the first four tasks and two apps that Arm R solves
@@ -236,6 +236,7 @@ One row per working session. Keep entries short and factual.
 | 2026-12-24 | Sprint planned | Waiting for approval | Plan approval, S10-Q1 to S10-Q8 | Not assessed |
 | 2026-12-24 | Plan approved (D-090) | B-020 | none | Medium: the apps' band is narrow |
 | 2026-12-24 | B-020 to B-022 written and checked on Linux | Move the hidden half to the user's PC and check it on Windows | Connection to the PC; go-ahead for the smoke runs; merge of pull request 16 | Medium: the pilot shows whether the apps fit the band |
+| 2026-12-24 | Windows check done; the four smoke runs made and judged ([report](../../experiments/exp-1-rerun-smoke.md)): go on | The build, then the build check and the pilot | Merge of pull request 16; go-ahead for the build check and pilot; K-057 | Medium: compaction is fixed live; fold validity and the apps' difficulty are open |
 
 ## Review
 

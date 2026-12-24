@@ -63,4 +63,6 @@ What to compare, from `metrics.csv` and `runner.log` in `Catalysta-pilot\out-rer
 | Appends, writes cut off | not counted | not counted | `append_writes`, `cut_off_writes` |
 | Over-limit requests | 0 | 0 | `m2_server_overflows` |
 
+The runs were made on 2026-12-24: [results](../../docs/experiments/exp-1-rerun-smoke.md).
+
 Four runs show whether the fixes work live. They cannot show how much they help: run-to-run noise is large (K-037).
