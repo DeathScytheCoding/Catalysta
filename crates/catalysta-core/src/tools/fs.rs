@@ -134,7 +134,7 @@ fn glob_matches(matcher: &Override, path: &Path) -> bool {
     matches!(matcher.matched(path, false), Match::Whitelist(_))
 }
 
-fn clip(line: &str) -> String {
+pub(crate) fn clip(line: &str) -> String {
     if line.chars().count() <= MAX_LINE_CHARS {
         line.to_string()
     } else {

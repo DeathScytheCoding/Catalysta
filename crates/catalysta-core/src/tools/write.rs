@@ -5,6 +5,9 @@
 //! never leaves a half-written file. `edit_file` replaces text only when the
 //! search text matches exactly once, and both writers accept the `version`
 //! that `read_file` reports, refusing to write over a file that changed since.
+//! `write_file` with `mode: "append"` adds to the end of a file, so a file too
+//! large for one reply can be written in blocks (K-042); there the version is
+//! required, so a block is never added to a file the model has lost track of.
 //!
 //! Approval of writes and deletes is the policy engine's job (PB-016). Until it
 //! exists these tools are reachable only from the headless loop (D-041).
@@ -13,8 +16,11 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::fs::{is_binary, not_found_or_io, version_of, MAX_FILE_BYTES};
+use super::fs::{clip, is_binary, not_found_or_io, version_of, MAX_FILE_BYTES};
 use super::{ErrorKind, PermissionClass, Tool, ToolContext, ToolResult, ToolSpec};
+
+/// Lines of the file's end that an append reports.
+const APPEND_TAIL_LINES: usize = 5;
 
 /// The built-in write tools.
 pub fn write_tools() -> Vec<Box<dyn Tool>> {
@@ -161,8 +167,77 @@ impl Tool for EditFile {
     }
 }
 
-/// `write_file`: create or replace a whole file.
+/// `write_file`: create or replace a whole file, or append to one.
 pub struct WriteFile;
+
+/// `current` with `content` added at its end. The block starts on a new line
+/// even when the file's last line has no line break, and takes on a CRLF
+/// file's line endings, as `edit_file`'s replacement text does.
+fn appended(current: &[u8], content: &str) -> Vec<u8> {
+    let crlf = current.windows(2).any(|w| w == b"\r\n");
+    let mut block = content.to_string();
+    let unfinished_line = current.last().is_some_and(|&b| b != b'\n');
+    if unfinished_line && !block.is_empty() && !block.starts_with(['\n', '\r']) {
+        block.insert(0, '\n');
+    }
+    if crlf {
+        block = block.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    [current, block.as_bytes()].concat()
+}
+
+/// What an append reports: the new version, the line count, and the file's
+/// last lines, numbered as `read_file` numbers them.
+fn append_report(verb: &str, shown: &str, bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let lines: Vec<&str> = text.lines().collect();
+    let total = lines.len();
+    let mut out = format!(
+        "{verb} {shown} (now {total} lines, version {})",
+        version_of(bytes)
+    );
+    let start = total.saturating_sub(APPEND_TAIL_LINES);
+    if total > 0 {
+        out.push_str("\nThe file now ends with:");
+    }
+    for (i, line) in lines[start..].iter().enumerate() {
+        out.push_str(&format!("\n{}| {}", start + i + 1, clip(line)));
+    }
+    out
+}
+
+/// `write_file` with `mode: "append"` (K-042). `current` is the existing
+/// file's content, `None` when there is no file yet.
+fn append(path: &Path, shown: &str, current: Option<&[u8]>, args: &Value) -> ToolResult {
+    if let Some(current) = current {
+        if current.len() as u64 > MAX_FILE_BYTES || is_binary(current) {
+            return ToolResult::error(
+                ErrorKind::InvalidArguments,
+                format!("{shown} is binary or too large to append to"),
+            );
+        }
+        if args.get("version").is_none() {
+            return ToolResult::error(
+                ErrorKind::InvalidArguments,
+                format!(
+                    "{shown} already exists, so an append needs its version: pass the one your \
+                     last read or write of it reported, or read the end of the file first"
+                ),
+            );
+        }
+    }
+    let content = args["content"].as_str().unwrap_or_default();
+    let updated = appended(current.unwrap_or_default(), content);
+    if let Err(e) = write_atomic(path, &updated) {
+        return ToolResult::error(ErrorKind::Io, format!("could not write {shown}: {e}"));
+    }
+    let verb = if current.is_some() {
+        "appended to"
+    } else {
+        "created"
+    };
+    ToolResult::ok(append_report(verb, shown, &updated))
+}
 
 impl Tool for WriteFile {
     fn spec(&self) -> ToolSpec {
@@ -170,13 +245,17 @@ impl Tool for WriteFile {
             name: "write_file",
             description: "Create a file, or replace a whole file, with `content`. Parent \
                 directories are created. Prefer edit_file for changes to an existing file. Pass \
-                the version from read_file to refuse replacing a file that changed.",
+                the version from read_file to refuse replacing a file that changed. To write a \
+                file too large for one reply, send it in blocks with mode \"append\": each block \
+                goes on a new line at the end of the file, and the result shows the version to \
+                pass with the next block.",
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "File path, relative to the workspace root." },
-                    "content": { "type": "string", "description": "The complete file content." },
-                    "version": { "type": "string", "description": "The file version read_file reported." }
+                    "content": { "type": "string", "description": "The complete file content, or the block to append." },
+                    "mode": { "type": "string", "enum": ["replace", "append"], "description": "Default replace. append adds content to the end, creating the file if absent." },
+                    "version": { "type": "string", "description": "The file version the last read or write reported. Required to append to an existing file." }
                 },
                 "required": ["path", "content"],
                 "additionalProperties": false
@@ -197,23 +276,30 @@ impl Tool for WriteFile {
                 format!("{shown} is a directory"),
             );
         }
-        let existed = match std::fs::read(&path) {
+        let current = match std::fs::read(&path) {
             Ok(current) => {
                 if let Err(e) = check_version(args, &current, &shown) {
                     return e;
                 }
-                true
+                Some(current)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return not_found_or_io(e, &shown),
         };
+        if args.get("mode").and_then(Value::as_str) == Some("append") {
+            return append(&path, &shown, current.as_deref(), args);
+        }
         let content = args["content"].as_str().unwrap_or_default();
         if let Err(e) = write_atomic(&path, content.as_bytes()) {
             return ToolResult::error(ErrorKind::Io, format!("could not write {shown}: {e}"));
         }
         ToolResult::ok(format!(
             "{} {shown} ({} bytes, version {})",
-            if existed { "replaced" } else { "created" },
+            if current.is_some() {
+                "replaced"
+            } else {
+                "created"
+            },
             content.len(),
             version_of(content.as_bytes())
         ))
@@ -433,6 +519,126 @@ mod tests {
         assert!(leftovers.is_empty(), "no temporary files left behind");
     }
 
+    #[test]
+    fn append_creates_a_file_then_adds_blocks_to_it() {
+        let dir = TempDir::new("append");
+        let append = |content: &str, version: Option<String>| {
+            let mut args = json!({"path": "new/f.txt", "content": content, "mode": "append"});
+            if let Some(v) = version {
+                args["version"] = v.into();
+            }
+            run(&WriteFile, &dir, args)
+        };
+        let created = append("1\n2\n3\n", None);
+        assert_eq!(
+            created.content,
+            format!(
+                "created new/f.txt (now 3 lines, version {})\n\
+                 The file now ends with:\n1| 1\n2| 2\n3| 3",
+                version_of(b"1\n2\n3\n")
+            )
+        );
+        // The version a write reports is enough for the next block.
+        let added = append("4\n5\n6\n7\n", Some(version_of(b"1\n2\n3\n")));
+        let whole = "1\n2\n3\n4\n5\n6\n7\n";
+        assert_eq!(read(&dir, "new/f.txt"), whole);
+        assert_eq!(
+            added.content,
+            format!(
+                "appended to new/f.txt (now 7 lines, version {})\n\
+                 The file now ends with:\n3| 3\n4| 4\n5| 5\n6| 6\n7| 7",
+                version_of(whole.as_bytes())
+            )
+        );
+    }
+
+    #[test]
+    fn append_refuses_a_stale_or_missing_version() {
+        let dir = TempDir::new("append-version");
+        dir.write("a.txt", "one\ntwo\n");
+        let stale = run(
+            &WriteFile,
+            &dir,
+            json!({"path": "a.txt", "content": "two\n", "mode": "append",
+                   "version": version_of(b"one\n")}),
+        );
+        assert_eq!(stale.error_kind, Some(ErrorKind::Conflict));
+        assert!(stale.content.contains("read it again"));
+        let missing = run(
+            &WriteFile,
+            &dir,
+            json!({"path": "a.txt", "content": "two\n", "mode": "append"}),
+        );
+        assert_eq!(missing.error_kind, Some(ErrorKind::InvalidArguments));
+        assert!(missing.content.contains("needs its version"));
+        assert_eq!(read(&dir, "a.txt"), "one\ntwo\n", "unchanged");
+    }
+
+    #[test]
+    fn append_starts_on_a_new_line_and_keeps_crlf() {
+        for (before, block, after) in [
+            ("a", "b\n", "a\nb\n"),
+            ("a", "\nb\n", "a\nb\n"),
+            ("a\n", "\nb", "a\n\nb"),
+            ("a", "", "a"),
+            ("", "b\n", "b\n"),
+            ("a\r\nb", "c\nd\r\n", "a\r\nb\r\nc\r\nd\r\n"),
+        ] {
+            assert_eq!(
+                String::from_utf8(appended(before.as_bytes(), block)).unwrap(),
+                after,
+                "{before:?} + {block:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn append_is_confined_and_refuses_directories_and_binary_files() {
+        let dir = TempDir::new("append-targets");
+        dir.write("d/f.txt", "x");
+        std::fs::write(dir.path().join("b.bin"), [1u8, 0, 2]).unwrap();
+        let kind = |path: &str, version: String| {
+            run(
+                &WriteFile,
+                &dir,
+                json!({"path": path, "content": "x", "mode": "append", "version": version}),
+            )
+            .error_kind
+        };
+        assert_eq!(
+            kind("../escape.txt", version_of(b"")),
+            Some(ErrorKind::OutsideWorkspace)
+        );
+        assert_eq!(
+            kind("d", version_of(b"")),
+            Some(ErrorKind::InvalidArguments)
+        );
+        assert_eq!(
+            kind("b.bin", version_of(&[1, 0, 2])),
+            Some(ErrorKind::InvalidArguments)
+        );
+    }
+
+    #[test]
+    fn write_file_replaces_by_default() {
+        let dir = TempDir::new("default-mode");
+        for args in [
+            json!({"path": "a.txt", "content": "new"}),
+            json!({"path": "a.txt", "content": "new", "mode": "replace"}),
+        ] {
+            dir.write("a.txt", "old\n");
+            let result = run(&WriteFile, &dir, args);
+            assert_eq!(
+                result.content,
+                format!("replaced a.txt (3 bytes, version {})", version_of(b"new"))
+            );
+            assert_eq!(read(&dir, "a.txt"), "new");
+        }
+        let spec = WriteFile.spec();
+        let unknown = json!({"path": "a.txt", "content": "x", "mode": "insert"});
+        assert!(super::super::schema::validate(&spec.parameters, &unknown).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn replacing_a_file_keeps_its_permissions() {
@@ -455,6 +661,15 @@ mod tests {
                 &WriteFile,
                 &dir,
                 json!({"path": "secret.txt", "content": "b"})
+            )
+            .ok
+        );
+        assert!(
+            run(
+                &WriteFile,
+                &dir,
+                json!({"path": "run.sh", "content": "echo c\n", "mode": "append",
+                       "version": version_of(read(&dir, "run.sh").as_bytes())})
             )
             .ok
         );
