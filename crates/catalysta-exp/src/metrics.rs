@@ -189,7 +189,7 @@ impl RunMetrics {
             m6_first_pass_valid: report.fold_first_pass_valid,
             m6_trimmed: report.fold_summaries_trimmed,
             m6_compression: (report.fold_summary_tokens > 0)
-                .then(|| report.fold_original_tokens as f64 / report.fold_summary_tokens as f64),
+                .then_some(report.fold_original_tokens as f64 / report.fold_summary_tokens as f64),
             m7_retention: None,
             m7_mid_retention: None,
             m7_user_constraint: None,
