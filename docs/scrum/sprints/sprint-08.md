@@ -2,13 +2,13 @@
 
 | Field | Value |
 | --- | --- |
-| Status | In progress |
+| Status | Ready to merge |
 | Branch | `sprint/08-standards-migration`, cut from `main` at `34602fe` (the Sprint 7 merge, tagged `v0.7.0`) |
 | Planned | 2026-12-23 |
 | Approved | 2026-12-24 (D-073), S08-Q1 to S08-Q6 as recommended |
-| Review passed | not yet |
+| Review passed | 2026-12-24 |
 | Version | v0.7.0 → no release (the manifests are brought up to 0.7.0 to match the existing tag; see "Expected version bump") |
-| Points | planned 19, 20 since 2026-12-24 with B-007 (capacity 31: Sprints 5 to 7 completed 34, 35 and 24); completed: filled in at the review |
+| Points | planned 19, 20 since 2026-12-24 with B-007 (capacity 31: Sprints 5 to 7 completed 34, 35 and 24); completed: 20 |
 | Sprint goal | Catalysta follows dev-standards v1.3.1: one `AGENTS.md`, the standard project documents and `docs/scrum/` board, the formatter and linter set up as the language notes say, a README and changelog in the standard layout, with every existing ID, decision, criterion and history entry kept |
 | Traceability | MIGRATE.md (dev-standards v1.3.1) steps 5 and 6; the PO's migration answers of 2026-12-20 (recorded with this plan's approval); D-071 (EXP-1 ITERATE: project memory stays gated) |
 | Carried in | Sprint 7's retro actions: check that every threshold is reachable and every probe can discriminate before freezing (applies to the EXP-1 re-run, not this sprint; carried in `docs/scrum/IDEAS.md` until the remediation sprint is planned) |
@@ -40,7 +40,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-003 | Formatter and linter setup | build | 3 | `build/formatter-and-linter-setup` | `rustfmt.toml`, `rust-toolchain.toml`, the workspace lints and the `SAFETY` comments already matched the Rust note; the workspace version was the missing part. On Linux: fmt, clippy, `npm run lint`, `npm run typecheck` and `npm run format:check` clean; 443 Rust tests (both context soaks included) and 55 frontend tests pass |
 | B-004 | Code formatting | style | 1 | `style/code-formatting` | 2026-12-24: `cargo fmt --all` and `npm run format` changed no file, so there is no `style: code formatting` commit; the test results are B-003's |
 | B-005 | README layout | docs | 2 | `docs/readme-layout` | Script check: every line of the old file is in the new one, apart from headings, status notes brought up to date and the replaced Getting Started text; the Benchmarks section is word for word; the diagram is now a `mermaid` block |
-| B-006 | Changelog | docs | 2 | `docs/changelog` | |
+| B-006 | Changelog | docs | 2 | `docs/changelog` | Seven sections, one per tag, dated by the tagged commits; `git ls-remote --tags origin` compared. The workspace, `package.json`, `package-lock.json` and `tauri.conf.json` are all at 0.7.0; frontend tests, build, clippy and fmt pass |
 | B-007 | Version tag names | chore | 1 | none (tags only; the documents change with B-001, B-002 and B-006) | 2026-12-24: the PO pushed the new tags and deleted the old ones; `git ls-remote --tags origin` lists `0.1.0` to `0.7.0`, each on the listed commit, and no `v` tag |
 
 _2026-12-24: B-007 added at the PO's request (D-075). Version tags have no `v`: wherever this plan, written before that decision, names a tag `v0.N.0`, read `0.N.0`._
@@ -112,8 +112,8 @@ No test setup item: the workspace already has 461 Rust tests and 55 frontend tes
 
 ### B-006 Changelog
 
-- [ ] `CHANGELOG.md` with one section per tag: v0.7.0 (Sprint 7, PR 11), v0.6.0 (Sprint 6, PR 8), v0.5.0 (Sprint 5, PR 6), v0.4.0 (Sprint 4, PR 5), v0.3.0 (Sprint 3, PR 4), 0.2.0 and 0.1.0 (written for a user, from the sprint reviews, tags and commits); `Earlier changes were not recorded.` where history is missing
-- [ ] Every manifest at 0.7.0: the workspace version (B-003), `apps/desktop/frontend/package.json` (with `npm version 0.7.0 --no-git-tag-version`), `apps/desktop/src-tauri/tauri.conf.json`
+- [x] `CHANGELOG.md` with one section per tag: v0.7.0 (Sprint 7, PR 11), v0.6.0 (Sprint 6, PR 8), v0.5.0 (Sprint 5, PR 6), v0.4.0 (Sprint 4, PR 5), v0.3.0 (Sprint 3, PR 4), 0.2.0 and 0.1.0 (written for a user, from the sprint reviews, tags and commits); `Earlier changes were not recorded.` where history is missing
+- [x] Every manifest at 0.7.0: the workspace version (B-003), `apps/desktop/frontend/package.json` (with `npm version 0.7.0 --no-git-tag-version`), `apps/desktop/src-tauri/tauri.conf.json`
 
 ### B-007 Version tag names
 
@@ -161,32 +161,39 @@ npm run build
 | 2026-12-23 | Sprint planned | Waiting for approval | Plan approval, S08-Q1 to S08-Q6 | Not assessed |
 | 2026-12-24 | Plan approved (D-073) | B-001 | none | High |
 | 2026-12-24 | Stopped at the PO's request; B-001 started, no files written yet | B-001 from the start | Duplicate ID D-071 to resolve in B-002 (see `HANDOFF.md`) | High |
+| 2026-12-24 | B-001 to B-007 done, review and retro written | Pull request, then the PO's merge | D-074 renumbering to confirm | High |
 
 ## Review
 
-- **Date:** YYYY-MM-DD
-- **Outcome:** Accepted / Accepted with items left to verify / Not accepted
+- **Date:** 2026-12-24
+- **Outcome:** Accepted with items left to verify
 
 | Check | Result | Notes |
 | --- | --- | --- |
-| Acceptance criteria, every item | | |
-| Test suite | | |
-| Formatter | | |
-| Linter | | |
-| Full diff read (style, debug code, secrets) | | |
-| Security audit | | |
-| Branch and commit rules | | |
-| README and docs up to date | | |
-| KANBAN.md matches reality | | |
-| Checks that could not run here | | listed as known issues |
+| Acceptance criteria, every item | Pass | Evidence per item in the Items table. The ignored files on the PO's machine are left for the PO |
+| Test suite | Pass on Linux | 443 Rust tests, both context soaks included, and 55 frontend tests. The Windows-only tests run in the pull request's CI. The soaks ran on the B-003 code; later commits change no Rust code |
+| Formatter | Pass | `cargo fmt --all --check`, `npm run format:check` |
+| Linter | Pass | clippy on the whole workspace with `-D warnings`, `npm run lint`, `npm run typecheck`; `npm run build` also passes |
+| Full diff read (style, debug code, secrets) | Pass | Code changes are comments only; the rest is documents, settings and version numbers. Moved documents were compared with the old ones by script |
+| Security audit | Findings reported | `cargo audit`: 4 (K-044). `npm audit`: 13, development tools only (K-045). They were there before this sprint; dependency changes were not in its scope |
+| Branch and commit rules | Pass, one old exception | The plan commit `8f19c1f`, pushed before the hook existed, has bullets that start with a capital letter and end with a period |
+| README and docs up to date | Pass | Every relative link resolves |
+| KANBAN.md matches reality | Pass | 97 items, each once in the backlog and once on the board |
+| Checks that could not run here | Listed | Windows-only tests and launching the app (K-046) |
 
 ### Problems found and fixed
 
-- none
+- `v` tags `v0.3.0` to `v0.7.0` replaced at the PO's request (B-007)
+- two decisions with the ID D-071; the older one is now D-074
+- three statements in `PROJECT_CONTEXT.md` that were no longer true (the only stylesheet, the `tokio-util` warning, the database version) went to the archive instead of `docs/LESSONS.md`
 
 ### Left for the user to verify
 
-- none
+- B-001: delete the ignored leftovers on your machine (`Projects/`, `envcheck/`, `tmp/rustup.txt`), and run `git config core.hooksPath .githooks` in your clone
+- B-002: confirm the D-074 renumbering
+- B-003: the pull request's Windows CI job is green
+- B-005: look at the rendered README on GitHub
+- start the app once with `run_app.bat`, whose line endings are now CRLF
 
 ### Carried over
 
@@ -196,11 +203,11 @@ npm run build
 
 ### What worked
 
-- 
+- Checking the converted documents against the old ones by script: every ID, estimate and text was compared, not sampled
 
 ### What did not work
 
-- 
+- The migration tags were created with a `v` that the PO did not want; the naming was never asked before they were pushed
 
 ### Improvement actions
 
@@ -208,8 +215,10 @@ Carried into the next sprint's plan.
 
 | Action | Owner | Due | Status |
 | --- | --- | --- | --- |
-| none | | | |
+| Before freezing the EXP-1 re-run, check that every threshold is reachable and every probe can discriminate (from Sprint 7) | Agent | EXP-1 re-run | Open |
+| Decide when to update the dependencies in K-044 and K-045 | User | Next sprint plan | Open |
 
 ### Added to LESSONS.md
 
-- none
+- building the desktop app on Linux writes a `linux-schema.json` that must not be committed
+- the two context soaks run in half the time as separate processes

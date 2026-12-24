@@ -69,7 +69,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-006 | Changelog | `docs/changelog` |
+| — | Nothing here | |
 
 ## Blocked / needs decision
 
@@ -86,12 +86,10 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 
 | ID | Backlog item | Verification needed |
 | --- | --- | --- |
-| B-007 | Version tag names | Nothing left: the tags were checked on GitHub on 2026-12-24 |
 | B-001 | Dev standards setup | Left for the PO: delete the ignored leftovers on your machine (`Projects/`, `envcheck/`, `tmp/rustup.txt`) and run `git config core.hooksPath .githooks` there |
-| B-002 | Project documents | Nothing left, unless the PO prefers a different answer on the D-071 / D-074 renumbering |
 | B-003 | Formatter and linter setup | The Windows-only Rust tests run in the pull request's CI |
-| B-004 | Code formatting | Nothing left: both formatters changed no file |
 | B-005 | README layout | Look at the rendered README on the sprint branch on GitHub, the architecture diagram included |
+| B-002 | Project documents | Confirm the renumbering of the 2026-12-21 decision from D-071 to D-074 |
 
 ## Done
 
@@ -99,6 +97,9 @@ Passed verification. Newest first.
 
 | ID | Backlog item | Sprint / evidence |
 | --- | --- | --- |
+| B-007 | Version tag names | Sprint 08 |
+| B-006 | Changelog | Sprint 08 |
+| B-004 | Code formatting | Sprint 08 |
 | PB-021 | Implement branch lifecycle, harness segmentation, validated structured summaries, folding, and reversible recall | Sprint 07 |
 | PB-071 | EXP-1 Arm C in the harness | Sprint 07 |
 | PB-072 | EXP-1 retention probes (M7) | Sprint 07 |

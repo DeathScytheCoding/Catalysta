@@ -91,6 +91,10 @@ Problems that come up again, and the way around them.
 - Path with spaces: `E:\Software Projects\Catalysta` — quote all paths.
 - Rust installs to `~/.rustup/...`, not `~/.cargo/bin`, by default.
 - Database: `%APPDATA%/catalysta/events.sqlite`.
+- **Building the desktop crate on Linux** writes `apps/desktop/src-tauri/gen/schemas/linux-schema.json`. Do not commit it. The build needs
+  `libwebkit2gtk-4.1-dev`.
+- **The two tests in `tests/context_soak.rs`** wait for each other behind a lock and take about 17 minutes on Linux. Run each by name in its own
+  process to run them side by side (about 9 minutes).
 
 ## Dead ends (don't retry)
 
