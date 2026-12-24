@@ -149,6 +149,7 @@ npm run build
 | --- | --- | --- | --- | --- |
 | 2026-12-23 | Sprint planned | Waiting for approval | Plan approval, S08-Q1 to S08-Q6 | Not assessed |
 | 2026-12-24 | Plan approved (D-073) | B-001 | none | High |
+| 2026-12-24 | Stopped at the PO's request; B-001 started, no files written yet | B-001 from the start | Duplicate ID D-071 to resolve in B-002 (see `HANDOFF.md`) | High |
 
 ## Review
 
