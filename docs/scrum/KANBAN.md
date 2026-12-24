@@ -100,9 +100,9 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-013 | Experiment threshold check | Read the re-run's design |
 | B-016 | Decisions lost from reasoning | Effect in the live smoke runs (B-015) |
 | B-015 | Remediation smoke runs | Live runs on the user's machine, after a go-ahead: `run-smoke.ps1 -Build`, then `-DryRun`, then without a switch (`experiments/exp-1-rerun/README.md`); then the comparison with EXP-1 |
-| B-020 | Re-run launchers and checks | Dry runs of the three launchers on the user's Windows PC, once the subjects exist |
-| B-021 | Re-run repository tasks | On the user's PC: move the hidden half to `Catalysta-exp1-hidden/exp-1-rerun`, then run every suite on its reference solution |
-| B-022 | Re-run apps | On the user's PC: move the hidden half to `Catalysta-exp1-hidden/exp-1-rerun`, then run every suite on its reference solution |
+| B-020 | Re-run launchers and checks | Dry run of the scored night's launcher, once the final plan exists (B-024) |
+| B-021 | Re-run repository tasks | Read the six prompts; the sprint review |
+| B-022 | Re-run apps | Read the three prompts and their notes; the sprint review |
 
 ## Done
 

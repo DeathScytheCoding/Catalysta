@@ -103,6 +103,7 @@ Problems that come up again, and the way around them.
   session. Leave `usage_reported` false unless calibration is what is tested.
 - **A retention needle whose answer is a small number is worthless:** `read_file` numbers its lines, so `30` counts as read and as present
   as soon as line 30 of anything was shown. Use words, ids, or numbers larger than the file has lines.
+- **Python on Windows refuses `threading.stack_size` of 256 MiB** (`size not valid`); 255 MiB works.
 - **`cargo audit` older than 0.22** stops at advisories scored with CVSS 4.0. Use 0.22 or later.
 
 ## Dead ends (don't retry)

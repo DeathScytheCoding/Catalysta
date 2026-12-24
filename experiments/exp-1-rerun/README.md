@@ -36,7 +36,7 @@ In the order fixed before the pilot (S10-Q2). The first four tasks and two apps 
 | 3 | a5-ticketdesk | A support ticket tracker: workflow, working hours, search language, undo | 26 |
 
 The hidden half (suites, needles with their questions, reference solutions) is in `Catalysta-exp1-hidden/exp-1-rerun/`, never here.
-On Linux, every hidden suite passes on its reference solution and fails without it. The same check on Windows is still to be made.
+Every hidden suite passes on its reference solution and fails without it, on Linux and on the user's Windows PC (2026-12-24).
 
 **Contamination check (2026-12-24).** The subjects were written on this day, and nothing in `main` implements the tasks. This repository is public,
 so the prompts can be read by anyone from now on, but the hidden half cannot, and the model that is tested is a fixed local file from before this date.
