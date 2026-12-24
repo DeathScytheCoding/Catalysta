@@ -9,7 +9,7 @@
 
 > ## Rescope notice (2026-12-09)
 >
-> The Product Owner rescoped the MVP (see [`docs/MASTER-SPEC.md`](../docs/MASTER-SPEC.md) v3.0, section 7.1 and section 8, and `docs/DECISIONS.md` D-019). **This document no longer defines MVP scope.** The specification does. This plan is kept in full as the reference design for (a) the context-management parts that remain in the MVP and (b) the orchestration layer that is deferred. Nothing has been deleted; deferred sections are tagged in their headings.
+> The Product Owner rescoped the MVP (see [`docs/SPEC.md`](../SPEC.md) v3.0, section 7.1 and section 8, and `docs/DECISIONS.md` D-019). **This document no longer defines MVP scope.** The specification does. This plan is kept in full as the reference design for (a) the context-management parts that remain in the MVP and (b) the orchestration layer that is deferred. Nothing has been deleted; deferred sections are tagged in their headings.
 >
 > Legend: **[MVP]** retained, possibly reduced; **[PARTIAL]** some subsections retained; **[DEFERRED]** post-MVP, not binding on current work.
 >
@@ -1456,7 +1456,7 @@ These are architectural groupings, not mandatory release boundaries. The impleme
 
 ### 18.1 MVP implementation approach (added 2026-12-09)
 
-After the rescope, only part of the groupings above is in the MVP. Sequencing follows `docs/MASTER-SPEC.md` section 7 and `docs/DYNAMIC-SCRUM.md` section 5.3:
+After the rescope, only part of the groupings above is in the MVP. Sequencing follows `docs/SPEC.md` section 7 and `docs/archive/dynamic-scrum.md` section 5.3:
 
 - **Retained, built first:** "Context infrastructure" (budget estimation, preflight guard, context assembly, persistent source references) and "Branch management" (branch lifecycle, summary generation, transactional folding, restoration of original records), applied to a single agent conversation. Worker-level compaction becomes single-agent last-resort compaction.
 - **Validated before more is built:** the EXP-1 experiment (spec section 6.10) compares outcomes with and without folding and truncation and gates the rest.
@@ -1467,7 +1467,7 @@ After the rescope, only part of the groupings above is in the MVP. Sequencing fo
 
 ### 18.2 Research refinements (2026-12-18, D-069)
 
-This extends the design reference only; `MASTER-SPEC.md` §6.11 controls current MVP experiments, and §8.1 remains deferred. EXP-1 is not modified.
+This extends the design reference only; `docs/SPEC.md` §6.11 controls current MVP experiments, and §8.1 remains deferred. EXP-1 is not modified.
 
 - Manager state contains authoritative requirements, dependencies, accepted decisions, task revisions, evidence links, unresolved issues and current approval status. Worker traces remain in an immutable, recallable ledger, not copied into Manager context by default.
 - Spawn workers sequentially with a fresh scoped package: goal, approved relevant constraints, limited file/knowledge references, allowed tools, budgets, acceptance criteria and prior relevant verified findings. Use the same loaded model by default.
@@ -1480,7 +1480,7 @@ This extends the design reference only; `MASTER-SPEC.md` §6.11 controls current
 
 The architecture should eventually satisfy the following scenarios.
 
-> **MVP note (2026-12-09):** Scenario A is operationalized for the MVP by the EXP-1 experiment (spec section 6.10) in single-agent form. Scenario G is retained. Scenario B is retained only as single-agent compaction. Scenarios C, D, E, F, and H depend on deferred components. The MVP acceptance criteria live in `docs/MASTER-SPEC.md` section 6.
+> **MVP note (2026-12-09):** Scenario A is operationalized for the MVP by the EXP-1 experiment (spec section 6.10) in single-agent form. Scenario G is retained. Scenario B is retained only as single-agent compaction. Scenarios C, D, E, F, and H depend on deferred components. The MVP acceptance criteria live in `docs/SPEC.md` section 6.
 
 ### Scenario A: Large project, small model
 

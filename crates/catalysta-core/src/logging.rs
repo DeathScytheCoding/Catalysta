@@ -3,7 +3,7 @@
 //! Provides [`init`], a process-global `tracing` subscriber installer that is
 //! safe to call multiple times, plus [`RedactingFields`], a [`FormatFields`]
 //! implementation that rewrites the values of credential-looking fields to
-//! `[REDACTED]` before they reach the sink. See `docs/MASTER-SPEC.md` NF-4 /
+//! `[REDACTED]` before they reach the sink. See `docs/SPEC.md` NF-4 /
 //! DA-5 and `docs/DECISIONS.md` (D-005, D-006).
 //!
 //! The redaction key set is: `password`, `token`, `api_key`, `secret`,

@@ -11,7 +11,7 @@
 //! [`mock_binary_path`]) so the test does not depend on Cargo exporting the
 //! variable for a dev-dependency.
 //!
-//! See `docs/MASTER-SPEC.md` §4.3 (PR-1) and `plans/sprint-2.md`.
+//! See `docs/SPEC.md` §4.3 (PR-1) and `docs/scrum/sprints/sprint-02.md`.
 
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;

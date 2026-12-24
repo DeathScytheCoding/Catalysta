@@ -3,7 +3,7 @@
 //! Every state change in the core is represented as an [`Event`]. Events are
 //! numbered (monotonic sequence), typed (a `kind` discriminator), and carry an
 //! extensible JSON `payload` so later events can add domain fields without
-//! schema churn. See `docs/MASTER-SPEC.md` §4.9 (DA-1/DA-3) and ARCH-3.
+//! schema churn. See `docs/SPEC.md` §4.9 (DA-1/DA-3) and ARCH-3.
 //!
 //! Convention: JSON field names use `camelCase` (see `docs/DECISIONS.md`, D-003).
 

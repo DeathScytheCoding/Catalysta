@@ -237,8 +237,10 @@ mod group {
     }
 }
 
+// `unsafe` is allowed here only: Job Objects, which end a command's whole process
+// tree, have no safe API. Each block states why it is sound.
 #[cfg(windows)]
-#[allow(unsafe_code)] // Win32 Job Object calls; each block states its invariant.
+#[allow(unsafe_code)]
 mod job {
     use std::os::windows::io::AsRawHandle;
 

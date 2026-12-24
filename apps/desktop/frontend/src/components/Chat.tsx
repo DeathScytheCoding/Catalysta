@@ -7,7 +7,7 @@
 // persistence, and queue logic live in the core; this component only renders
 // streamed payloads and forwards user actions.
 //
-// Contract (see `docs/MASTER-SPEC.md` §3):
+// Contract (see `docs/SPEC.md` §3):
 //   * The core owns the conversation (ARCH-2). `sendChat(profileId,
 //     conversationId, text)` sends only the new message; the core builds the
 //     request from the ledger, runs the preflight guard, and returns a queue

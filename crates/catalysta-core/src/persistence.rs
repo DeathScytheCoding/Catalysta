@@ -5,7 +5,7 @@
 //! implementation for the sprint; tests inject an in-memory store to prove the
 //! [`EventLog`](crate::event_log::EventLog) logic is storage-agnostic.
 //!
-//! See `docs/MASTER-SPEC.md` §4.9 (DA-1/DA-3) and `docs/DECISIONS.md` (D-004).
+//! See `docs/SPEC.md` §4.9 (DA-1/DA-3) and `docs/DECISIONS.md` (D-004).
 
 use crate::event::Event;
 

@@ -129,7 +129,7 @@ Because the Sprint Review must run provider interactions against the mock (accep
 
 Sprint 1's core is deliberately synchronous: it depends only on `rusqlite` (sync), `serde`, `serde_json`, and `tracing`. This sprint introduces HTTP client work, which expands the dependency surface. The implementer must:
 
-- **Add an async runtime.** `reqwest` requires a Tokio runtime. Add `tokio` (the `rt` feature is sufficient for a library; the Tauri adapter already provides an async context for its command handlers) and `reqwest` with the `rustls-tls` feature (no native OpenSSL) to the workspace manifest and re-export them from `catalysta-core`, following the existing shared-dependency convention in the root [`Cargo.toml`](../Cargo.toml).
+- **Add an async runtime.** `reqwest` requires a Tokio runtime. Add `tokio` (the `rt` feature is sufficient for a library; the Tauri adapter already provides an async context for its command handlers) and `reqwest` with the `rustls-tls` feature (no native OpenSSL) to the workspace manifest and re-export them from `catalysta-core`, following the existing shared-dependency convention in the root [`Cargo.toml`](../../../Cargo.toml).
 - **Confirm toolchain compatibility.** The workspace pins `rust-version = "1.80"` and `edition = "2021"`. Adding `reqwest`/`tokio` can pull transitive dependencies that require a newer `rust-version`; if the resolver rejects `1.80`, surface it to the Product Owner rather than silently bumping, since a bump is a material change.
 - **Resolve secret storage in-sprint.** `MASTER-SPEC.md` §3.4 and `DA-5` require API keys to live in the OS credential store (e.g. the `keyring` crate / Windows Credential Manager), not in plaintext settings. Decide in-sprint whether to integrate `keyring` now or persist only a credential *reference* and log the deferral. Either way, provider profiles must store a reference, never the key.
 - **Mock endpoint must be runnable.** Acceptance criterion 7 and the Sprint Review demo both require running provider interactions against the mock. If the mock is a separate crate/binary/example, add it to the workspace `members` so `cargo test --workspace` and `cargo run` can reach it.
@@ -305,3 +305,52 @@ It should build on this sprint's provider and data contracts to deliver:
 - Initial chat interface with streaming output, cancellation, and conversation resume.
 
 The preflight guard must be implemented before the first real chat request is sent. Do not create a temporary chat implementation that bypasses it.
+
+---
+
+_The section below was in `docs/DYNAMIC-SCRUM.md` until 2026-12-24 (Sprint 08, B-002). It is unchanged except for links._
+
+## 7. Sprint 2 — Provider Configuration & Connectivity
+
+### Sprint metadata
+
+| Field | Value |
+|---|---|
+| Sprint | 2 |
+| Proposed duration | 2 weeks |
+| State | **Done — implemented and verified 2026-11-29 (57 Rust tests pass; frontend typecheck/lint/test/build green). Accepted.** |
+| Sprint Goal | Complete Phase 0: persisted application settings, an OpenAI-compatible provider abstraction, endpoint connectivity, capability probing, normalized model data contracts, and a deterministic mock endpoint; add the initial provider settings UI. |
+| Sprint scope | Phase 0 continuation of the Sprint 1 foundation |
+| Selected PBIs | PB-006, PB-007, PB-008, PB-009 |
+| Capacity | TBD after repository inspection and availability check |
+
+### 7.1 Sprint Backlog
+
+| ID | Task | PBI | Expected outcome / acceptance evidence | Status |
+|---|---|---|---|---|
+| S2-01 | Inspect Sprint 1 implementation, current repository state, settings schema, database migrations, and existing command/event contracts | All | Assessment confirms reuse of the existing SQLite/WAL foundation; migration requirements identified; no existing work overwritten | Done |
+| S2-01a | Confirm the async dependency surface and toolchain fit | PB-006–009 | `reqwest`/`tokio` resolved under the pinned toolchain; no `rust-version`/`edition` bump required | Done |
+| S2-02 | Implement the initial persisted application settings model | PB-006 | Typed `AppSettings`; load/save through the core; survives reopen | Done |
+| S2-03 | Implement provider profile persistence and configuration operations | PB-006 | Profiles upsert/list/get/delete; survive reopen; store base URL, model, credential reference | Done |
+| S2-04 | Expose settings operations through the Tauri command/event boundary | PB-006 | Six settings/provider commands exposed; frontend reads/updates without owning persistence | Done |
+| S2-05 | Build the initial provider settings interface | PB-006 | Tabbed ProviderSettings UI: list/create/edit/save/delete profiles, select default provider, validate before save; Sprint 1 demo preserved | Done |
+| S2-06 | Define normalized provider-facing message, response, usage, and tool-call types | PB-009 | Types serializable, round-trip tested, independent of provider JSON | Done |
+| S2-07 | Define the provider trait and normalized error model | PB-007 / PB-009 | Core interacts through a stable interface; errors classify configuration/connection/auth/rate-limit/server | Done |
+| S2-08 | Implement the initial OpenAI-compatible provider client | PB-007 | Builds valid requests; maps responses; trailing-slash normalization; rejects missing base URL | Done |
+| S2-09 | Implement endpoint connectivity testing and model discovery | PB-007 | Connectivity verified against the mock; disconnected when mock not running; model discovery works | Done |
+| S2-10 | Implement initial capability probing and explicit configuration fallback | PB-007 | Capability values carry a source; discovered overrides user-configured; round-trip tested | Done |
+| S2-11 | Build the initial deterministic mock endpoint | PB-008 | Standalone runnable server; model list/detail/chat completion; error responses | Done |
+| S2-12 | Add provider contract and settings persistence tests | PB-006–009 | Provider-contract integration tests (mock) + settings round-trip/upsert/delete/reopen tests | Done |
+| S2-13 | Update project context, architecture, decisions, known issues, and Scrum documentation | All | `PROJECT_CONTEXT.md`, `DECISIONS.md`, `KNOWN_ISSUES.md`, `DYNAMIC-SCRUM.md` updated to reflect the implementation | Done |
+
+### 7.2 Sprint 2 verification (2026-11-29)
+
+- Rust: `cargo test --workspace` → **57 passed** (45 unit + 8 provider-contract integration + 4 mock). The 8th provider-contract test, `fail_models_flag_is_handled_without_panicking` (`crates/catalysta-core/tests/provider_contract.rs`), was added this session and exercises the mock's `--fail-models` flag.
+- Frontend (from `apps/desktop/frontend`): `typecheck` ✓, `lint` ✓ (`--max-warnings 0`), `test` ✓ (8 tests: 2 App + 6 ProviderSettings), `build` ✓.
+- Note: a stale `App.test.tsx` assertion (`#1 record — {}`) was updated to the intended `{"text":"hello"}` to match the documented payload-sync behavior.
+
+### 7.3 Sprint 2 retrospective
+
+- **What worked:** The existing SQLite/WAL foundation was reused for settings without a second persistence system; the camelCase IPC wire format matched the frontend contract with no extra mapping; the mock endpoint enabled provider-contract integration tests.
+- **What did not work / impediments:** Credential-store (`keyring`) integration was deferred per `DA-5`/spec; the settings UI is unstyled (consistent with the Sprint 1 demo).
+- **Improvement actions for Sprint 3:** Keep Phase 1 / Sprint 3 gated behind explicit PO authorization; finalize credential handling; consider UI styling polish.

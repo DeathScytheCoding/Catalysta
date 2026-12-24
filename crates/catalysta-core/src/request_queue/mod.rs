@@ -1,6 +1,6 @@
 //! Serialized request queue.
 //!
-//! Per `ARCH-7` in `docs/MASTER-SPEC.md`, every model request must pass through
+//! Per `ARCH-7` in `docs/SPEC.md`, every model request must pass through
 //! a single serialized pipeline. This module implements that pipeline: a
 //! FIFO queue with a defined priority policy, per-entry cancellation handles,
 //! and a bounded concurrency of one so requests never overlap.
@@ -12,7 +12,7 @@
 //! application. This keeps the queue the documented seam where the Sprint 4
 //! preflight guard will drop in.
 //!
-//! See `plans/sprint-3.md` for the queue's role in the streaming pipeline.
+//! See `docs/scrum/sprints/sprint-03.md` for the queue's role in the streaming pipeline.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
