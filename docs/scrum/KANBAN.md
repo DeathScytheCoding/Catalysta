@@ -61,7 +61,7 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-015 | Remediation smoke runs | Sprint 09, 2 points |
+| — | Nothing here | |
 
 ## In progress
 
@@ -69,7 +69,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-014 | Retention needles in files | Sprint 09 |
+| B-015 | Remediation smoke runs | Sprint 09 |
 
 ## Blocked / needs decision
 
@@ -94,6 +94,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-010 | Fold summary length rejections | First-reply validity in the live smoke runs (B-015) |
 | B-011 | Large-file write guidance | Windows CI; use of append in the live smoke runs (B-015) |
 | B-013 | Experiment threshold check | Read the re-run's design |
+| B-014 | Retention needles in files | Windows CI |
 
 ## Done
 
