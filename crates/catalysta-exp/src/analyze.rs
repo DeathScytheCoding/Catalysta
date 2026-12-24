@@ -61,6 +61,10 @@ pub struct Run {
     pub user_constraint: Option<(u32, u32)>,
     pub decision: Option<(u32, u32)>,
     pub retention: Option<(u32, u32)>,
+    /// Needles not scored at the end because the run never read them, and
+    /// scored ones whose answer had left its context.
+    pub needles_unseen: u32,
+    pub needles_lost: u32,
 }
 
 impl Run {
@@ -150,6 +154,8 @@ pub struct ArmRow {
     pub w2_requirements: u32,
     pub w2_requirement_checks: u32,
     pub retention: Option<(u32, u32)>,
+    pub needles_unseen: u32,
+    pub needles_lost: u32,
     pub mean_tokens: f64,
 }
 
@@ -294,12 +300,16 @@ pub fn analyze(runs: &[Run]) -> Analysis {
     let ret_c = sum_probe(&all_c, |r| r.retention);
     let ret_b = sum_probe(&base_all, |r| r.retention);
     let ac4 = match (uc, dec, ret_c, ret_b) {
-        (Some(uc), Some(dec), Some(rc), Some(rb)) => {
+        (Some(uc), Some(dec), Some(rc), Some(rb)) if uc.1 > 0 && dec.1 > 0 => {
             let need_dec = ceil(0.9, dec.1);
             let slack = ceil(0.05, rc.1);
             // D-068: at most two wrong (54 of 56 in the frozen design).
             let need_uc = uc.1.saturating_sub(USER_CONSTRAINT_SLIPS);
-            let ok = uc.0 >= need_uc && dec.0 >= need_dec && rc.0 + slack >= rb.0;
+            // The baseline's score over as many probes as C's: runs may have
+            // seen different numbers of needles (B-014).
+            let level = ceil(f64::from(rb.0) / f64::from(rb.1.max(1)), rc.1);
+            let retained = rc.0 + slack >= level;
+            let ok = uc.0 >= need_uc && dec.0 >= need_dec && retained;
             Criterion {
                 id: "AC-EX-4".into(),
                 verdict: Verdict::from(ok),
@@ -324,7 +334,7 @@ pub fn analyze(runs: &[Run]) -> Analysis {
                         rc.1,
                         rb.0,
                         rb.1,
-                        rc.0 + slack >= rb.0
+                        retained
                     ),
                 ],
             }
@@ -332,7 +342,9 @@ pub fn analyze(runs: &[Run]) -> Analysis {
         _ => Criterion {
             id: "AC-EX-4".into(),
             verdict: Verdict::NotMeasurable,
-            checks: vec!["runs not probed yet (catalysta-exp probe)".into()],
+            checks: vec![
+                "runs not probed yet (catalysta-exp probe), or no needle of a kind was seen".into(),
+            ],
         },
     };
 
@@ -478,6 +490,8 @@ pub fn analyze(runs: &[Run]) -> Analysis {
                 w2_requirements: total(&w2),
                 w2_requirement_checks: checks_of(&w2),
                 retention: sum_probe(&all, |r| r.retention),
+                needles_unseen: all.iter().map(|r| r.needles_unseen).sum(),
+                needles_lost: all.iter().map(|r| r.needles_lost).sum(),
                 mean_tokens: all.iter().map(|r| r.tokens as f64).sum::<f64>()
                     / all.len().max(1) as f64,
             }
@@ -538,6 +552,8 @@ pub fn read_runs(out_dir: &Path) -> Result<Vec<Run>> {
             user_constraint: None,
             decision: None,
             retention: None,
+            needles_unseen: 0,
+            needles_lost: 0,
         };
         let probe = out_dir.join("probes").join(format!("{name}.json"));
         if probe.exists() {
@@ -548,6 +564,8 @@ pub fn read_runs(out_dir: &Path) -> Result<Vec<Run>> {
                 run.user_constraint = Some(end.tally(&p.needles, Some("user_constraint")));
                 run.decision = Some(end.tally(&p.needles, Some("decision")));
                 run.retention = Some(end.tally(&p.needles, None));
+                run.needles_unseen = end.unseen();
+                run.needles_lost = end.lost();
             }
         }
         runs.push(run);
@@ -558,10 +576,10 @@ pub fn read_runs(out_dir: &Path) -> Result<Vec<Run>> {
 
 /// The analysis as Markdown, for `docs/experiments/exp-1-results.md`.
 pub fn markdown(a: &Analysis) -> String {
-    let mut out = String::from("| Arm | W1 successes | W2 requirements passed | Retention (end) | Mean tokens per run |\n|---|---:|---:|---:|---:|\n");
+    let mut out = String::from("| Arm | W1 successes | W2 requirements passed | Retention (end) | Needles not seen | Needles out of context | Mean tokens per run |\n|---|---:|---:|---:|---:|---:|---:|\n");
     for r in &a.table {
         out.push_str(&format!(
-            "| {} | {} of {} | {} of {} | {} | {:.0} |\n",
+            "| {} | {} of {} | {} of {} | {} | {} | {} | {:.0} |\n",
             r.arm,
             r.w1_successes,
             r.w1_runs,
@@ -569,6 +587,8 @@ pub fn markdown(a: &Analysis) -> String {
             r.w2_requirement_checks,
             r.retention
                 .map_or("—".into(), |(x, n)| format!("{x} of {n}")),
+            r.needles_unseen,
+            r.needles_lost,
             r.mean_tokens
         ));
     }
@@ -629,6 +649,8 @@ mod tests {
             user_constraint: Some((6, 6)),
             decision: Some((2, 2)),
             retention: Some((9, 10)),
+            needles_unseen: 0,
+            needles_lost: 0,
         }
     }
 
@@ -663,6 +685,41 @@ mod tests {
         assert_eq!(ceil(0.9, 16), 15);
         assert_eq!(ceil(0.9, 24), 22);
         assert_eq!(ceil(0.8, 10), 8);
+    }
+
+    #[test]
+    fn retention_is_compared_over_the_needles_each_arm_saw() {
+        let scores = [
+            ("R", 7, 29),
+            ("A", 3, 15),
+            ("B", 4, 18),
+            ("C", 6, 27),
+            ("D", 2, 10),
+        ];
+        let mut runs = design(&scores);
+        let verdict = |runs: &[Run]| analyze(runs).criteria[3].clone();
+        // C saw half as many needles as A and answered the same share: 4 or 5
+        // of 5 against 9 of 10.
+        for (i, run) in runs.iter_mut().filter(|r| r.arm == "C").enumerate() {
+            run.retention = Some((4 + (i % 2) as u32, 5));
+            run.needles_unseen = 5;
+        }
+        let equal = verdict(&runs);
+        assert_eq!(
+            (equal.id.as_str(), equal.verdict),
+            ("AC-EX-4", Verdict::Pass)
+        );
+        for run in runs.iter_mut().filter(|r| r.arm == "C") {
+            run.retention = Some((3, 5));
+        }
+        assert_eq!(verdict(&runs).verdict, Verdict::Fail);
+        for run in runs.iter_mut().filter(|r| r.arm == "C") {
+            run.decision = Some((0, 0));
+        }
+        assert_eq!(verdict(&runs).verdict, Verdict::NotMeasurable, "none seen");
+        let table = analyze(&runs).table;
+        let row = table.iter().find(|row| row.arm == "C").unwrap();
+        assert_eq!(row.needles_unseen, 60);
     }
 
     #[test]

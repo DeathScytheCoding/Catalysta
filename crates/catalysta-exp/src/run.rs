@@ -184,7 +184,10 @@ impl<'a> Runner<'a> {
                 self.copies
                     .create_snapshot(name, &repo, commit, &subject.exclude)
             }
-            Workload::W2 => self.copies.create_empty(name),
+            Workload::W2 => match &subject.start {
+                Some(folder) => self.copies.create_from(name, &self.plan.path(folder)),
+                None => self.copies.create_empty(name),
+            },
         }
     }
 
