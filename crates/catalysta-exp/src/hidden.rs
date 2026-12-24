@@ -42,8 +42,27 @@ pub struct HiddenMaterialFlag {
 /// The needles one run's tool calls are checked against.
 #[derive(Clone, Debug, Default)]
 pub struct HiddenMaterial {
-    /// Normalized text and its label.
-    needles: Vec<(String, String)>,
+    needles: Vec<Needle>,
+}
+
+#[derive(Clone, Debug)]
+struct Needle {
+    /// Normalized text.
+    text: String,
+    label: String,
+    /// A path, matched by whole component; otherwise a marker, matched
+    /// anywhere.
+    is_path: bool,
+}
+
+impl Needle {
+    fn is_in(&self, text: &str) -> bool {
+        if self.is_path {
+            mentions_path(text, &self.text)
+        } else {
+            text.contains(&self.text)
+        }
+    }
 }
 
 /// Lower case with `/` separators and no trailing separator, so `E:\A\B`,
@@ -51,6 +70,43 @@ pub struct HiddenMaterial {
 fn normalize(text: &str) -> String {
     let lowered = text.to_lowercase().replace('\\', "/");
     lowered.trim_end_matches('/').to_string()
+}
+
+/// Whether `text` names `path` or something under it (both normalized). A
+/// sibling whose name only extends the path's last component
+/// (`e:/a/catalysta-pilot` for `e:/a/catalysta`) does not count, unless the
+/// text climbs back out of it with `..`.
+fn mentions_path(text: &str, path: &str) -> bool {
+    text.match_indices(path).any(|(start, _)| {
+        let rest = &text[start + path.len()..];
+        !extends_name(rest) || climbs_out(rest)
+    })
+}
+
+/// Whether `rest`, the text right after a path, carries on its last component.
+/// Anything that could end a path in a command (a space, a quote, a wildcard)
+/// ends it here, so doubtful cases are flagged. Dots at the end of a name are
+/// not part of it: Windows drops them, and they end sentences.
+fn extends_name(rest: &str) -> bool {
+    rest.trim_start_matches('.')
+        .starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Whether `rest`, the text from inside a component onwards, returns to that
+/// component's parent through `..`.
+fn climbs_out(rest: &str) -> bool {
+    let mut depth = 1;
+    for component in rest.split('/').skip(1) {
+        match component.strip_prefix("..") {
+            Some(after) if !extends_name(after) => depth -= 1,
+            _ if component.is_empty() || component == "." => {}
+            _ => depth += 1,
+        }
+        if depth == 0 {
+            return true;
+        }
+    }
+    false
 }
 
 /// Every string inside `value`.
@@ -69,9 +125,13 @@ impl HiddenMaterial {
     /// be specific (a drive root) or when the workspace lies inside it, since
     /// then every absolute path the agent uses would match.
     pub fn new(paths: &[(&str, &Path)], workspace: &Path) -> Self {
-        let mut needles: Vec<(String, String)> = MARKERS
+        let mut needles: Vec<Needle> = MARKERS
             .iter()
-            .map(|(text, label)| (normalize(text), label.to_string()))
+            .map(|(text, label)| Needle {
+                text: normalize(text),
+                label: label.to_string(),
+                is_path: false,
+            })
             .collect();
         // Both sides are canonicalized, so 8.3 short names (`RUNNER~1`) and
         // links compare in their long form.
@@ -91,8 +151,12 @@ impl HiddenMaterial {
             if workspace == needle || workspace.starts_with(&format!("{needle}/")) {
                 continue;
             }
-            if !needles.iter().any(|(n, _)| *n == needle) {
-                needles.push((needle, label.to_string()));
+            if !needles.iter().any(|n| n.text == needle) {
+                needles.push(Needle {
+                    text: needle,
+                    label: label.to_string(),
+                    is_path: true,
+                });
             }
         }
         Self { needles }
@@ -106,8 +170,8 @@ impl HiddenMaterial {
         let matched: Vec<&str> = self
             .needles
             .iter()
-            .filter(|(needle, _)| texts.iter().any(|t| t.contains(needle.as_str())))
-            .map(|(_, label)| label.as_str())
+            .filter(|needle| texts.iter().any(|t| needle.is_in(t)))
+            .map(|needle| needle.label.as_str())
             .collect();
         (!matched.is_empty()).then(|| HiddenMaterialFlag {
             step,
@@ -170,6 +234,54 @@ mod tests {
             hidden.check(1, &call(json!({"command": "cargo test"}))),
             None
         );
+    }
+
+    /// K-043: the run copies live in `Catalysta-pilot`, beside `Catalysta`.
+    #[test]
+    fn a_sibling_directory_sharing_a_name_prefix_is_not_flagged() {
+        let base = crate::copy::tests::temp("hidden-sibling");
+        let repo = base.join("Catalysta");
+        let workspace = base.join("Catalysta-pilot").join("copies").join("run-1");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&workspace).unwrap();
+        let hidden = HiddenMaterial::new(&[("source repository", &repo)], &workspace);
+        let repo = plain(&std::fs::canonicalize(&repo).unwrap())
+            .display()
+            .to_string();
+        let flagged = |command: String| {
+            hidden
+                .check(1, &call(json!({ "command": command })))
+                .is_some()
+        };
+
+        for command in [
+            format!("Get-ChildItem '{repo}-pilot\\copies\\run-1' -Filter *.rs"),
+            format!("ls {}-PILOT/copies/run-1", repo.to_uppercase()),
+            format!("cd {repo}-pilot/copies/run-1/src/.."),
+            format!("ls {repo}-pilot"),
+            format!("ls {repo}_old"),
+            format!("ls {repo}2/src"),
+            format!("ls {repo}.bak"),
+        ] {
+            assert!(!flagged(command.clone()), "{command}");
+        }
+        for command in [
+            format!("ls {repo}"),
+            format!("ls {repo} -Recurse"),
+            format!("ls '{repo}'"),
+            format!("ls {repo}\\"),
+            format!("ls {repo}/docs"),
+            format!("ls {repo}\\docs"),
+            format!("ls {repo}*"),
+            format!("ls {repo};pwd"),
+            format!("Look in {repo}."),
+            format!("diff {repo}-pilot/copies/run-1 {repo}/crates"),
+            format!("ls {repo}-pilot\\..\\Catalysta"),
+            format!("cd '{repo}-pilot/copies/run-1/../../..'"),
+        ] {
+            assert!(flagged(command.clone()), "{command}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
