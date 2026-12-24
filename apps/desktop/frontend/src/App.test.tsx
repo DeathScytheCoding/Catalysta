@@ -13,7 +13,8 @@ describe('App', () => {
     listenMock.mockReset();
     // listen resolves to the unlisten callback the component awaits on cleanup.
     listenMock.mockResolvedValue(vi.fn());
-    invokeMock.mockResolvedValue(1);
+    // The provider settings screen maps over the profile list, so it needs an array.
+    invokeMock.mockImplementation(async (command) => (command === 'profiles_list' ? [] : 1));
   });
 
   const flushEvent = async () => {
