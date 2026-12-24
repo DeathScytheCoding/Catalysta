@@ -313,7 +313,7 @@ The MVP provides the Git operations a developer needs around an AI-assisted edit
 | `search_text` | Regex/keyword search with context lines, capped results | read |
 | `outline_file` (SHOULD) | Symbols/structure via tree-sitter to avoid full reads | read |
 | `edit_file` | Exact search-and-replace edits with version check | write |
-| `write_file` | Create/overwrite file | write |
+| `write_file` | Create/overwrite file, or append to one (`mode: "append"`; the file's current version is required) | write |
 | `delete_file` | Delete with confirmation | destructive |
 | `run_command` | Execute shell command via PTY with timeout | execute |
 | `git_status`, `git_diff` | Read-only Git inspection (mutating Git tools are not exposed by default, `GIT-5`) | read |

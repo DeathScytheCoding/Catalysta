@@ -349,11 +349,16 @@ fn superseded(units: &[Unit]) -> Vec<Candidate> {
         if !u.complete() {
             break;
         }
-        // A later full rewrite or delete supersedes earlier writes.
+        // A later full rewrite or delete supersedes earlier writes; an append
+        // builds on them (K-042).
         let replacing: Vec<String> = u
             .calls
             .iter()
-            .filter(|c| matches!(c.function_name.as_str(), "write_file" | "delete_file"))
+            .filter(|c| match c.function_name.as_str() {
+                "write_file" => c.arguments.get("mode").and_then(|m| m.as_str()) != Some("append"),
+                "delete_file" => true,
+                _ => false,
+            })
             .filter(|c| u.result(c).is_some_and(|r| !is_failure(r)))
             .filter_map(path_of)
             .collect();
@@ -887,6 +892,22 @@ mod tests {
             ]
         );
         assert_eq!(batch[1].item_ids, s.unit_ids(1, 2));
+
+        // An append adds to the earlier blocks instead of replacing them.
+        let block = |mode| ("write_file", json!({"path": "big.py", "mode": mode}));
+        let mut s = Session::new();
+        let mut ops = Vec::new();
+        s.step(&[], &[write("big.py")]);
+        s.step(&["ok"], &[block("append")]);
+        s.step(&["ok"], &[block("append")]);
+        s.step(&["ok"], &[]);
+        assert!(s.segment(&mut ops).is_empty());
+        // A later full rewrite replaces the whole series.
+        s.step(&[], &[block("replace")]);
+        s.step(&["ok"], &[]);
+        let batch = s.segment(&mut ops);
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[1].item_ids, s.unit_ids(1, 3));
 
         // Not when those steps also wrote another file.
         let mut s = Session::new();

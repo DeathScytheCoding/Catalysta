@@ -625,8 +625,8 @@ pub fn cut_off_message(deps: &AgentDeps<'_>) -> String {
     format!(
         "your reply reached the output limit ({limit}, thinking included) and was cut off, so \
          this call's arguments are incomplete and nothing was done. Write large files in parts: \
-         create the file with a first part of at most about 300 lines, then add the rest with \
-         further calls"
+         create the file with a first part of at most about 300 lines, then add each further \
+         part with write_file and mode \"append\""
     )
 }
 
@@ -1140,6 +1140,7 @@ mod tests {
             "{cut}"
         );
         assert!(cut.contains("Write large files in parts"), "{cut}");
+        assert!(cut.contains("mode \"append\""), "{cut}");
         let plain = malformed_call_result(false);
         assert!(plain.contains("not valid JSON"), "{plain}");
         assert!(!plain.contains("output limit"), "{plain}");
