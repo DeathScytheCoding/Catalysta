@@ -8,7 +8,7 @@
 | Approved | 2026-12-24 (D-073), S08-Q1 to S08-Q6 as recommended |
 | Review passed | not yet |
 | Version | v0.7.0 → no release (the manifests are brought up to 0.7.0 to match the existing tag; see "Expected version bump") |
-| Points | planned 19 (capacity 31: Sprints 5 to 7 completed 34, 35 and 24); completed: filled in at the review |
+| Points | planned 19, 20 since 2026-12-24 with B-007 (capacity 31: Sprints 5 to 7 completed 34, 35 and 24); completed: filled in at the review |
 | Sprint goal | Catalysta follows dev-standards v1.3.1: one `AGENTS.md`, the standard project documents and `docs/scrum/` board, the formatter and linter set up as the language notes say, a README and changelog in the standard layout, with every existing ID, decision, criterion and history entry kept |
 | Traceability | MIGRATE.md (dev-standards v1.3.1) steps 5 and 6; the PO's migration answers of 2026-12-20 (recorded with this plan's approval); D-071 (EXP-1 ITERATE: project memory stays gated) |
 | Carried in | Sprint 7's retro actions: check that every threshold is reachable and every probe can discriminate before freezing (applies to the EXP-1 re-run, not this sprint; carried in `docs/scrum/IDEAS.md` until the remediation sprint is planned) |
@@ -41,6 +41,9 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-004 | Code formatting | style | 1 | `style/code-formatting` | |
 | B-005 | README layout | docs | 2 | `docs/readme-layout` | |
 | B-006 | Changelog | docs | 2 | `docs/changelog` | |
+| B-007 | Version tag names | chore | 1 | none (tags only; the documents change with B-001, B-002 and B-006) | |
+
+_2026-12-24: B-007 added at the PO's request (D-075). Version tags have no `v`: wherever this plan, written before that decision, names a tag `v0.N.0`, read `0.N.0`._
 
 No test setup item: the workspace already has 461 Rust tests and 55 frontend tests.
 
@@ -111,6 +114,14 @@ No test setup item: the workspace already has 461 Rust tests and 55 frontend tes
 
 - [ ] `CHANGELOG.md` with one section per tag: v0.7.0 (Sprint 7, PR 11), v0.6.0 (Sprint 6, PR 8), v0.5.0 (Sprint 5, PR 6), v0.4.0 (Sprint 4, PR 5), v0.3.0 (Sprint 3, PR 4), 0.2.0 and 0.1.0 (written for a user, from the sprint reviews, tags and commits); `Earlier changes were not recorded.` where history is missing
 - [ ] Every manifest at 0.7.0: the workspace version (B-003), `apps/desktop/frontend/package.json` (with `npm version 0.7.0 --no-git-tag-version`), `apps/desktop/src-tauri/tauri.conf.json`
+
+### B-007 Version tag names
+
+Added 2026-12-24 at the PO's request (D-075).
+
+- [ ] Tags `0.3.0` to `0.7.0` exist on GitHub, each on the commit its `v`-prefixed tag pointed to: `379433b`, `b5b1a22`, `a4a2082`, `493ceea`, `34602fe`; `0.1.0` and `0.2.0` are unchanged
+- [ ] Tags `v0.3.0` to `v0.7.0` are deleted, only after the new ones are confirmed
+- [ ] `AGENTS.md` Project notes record the exception to dev-standards, and `CHANGELOG.md` names versions without the `v`
 
 ## Risks and dependencies
 

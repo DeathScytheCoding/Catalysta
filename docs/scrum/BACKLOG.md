@@ -39,6 +39,7 @@ An item may move from Proposed to Ready only when:
 | B-004 | Code formatting | style | P1 | 1 | none (process) |
 | B-005 | README layout | docs | P1 | 2 | none (process) |
 | B-006 | Changelog | docs | P1 | 2 | none (process) |
+| B-007 | Version tag names | chore | P1 | 1 | none (process) |
 
 ## Items
 
@@ -130,3 +131,15 @@ An item may move from Proposed to Ready only when:
 - **Description:** `CHANGELOG.md` with a section per tag, and every manifest at 0.7.0 to match the `v0.7.0` tag.
 - **Acceptance criteria:** in [sprints/sprint-08.md](sprints/sprint-08.md), section "B-006 Changelog"
 - **Notes:** 2026-12-23: created with the Sprint 08 plan. The older items (PB-001 to PB-086) are converted into this file by B-002.
+
+### B-007 Version tag names
+
+- **Type:** chore
+- **Priority:** P1
+- **Estimate:** 1
+- **Requirements:** none (process work; D-075)
+- **From idea:** the PO's request of 2026-12-24 to fix the incorrect tags
+- **Depends on:** none
+- **Description:** The tags `v0.3.0` to `v0.7.0` replaced by `0.3.0` to `0.7.0` on the same commits.
+- **Acceptance criteria:** in [sprints/sprint-08.md](sprints/sprint-08.md), section "B-007 Version tag names"
+- **Notes:** 2026-12-24: created during Sprint 08.

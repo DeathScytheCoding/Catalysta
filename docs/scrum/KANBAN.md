@@ -48,7 +48,7 @@ Cannot continue until the user answers or something outside the project changes.
 
 | ID | Backlog item | Blocker or decision |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-007 | Version tag names | The cloud session cannot push tags (GitHub answers 403); the PO runs the tag commands given in chat |
 
 ## Verify
 
