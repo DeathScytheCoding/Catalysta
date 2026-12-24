@@ -69,7 +69,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-015 | Remediation smoke runs | Sprint 09 |
+| — | Nothing here | |
 
 ## Blocked / needs decision
 
@@ -95,6 +95,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-011 | Large-file write guidance | Windows CI; use of append in the live smoke runs (B-015) |
 | B-013 | Experiment threshold check | Read the re-run's design |
 | B-014 | Retention needles in files | Windows CI |
+| B-015 | Remediation smoke runs | Live runs on the user's machine, after a go-ahead: `run-smoke.ps1 -Build`, then `-DryRun`, then without a switch (`experiments/exp-1-rerun/README.md`); then the comparison with EXP-1 |
 
 ## Done
 

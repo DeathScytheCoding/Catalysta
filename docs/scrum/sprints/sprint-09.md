@@ -61,7 +61,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-012 | Early-requirement regression review | docs | 2 | `docs/early-requirement-regression-review` | |
 | B-013 | Experiment threshold check | feat | 3 | `feat/experiment-threshold-check` | `catalysta-exp thresholds` on EXP-1's scores reports `AC-EX-2` (111 of 102) and `AC-EX-5` (108 of 102) on W2 and exits with an error; four tests; the design is in `exp-1-rerun-plan.md` |
 | B-014 | Retention needles in files | feat | 5 | `feat/retention-needles-in-files` | The same session under Arms R and D: the needle in a file stays in R's context and leaves D's, and an unread needle is not scored; older probe records are tallied as before |
-| B-015 | Remediation smoke runs | test | 2 | `test/remediation-smoke-runs` | |
+| B-015 | Remediation smoke runs | test | 2 | `test/remediation-smoke-runs` | Prepared: `smoke.json` and `run-smoke.ps1`; the four runs finish on the mock on Linux with stand-in suites. **The live runs have not been made** |
 
 ## Acceptance criteria
 
