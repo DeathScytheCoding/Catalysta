@@ -3,8 +3,8 @@
 //! The core depends only on the [`Provider`] trait, never on a specific
 //! implementation (OpenAI-compatible, LM Studio, mock, ...). This keeps
 //! application logic decoupled from any provider's wire protocol. See
-//! `docs/MASTER-SPEC.md` §4.3 (PR-1) and the architectural constraints in
-//! `plans/sprint-2.md`.
+//! `docs/SPEC.md` §4.3 (PR-1) and the architectural constraints in
+//! `docs/scrum/sprints/sprint-02.md`.
 //!
 //! The trait models what the application needs: connectivity checking, model
 //! discovery, capability probing, and streaming chat. It is deliberately not

@@ -1,28 +1,26 @@
-# Force LF line endings on checkout for all text files.
-#
-# The local repository sets `core.autocrlf=true`, which would otherwise convert
-# the authored LF endings to CRLF on checkout. rustfmt (`newline_style = "Unix"`,
-# see rustfmt.toml) and Prettier (default `endOfLine = "lf"`) both require LF, so
-# a CRLF checkout makes their `--check` steps fail in CI on a clean checkout.
-#
-# `* text=auto eol=lf` tells git to normalize every text file to LF on checkout
-# and to LF on commit, keeping the working tree consistent with the formatters
-# regardless of the autocrlf setting.
-
-# Everything else is text by default; force LF for all of it.
+# Line endings and binary files for every dev-standards project.
 * text=auto eol=lf
 
-# Binary files should never be treated as text.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
 *.png binary
 *.jpg binary
 *.jpeg binary
 *.gif binary
-*.webm binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.zip binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.mp3 binary
 *.mp4 binary
+*.wav binary
+*.webm binary
 *.mov binary
 *.mxf binary
 *.avi binary
 *.mkv binary
-*.webm binary
-*.png binary
-*.ico binary

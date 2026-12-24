@@ -7,7 +7,7 @@
 //! body.
 //!
 //! The parser follows the streaming transport contract in
-//! `plans/sprint-3.md`:
+//! `docs/scrum/sprints/sprint-03.md`:
 //!
 //! * Consume `data:` lines, buffering incomplete lines across chunk boundaries.
 //! * Preserve token ordering: [`SseEvent`]s are produced in the exact order
@@ -15,8 +15,8 @@
 //! * Recognize the `[DONE]` sentinel that OpenAI-compatible endpoints emit when
 //!   the stream closes.
 //!
-//! See `docs/MASTER-SPEC.md` §4.3 (PR-1) and the architectural constraints in
-//! `plans/sprint-3.md`.
+//! See `docs/SPEC.md` §4.3 (PR-1) and the architectural constraints in
+//! `docs/scrum/sprints/sprint-03.md`.
 
 use std::collections::VecDeque;
 use std::fmt;

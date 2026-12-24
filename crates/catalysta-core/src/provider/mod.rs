@@ -9,7 +9,7 @@
 //! * [`errors`] — the normalized [`errors::ProviderError`] model.
 //! * [`capabilities`] — model capability information and its source.
 //!
-//! See `docs/MASTER-SPEC.md` §4.3 (PR-1) and `docs/DECISIONS.md`.
+//! See `docs/SPEC.md` §4.3 (PR-1) and `docs/DECISIONS.md`.
 
 pub mod capabilities;
 pub mod errors;

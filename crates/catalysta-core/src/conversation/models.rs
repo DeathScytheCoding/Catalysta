@@ -6,7 +6,7 @@
 //! provider's JSON means application logic never couples to OpenAI/LM Studio
 //! shapes.
 //!
-//! See `docs/MASTER-SPEC.md` §4.3 (PR-1) and `docs/DECISIONS.md`.
+//! See `docs/SPEC.md` §4.3 (PR-1) and `docs/DECISIONS.md`.
 
 use serde::{Deserialize, Serialize};
 

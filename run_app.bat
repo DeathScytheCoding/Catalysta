@@ -6,7 +6,7 @@ rem Uses the pinned msvc toolchain (the gnu toolchain breaks Windows builds,
 rem K-011) and turns off incremental builds, which avoids the "Access is
 rem denied" incremental-cache error on Windows.
 rem
-rem This file is LF-ended per .gitattributes, so it avoids labels and goto.
+rem Batch files are CRLF-ended per .gitattributes; other text files are LF.
 
 setlocal
 set "TOOLCHAIN=%USERPROFILE%\.rustup\toolchains\1.100.1-x86_64-pc-windows-msvc\bin"

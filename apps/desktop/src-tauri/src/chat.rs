@@ -1,7 +1,7 @@
 //! Chat command boundary.
 //!
 //! Thin Tauri adapter over [`catalysta_core::context::pipeline::run_turn`]. Per
-//! `docs/MASTER-SPEC.md` §3 (ARCH-1–5) it holds **no business logic**: the core
+//! `docs/SPEC.md` §3 (ARCH-1–5) it holds **no business logic**: the core
 //! owns the conversation (the ledger), the request queue, the preflight guard,
 //! and calibration. The frontend sends only the new message (`ARCH-2`).
 //!

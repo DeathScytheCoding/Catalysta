@@ -5,7 +5,7 @@
 //! [`service::SettingsService`] used by the Tauri adapter.
 //!
 //! Provider profiles store a credential *reference*, never the API key. See
-//! `docs/MASTER-SPEC.md` §3.4 and `docs/DECISIONS.md` for the credential
+//! `docs/SPEC.md` §3.4 and `docs/DECISIONS.md` for the credential
 //! handling decision.
 
 pub mod models;
