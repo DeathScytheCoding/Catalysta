@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | In review |
+| Status | Ready to merge |
 | Branch | `sprint/09-exp-1-remediation`, cut from `main` at `b891f0d` |
 | Planned | 2026-12-24 |
 | Approved | 2026-12-24 (D-081), S09-Q1 to S09-Q10 as recommended |
