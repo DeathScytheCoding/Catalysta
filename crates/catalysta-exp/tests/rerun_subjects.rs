@@ -43,7 +43,9 @@ fn every_subject_is_complete() {
             "{} keeps its suite outside the repository",
             subject.id
         );
-        assert!(plan.path(subject.dry_run_script.as_ref().unwrap()).is_file());
+        assert!(plan
+            .path(subject.dry_run_script.as_ref().unwrap())
+            .is_file());
         if subject.workload == Workload::W2 {
             assert!(suite.requirements >= 20 && suite.early.len() >= 4);
             let start = plan.path(subject.start.as_ref().unwrap());

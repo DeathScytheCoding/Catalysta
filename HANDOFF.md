@@ -7,7 +7,7 @@ History lives in the sprint file's checkpoints; this file only says where things
 
 ## Active task
 
-Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). Approved on 2026-12-24 (D-090). B-020 to B-022 can go on without model runs. No run starts without the user's go-ahead.
+Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). Approved on 2026-12-24 (D-090). B-020 to B-022 are written and checked on Linux. No run starts without the user's go-ahead.
 
 ## Current state
 
@@ -25,11 +25,13 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 ## Next steps
 
-1. B-020, B-021 and B-022, which need no model runs.
+1. Move the hidden half of the subjects to `Catalysta-exp1-hidden/exp-1-rerun` on the user's PC, commit it in that folder's own repository, run every suite there on its reference solution, and dry-run the launchers.
 2. When the smoke runs are done, compare them with EXP-1 (table in `experiments/exp-1-rerun/README.md`) and judge them by the table in the sprint plan.
 
 ## Waiting on the user
 
+- The connection to the PC: until then the hidden half exists only in the cloud session of the re-run thread, outside the repository (`/home/user/Catalysta-exp1-hidden`).
+- Merge of pull request 16 before the build.
 - A go-ahead for B-015's smoke runs.
 - The tag `0.8.0` on `8c17354`.
 - Confirm that the 2026-12-21 decision may be D-074 instead of a second D-071.

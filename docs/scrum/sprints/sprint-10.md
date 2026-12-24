@@ -116,8 +116,8 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
 | B-020 | Re-run launchers and checks | test | 3 | `test/re-run-launchers-and-checks` | Two tests for the bar above Arm R; on Linux with PowerShell 7 and stand-in suites the launchers finished their dry runs, one with a notes folder, and refused a missing server, a missing freeze, a changed prompt, a changed build and a leftover copy. **Not yet run on Windows** |
-| B-021 | Re-run repository tasks | test | 5 | `test/re-run-repository-tasks` | |
-| B-022 | Re-run apps | test | 5 | `test/re-run-apps` | |
+| B-021 | Re-run repository tasks | test | 5 | `test/re-run-repository-tasks` | Six prompts at 1,000 to 1,400 tokens. On Linux each hidden test fails on `3a9f1c4` and passes with its reference solution, together with the existing suites (without the keyring test, which fails there unchanged) and clippy. Two suites found faults in the drafts: t9's guard stopped an existing test, and small-number needles matched line numbers. **Windows check open** |
+| B-022 | Re-run apps | test | 5 | `test/re-run-apps` | On Linux each reference app passes 26 of 26 and the starting folder 0 of 26; all nine candidates finished a dry run of the pilot's plan, and the probes found the needles. **Windows check open** |
 | B-023 | Re-run build check and pilot | test | 3 | `test/re-run-build-check-pilot` | |
 | B-024 | Re-run subject freeze | test | 2 | `test/re-run-subject-freeze` | |
 | B-025 | Re-run scored runs | test | 3 | `test/re-run-scored-runs` | |
@@ -235,6 +235,7 @@ One row per working session. Keep entries short and factual.
 | --- | --- | --- | --- | --- |
 | 2026-12-24 | Sprint planned | Waiting for approval | Plan approval, S10-Q1 to S10-Q8 | Not assessed |
 | 2026-12-24 | Plan approved (D-090) | B-020 | none | Medium: the apps' band is narrow |
+| 2026-12-24 | B-020 to B-022 written and checked on Linux | Move the hidden half to the user's PC and check it on Windows | Connection to the PC; go-ahead for the smoke runs; merge of pull request 16 | Medium: the pilot shows whether the apps fit the band |
 
 ## Review
 

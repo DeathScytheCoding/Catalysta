@@ -31,12 +31,12 @@ In the order fixed before the pilot (S10-Q2). The first four tasks and two apps 
 
 | Order | App | What it is | Requirements |
 | --- | --- | --- | ---: |
-| 1 | a3-gridcalc | A spreadsheet calculator with text files, 40 functions and row operations | 26 |
+| 1 | a3-gridcalc | A spreadsheet calculator with text files, 39 functions and row operations | 26 |
 | 2 | a4-pipesim | A simulator for build pipelines: machines, retries, conditions, groups | 26 |
 | 3 | a5-ticketdesk | A support ticket tracker: workflow, working hours, search language, undo | 26 |
 
 The hidden half (suites, needles with their questions, reference solutions) is in `Catalysta-exp1-hidden/exp-1-rerun/`, never here.
-Every hidden suite passes on its reference solution and fails without it.
+On Linux, every hidden suite passes on its reference solution and fails without it. The same check on Windows is still to be made.
 
 **Contamination check (2026-12-24).** The subjects were written on this day, and nothing in `main` implements the tasks. This repository is public,
 so the prompts can be read by anyone from now on, but the hidden half cannot, and the model that is tested is a fixed local file from before this date.
