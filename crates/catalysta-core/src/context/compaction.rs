@@ -110,14 +110,52 @@ nothing else, with exactly these keys:\n\
 - \"facts\": list of objects {\"fact\": string, \"label\": \"confirmed\" or \"assumed\"}\n\
 Keep every entry short. Do not invent anything that is not in the history.";
 
+/// The summarizer is asked for this share of the real cap: models write a
+/// little past the size they are given (median 16% over in EXP-1, K-040).
+const ASK_PERCENT: u32 = 75;
+
+/// A valid reply up to this share of the cap is trimmed to it, not refused.
+const TRIM_PERCENT: u32 = 125;
+
+/// The size to ask the summarizer for when validation allows `cap_tokens`.
+pub fn asked_tokens(cap_tokens: u32) -> u32 {
+    (u64::from(cap_tokens) * u64::from(ASK_PERCENT) / 100) as u32
+}
+
 /// The compaction summarizer's system prompt for a digest capped at
-/// `cap_tokens`: [`SUMMARIZER_PROMPT`] plus the limit validation enforces.
+/// `cap_tokens`: [`SUMMARIZER_PROMPT`] plus the size to stay under
+/// ([`asked_tokens`]).
 pub fn prompt(cap_tokens: u32) -> String {
+    let asked = asked_tokens(cap_tokens);
     format!(
-        "{SUMMARIZER_PROMPT}\nThe whole digest must stay under {cap_tokens} tokens (about {} \
+        "{SUMMARIZER_PROMPT}\nThe whole digest must stay under {asked} tokens (about {} \
          words): keep entries brief, and leave out the least important ones first.",
-        cap_tokens * 3 / 4
+        asked * 3 / 4
     )
+}
+
+/// A summarizer reply that passed validation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checked {
+    pub digest: Digest,
+    /// Whether the reply was slightly over its cap, so that the summary has
+    /// to be trimmed. It is usable, but does not count as valid on the first
+    /// reply (`AC-EX-6`).
+    pub trimmed: bool,
+}
+
+/// Whether a summary of `tokens` has to be trimmed to `cap_tokens`.
+///
+/// # Errors
+/// When it is too far over the cap to be trimmed.
+pub(crate) fn check_size(tokens: u32, cap_tokens: u32) -> Result<bool, String> {
+    if u64::from(tokens) * 100 > u64::from(cap_tokens) * u64::from(TRIM_PERCENT) {
+        return Err(format!(
+            "it is {tokens} tokens; the cap is {cap_tokens}, so keep it under {}",
+            asked_tokens(cap_tokens)
+        ));
+    }
+    Ok(tokens > cap_tokens)
 }
 
 /// A state digest (`CX-7`), or a branch summary (`CX-4`), which adds the
@@ -708,7 +746,7 @@ pub(crate) fn missing_files(listed: &[String], modified: &[String]) -> Vec<Strin
 /// Parse and check a summarizer reply (`CX-4c`). A changed file the reply
 /// leaves out is added from the ledger's list, `modified`, not refused: the
 /// ledger is the authority on it, and the rest of the digest is worth keeping.
-pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Digest, String> {
+pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Checked, String> {
     let text = reply.trim();
     let start = text.find('{').ok_or("the reply holds no JSON object")?;
     let end = text.rfind('}').ok_or("the reply holds no JSON object")?;
@@ -751,15 +789,10 @@ pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Dig
             ));
         }
     }
-    let tokens = estimate::text_tokens(&render(&digest, "", 0));
-    if tokens > cap_tokens {
-        return Err(format!(
-            "the digest is {tokens} tokens; the cap is {cap_tokens}"
-        ));
-    }
+    let trimmed = check_size(estimate::text_tokens(&render(&digest, "", 0)), cap_tokens)?;
     let missing = missing_files(&digest.files_modified, modified);
     digest.files_modified.extend(missing);
-    Ok(digest)
+    Ok(Checked { digest, trimmed })
 }
 
 fn first_line(text: &str, max_chars: usize) -> String {
@@ -832,49 +865,67 @@ pub fn fallback(items: &[LedgerItem], replaced: &[String]) -> Digest {
     digest
 }
 
-/// Remove one entry of a digest whose lists are down to one each, the least
-/// needed first and the work in progress last. False when nothing is left.
-fn drop_last_entry(digest: &mut Digest) -> bool {
-    digest.commands.pop().is_some()
-        || digest.files_read.pop().is_some()
-        || digest.decisions.pop().is_some()
-        || digest.open_issues.pop().is_some()
-        || digest.facts.pop().is_some()
+/// Remove the least needed entry of a digest: files read and commands first;
+/// then from the longest of the facts, open issues, resolved errors, key
+/// findings and decisions (findings and decisions last when equal); then half
+/// of a long task text. Changed files and unresolved errors go only when
+/// nothing else is left, and the work in progress last of all. False when the
+/// digest is empty. Lists hold the newest entries first, so the oldest go.
+fn drop_least_needed(digest: &mut Digest) -> bool {
+    if digest.files_read.pop().is_some() || digest.commands.pop().is_some() {
+        return true;
+    }
+    let resolved = |e: &DigestError| e.status == "resolved";
+    let lengths = [
+        digest.facts.len(),
+        digest.open_issues.len(),
+        digest.errors.iter().filter(|e| resolved(e)).count(),
+        digest.key_findings.len(),
+        digest.decisions.len(),
+    ];
+    let longest = lengths.iter().copied().max().unwrap_or(0);
+    if longest > 0 {
+        match lengths.iter().position(|n| *n == longest) {
+            Some(0) => drop(digest.facts.pop()),
+            Some(1) => drop(digest.open_issues.pop()),
+            Some(2) => {
+                if let Some(at) = digest.errors.iter().rposition(resolved) {
+                    digest.errors.remove(at);
+                }
+            }
+            Some(3) => drop(digest.key_findings.pop()),
+            _ => drop(digest.decisions.pop()),
+        }
+        return true;
+    }
+    let length = digest.task.chars().count();
+    if length > 40 {
+        digest.task = digest.task.chars().take(length / 2).collect();
+        return true;
+    }
+    digest.files_modified.pop().is_some()
         || digest.errors.pop().is_some()
-        || digest.files_modified.pop().is_some()
         || digest.in_progress.pop().is_some()
 }
 
-/// Shrink a digest's lists, last entries first, until it renders within
-/// `cap_tokens` (the fallback must always fit).
-pub fn fit(mut digest: Digest, cap_tokens: u32) -> Digest {
-    while estimate::text_tokens(&render(&digest, "", 0)) > cap_tokens {
-        let lists: [&mut Vec<String>; 5] = [
-            &mut digest.commands,
-            &mut digest.files_read,
-            &mut digest.decisions,
-            &mut digest.open_issues,
-            &mut digest.files_modified,
-        ];
-        if let Some(list) = lists.into_iter().find(|l| l.len() > 1) {
-            list.pop();
-            continue;
-        }
-        if digest.errors.len() > 1 {
-            digest.errors.pop();
-        } else if digest.facts.len() > 1 {
-            digest.facts.pop();
-        } else if digest.task.len() > 40 {
-            digest.task = digest
-                .task
-                .chars()
-                .take(digest.task.chars().count() / 2)
-                .collect();
-        } else if !drop_last_entry(&mut digest) {
+/// Shrink a digest, the least needed entries first, until `render` of it is
+/// within `cap_tokens` (a summary must always fit).
+pub(crate) fn fit_as(
+    mut digest: Digest,
+    cap_tokens: u32,
+    render: impl Fn(&Digest) -> String,
+) -> Digest {
+    while estimate::text_tokens(&render(&digest)) > cap_tokens {
+        if !drop_least_needed(&mut digest) {
             break;
         }
     }
     digest
+}
+
+/// [`fit_as`] for a compaction digest.
+pub fn fit(digest: Digest, cap_tokens: u32) -> Digest {
+    fit_as(digest, cap_tokens, |d| render(d, "", 0))
 }
 
 /// The summary item's text.
@@ -1321,7 +1372,7 @@ mod tests {
     fn the_prompt_states_the_cap() {
         let p = prompt(400);
         assert!(p.starts_with(SUMMARIZER_PROMPT));
-        assert!(p.contains("under 400 tokens"));
+        assert!(p.contains("under 300 tokens"), "75% of the cap: {p}");
     }
 
     #[test]
@@ -1388,7 +1439,9 @@ mod tests {
             "```json\n{}\n```",
             good_reply(&["./src/parse.rs", "src/new.rs"])
         );
-        let digest = validate(&reply, &modified, 2_000).unwrap();
+        let checked = validate(&reply, &modified, 2_000).unwrap();
+        assert!(!checked.trimmed);
+        let digest = checked.digest;
         assert_eq!(digest.task, "fix the parser");
     }
 
@@ -1420,7 +1473,9 @@ mod tests {
     #[test]
     fn a_changed_file_the_digest_leaves_out_is_added_from_the_ledger() {
         let modified = vec!["src/parse.rs".to_string(), "src/new.rs".to_string()];
-        let digest = validate(&good_reply(&["./src/parse.rs"]), &modified, 2_000).unwrap();
+        let digest = validate(&good_reply(&["./src/parse.rs"]), &modified, 2_000)
+            .unwrap()
+            .digest;
         assert_eq!(digest.files_modified, ["./src/parse.rs", "src/new.rs"]);
         assert_eq!(digest.open_issues, ["make cargo test pass"], "rest kept");
     }
@@ -1529,6 +1584,58 @@ mod tests {
                 "last note: I will rebuild ledgerly.py from two draft files.",
             ]
         );
+    }
+
+    #[test]
+    fn a_reply_slightly_over_the_cap_is_accepted_for_trimming() {
+        let modified = vec!["src/parse.rs".to_string()];
+        let reply = good_reply(&["src/parse.rs"]);
+        let size = |cap| validate(&reply, &modified, cap);
+        let digest = size(u32::MAX).unwrap().digest;
+        let tokens = estimate::text_tokens(&render(&digest, "", 0));
+        assert!(!size(tokens).unwrap().trimmed);
+        assert!(size(tokens - 1).unwrap().trimmed);
+        // 25% over is the most that is trimmed.
+        assert!(size(tokens * 100 / 125 + 1).unwrap().trimmed);
+        let refused = size(tokens * 100 / 125 - 1).unwrap_err();
+        assert!(refused.contains("cap") && refused.contains("keep it under"));
+    }
+
+    #[test]
+    fn trimming_keeps_findings_and_decisions_over_reads_and_changed_files_longest() {
+        let list = |name: &str| (0..6).map(|i| format!("{name} number {i}")).collect();
+        let error = |status: &str| DigestError {
+            error: format!("an error that is {status}"),
+            status: status.into(),
+        };
+        let mut digest = Digest {
+            decisions: list("decision"),
+            key_findings: list("finding"),
+            files_read: list("read"),
+            files_modified: list("changed"),
+            commands: list("command"),
+            errors: vec![error("resolved"), error("unresolved")],
+            open_issues: list("issue"),
+            in_progress: vec!["last note: joining the drafts".into()],
+            ..Digest::default()
+        };
+        let whole = digest.clone();
+        while drop_least_needed(&mut digest) {
+            let reads_left = digest.files_read.len() + digest.commands.len() > 0;
+            if reads_left {
+                assert_eq!(digest.key_findings, whole.key_findings);
+                assert_eq!(digest.decisions, whole.decisions);
+            }
+            let others = digest.key_findings.len() + digest.decisions.len();
+            if reads_left || others + digest.open_issues.len() > 0 {
+                assert_eq!(digest.files_modified, whole.files_modified);
+                assert!(digest.errors.contains(&whole.errors[1]));
+            }
+            if !digest.files_modified.is_empty() {
+                assert_eq!(digest.in_progress, whole.in_progress);
+            }
+        }
+        assert_eq!(digest, Digest::default());
     }
 
     #[test]

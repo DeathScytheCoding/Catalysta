@@ -295,8 +295,11 @@ pub struct FoldReport {
     /// one request) and attempts in all.
     pub chunks: u32,
     pub attempts: u32,
-    /// Whether every chunk's first reply passed validation.
+    /// Whether every chunk's first reply passed validation within its cap.
     pub first_pass_valid: bool,
+    /// Replies slightly over the cap that were trimmed instead of asked for
+    /// again (K-040); such a fold is not `first_pass_valid`.
+    pub trimmed: u32,
     /// Whether the deterministic digest was used for any chunk.
     pub fallback: bool,
     /// Whether the fold was worthwhile and committed.
@@ -317,8 +320,10 @@ pub struct CompactionReport {
     pub fallback: bool,
     /// Summarizer requests made (0 when the transcript could not fit).
     pub attempts: u32,
-    /// Whether the first summarizer reply passed validation.
+    /// Whether the first summarizer reply passed validation within its cap.
     pub first_pass_valid: bool,
+    /// Whether the reply used was slightly over the cap and trimmed (K-040).
+    pub trimmed: bool,
     /// Tokens the summarizer requests used.
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
@@ -1388,6 +1393,7 @@ fn compact_now(
         fallback: true,
         attempts: 0,
         first_pass_valid: false,
+        trimmed: false,
         prompt_tokens: 0,
         completion_tokens: 0,
         summary_tokens: 0,
@@ -1445,8 +1451,9 @@ fn compact_now(
         }
         match compaction::validate(&reply.message.content, &modified, cap) {
             Ok(valid) => {
-                report.first_pass_valid = attempt == 0;
-                digest = Some(valid);
+                report.first_pass_valid = attempt == 0 && !valid.trimmed;
+                report.trimmed = valid.trimmed;
+                digest = Some(valid.digest);
                 break;
             }
             Err(problem) => {
@@ -1649,6 +1656,7 @@ fn fold_one(
         chunks: 0,
         attempts: 0,
         first_pass_valid: true,
+        trimmed: 0,
         fallback: false,
         committed: false,
         prompt_tokens: 0,
@@ -1745,10 +1753,11 @@ fn fold_one(
             }
             match folding::validate(&reply.message.content, &modified, &unresolved, cap) {
                 Ok(valid) => {
-                    if attempt > 0 {
+                    if attempt > 0 || valid.trimmed {
                         report.first_pass_valid = false;
                     }
-                    digest = Some(valid);
+                    report.trimmed += u32::from(valid.trimmed);
+                    digest = Some(valid.digest);
                     break;
                 }
                 Err(problem) => {
@@ -2783,19 +2792,52 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_summary_slightly_over_its_cap_is_trimmed_without_a_second_request() {
+        // The cap is a share of the branch: find what makes the summary a
+        // little too long.
+        let mut value: serde_json::Value = serde_json::from_str(&valid_branch_summary()).unwrap();
+        value["commands"] = serde_json::json!(vec!["ran the parser tests -> exit code 0"; 40]);
+        let summary = value.to_string();
+        let trims = |percent| {
+            let settings = FoldSettings {
+                max_summary_ratio_percent: percent,
+                ..FoldSettings::default()
+            };
+            let provider = Sequence::new(vec![Ok("done"), Ok(&summary), Ok(&summary)]);
+            let (ledger, conv, result, _) = fold_step(&provider, 32_768, false, settings);
+            let report = result.expect("sent").folds.remove(0);
+            let items = ledger.items(&conv).unwrap();
+            let text = items.iter().rfind(|i| i.kind == ItemKind::Summary);
+            (report, text.map(|i| i.content.clone()).unwrap_or_default())
+        };
+        let (report, text) = (1..25)
+            .rev()
+            .map(trims)
+            .find(|(report, _)| report.trimmed > 0)
+            .expect("a cap the summary is slightly over");
+        assert_eq!(report.attempts, 1, "no second request");
+        assert!(report.committed && !report.fallback, "{report:?}");
+        assert!(!report.first_pass_valid, "AC-EX-6 counts strictly");
+        assert!(text.contains("parse() lives in src/a.rs") && text.contains("edit src/a.rs"));
+        // Far over the cap, the one retry is still made.
+        let (report, _) = trims(1);
+        assert_eq!((report.attempts, report.trimmed), (2, 0));
+    }
+
+    #[test]
     fn a_fold_that_is_not_worthwhile_commits_nothing_and_is_not_retried() {
         // A 1% ratio cap cannot hold any summary.
         let settings = FoldSettings {
             max_summary_ratio_percent: 1,
             ..FoldSettings::default()
         };
-        // Over the cap, the summary is retried once, then the fallback is
-        // shrunk to fit and still saves too little against the original.
+        // Slightly over the cap (at least 64 tokens), the summary is trimmed
+        // to fit and is still too large against the original.
         let summary = valid_branch_summary();
-        let provider = Sequence::new(vec![Ok("done"), Ok(&summary), Ok(&summary)]);
+        let provider = Sequence::new(vec![Ok("done"), Ok(&summary)]);
         let (ledger, conv, result, events) = fold_step(&provider, 32_768, false, settings);
         let report = result.expect("sent").folds.remove(0);
-        assert_eq!(report.attempts, 2);
+        assert_eq!((report.attempts, report.trimmed), (1, 1));
         assert!(!report.committed && report.replaced == 0);
         assert!(fold_ops(&ledger, &conv).is_empty());
         assert!(!events.iter().any(|e| matches!(e, TurnEvent::Folded { .. })));

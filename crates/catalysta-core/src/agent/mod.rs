@@ -202,6 +202,9 @@ pub struct RunReport {
     pub compactions: u32,
     pub compaction_fallbacks: u32,
     pub compaction_first_pass_valid: u32,
+    /// Compactions whose summary was slightly over its cap and trimmed; not
+    /// counted as valid on the first reply (K-040).
+    pub compactions_trimmed: u32,
     /// Folds committed (EXP-1 M6), fold attempts in all, those that used the
     /// deterministic digest, and those whose every chunk passed validation
     /// on the first reply (AC-EX-6).
@@ -209,6 +212,9 @@ pub struct RunReport {
     pub fold_attempts: u32,
     pub fold_fallbacks: u32,
     pub fold_first_pass_valid: u32,
+    /// Fold summaries slightly over their cap and trimmed; those folds are
+    /// not counted as valid on the first reply (K-040).
+    pub fold_summaries_trimmed: u32,
     /// Original and summary tokens of committed folds (M6's compression).
     pub fold_original_tokens: u64,
     pub fold_summary_tokens: u64,
@@ -265,10 +271,12 @@ pub fn run_loop(
         compactions: 0,
         compaction_fallbacks: 0,
         compaction_first_pass_valid: 0,
+        compactions_trimmed: 0,
         folds: 0,
         fold_attempts: 0,
         fold_fallbacks: 0,
         fold_first_pass_valid: 0,
+        fold_summaries_trimmed: 0,
         fold_original_tokens: 0,
         fold_summary_tokens: 0,
         rereads_of_elided: 0,
@@ -444,6 +452,7 @@ pub fn run_loop(
             report.compactions += 1;
             report.compaction_fallbacks += u32::from(c.fallback);
             report.compaction_first_pass_valid += u32::from(c.first_pass_valid);
+            report.compactions_trimmed += u32::from(c.trimmed);
             report.summarizer_overflows += u32::from(c.summarizer_overflow);
             // Summarizer tokens count toward the run's total (M3).
             report.prompt_tokens += c.prompt_tokens;
@@ -453,6 +462,7 @@ pub fn run_loop(
             report.fold_attempts += 1;
             report.fold_fallbacks += u32::from(f.fallback);
             report.fold_first_pass_valid += u32::from(f.first_pass_valid);
+            report.fold_summaries_trimmed += f.trimmed;
             report.summarizer_overflows += u32::from(f.summarizer_overflow);
             if f.committed {
                 report.folds += 1;

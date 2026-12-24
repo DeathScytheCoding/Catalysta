@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::branch::{self, Branch, Status};
-use super::compaction::{self, calls_by_id, Digest, DigestError};
+use super::compaction::{self, calls_by_id, Checked, Digest, DigestError};
 use super::truncation::is_failure;
 use super::view::{ItemState, ViewItem};
 use super::{estimate, handle_for, ContextOperation, ItemKind, LedgerItem};
@@ -124,10 +124,11 @@ anything that is not in the history.";
 /// [`FOLD_PROMPT`] plus the limit, which validation enforces (the Arm C
 /// smoke's summaries ran over a cap they were never told, S7-08).
 pub fn prompt(cap_tokens: u32) -> String {
+    let asked = compaction::asked_tokens(cap_tokens);
     format!(
-        "{FOLD_PROMPT}\nThe whole summary must stay under {cap_tokens} tokens (about {} words): \
+        "{FOLD_PROMPT}\nThe whole summary must stay under {asked} tokens (about {} words): \
          keep entries brief, and leave out the least important ones first.",
-        cap_tokens * 3 / 4
+        asked * 3 / 4
     )
 }
 
@@ -272,7 +273,7 @@ pub fn validate(
     modified: &[String],
     unresolved: &[String],
     cap_tokens: u32,
-) -> Result<Digest, String> {
+) -> Result<Checked, String> {
     let text = reply.trim();
     let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
         return Err("the reply holds no JSON object".into());
@@ -297,7 +298,7 @@ pub fn validate(
     let reported: Vec<String> =
         serde_json::from_value(value["files_modified"].clone()).unwrap_or_default();
     let missing = compaction::missing_files(&reported, modified);
-    let digest = compaction::validate(&as_compaction.to_string(), modified, u32::MAX)?;
+    let digest = compaction::validate(&as_compaction.to_string(), modified, u32::MAX)?.digest;
     if !missing.is_empty() {
         return Err(format!(
             "files_modified must list every changed file; missing: {}",
@@ -311,12 +312,8 @@ pub fn validate(
         ));
     }
     let tokens = estimate::text_tokens(&render(&digest, "", "", "", 0));
-    if tokens > cap_tokens {
-        return Err(format!(
-            "the summary is {tokens} tokens; the cap is {cap_tokens}"
-        ));
-    }
-    Ok(digest)
+    let trimmed = compaction::check_size(tokens, cap_tokens)?;
+    Ok(Checked { digest, trimmed })
 }
 
 /// The deterministic branch summary (`CX-4b` (3)).
@@ -419,21 +416,8 @@ pub fn chunks(
 }
 
 /// Shrink a branch summary until it renders within `cap_tokens`.
-pub fn fit(mut digest: Digest, cap_tokens: u32) -> Digest {
-    while estimate::text_tokens(&render(&digest, "", "", "", 0)) > cap_tokens {
-        if digest.key_findings.len() > 1 {
-            digest.key_findings.pop();
-            continue;
-        }
-        let before = digest.clone();
-        // compaction's fit shrinks the shared lists one entry at a time.
-        let budget = estimate::text_tokens(&compaction::render(&digest, "", 0)).saturating_sub(1);
-        digest = compaction::fit(digest, budget);
-        if digest == before {
-            break;
-        }
-    }
-    digest
+pub fn fit(digest: Digest, cap_tokens: u32) -> Digest {
+    compaction::fit_as(digest, cap_tokens, |d| render(d, "", "", "", 0))
 }
 
 /// The summary item's text.
@@ -652,8 +636,8 @@ mod tests {
             1_000,
         );
         let digest = ok.unwrap();
-        assert_eq!(digest.goal, "find where add is defined");
-        assert_eq!(digest.key_findings, vec!["add lives in f1.rs"]);
+        assert_eq!(digest.digest.goal, "find where add is defined");
+        assert_eq!(digest.digest.key_findings, vec!["add lives in f1.rs"]);
 
         let mut missing: Value = serde_json::from_str(&good_reply(&[], json!([]))).unwrap();
         missing.as_object_mut().unwrap().remove("key_findings");
@@ -784,7 +768,7 @@ mod tests {
     fn the_prompt_states_the_cap() {
         let p = prompt(200);
         assert!(p.starts_with(FOLD_PROMPT));
-        assert!(p.contains("under 200 tokens (about 150 words)"));
+        assert!(p.contains("under 150 tokens (about 112 words)"));
     }
 
     #[test]
