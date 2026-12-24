@@ -39,7 +39,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-002 | Project documents | docs | 8 | `docs/project-documents` | Script checks: 97 items, each once in the backlog and once on the board; every old backlog text, estimate and priority found in `BACKLOG.md`; no `D-`, `PD-`, `OD-` or `K-` ID lost or repeated; every relative link resolves (`README.md` with B-005). Code changes are comments only. The two-commit history (moves, then conversion) was on the task branch |
 | B-003 | Formatter and linter setup | build | 3 | `build/formatter-and-linter-setup` | `rustfmt.toml`, `rust-toolchain.toml`, the workspace lints and the `SAFETY` comments already matched the Rust note; the workspace version was the missing part. On Linux: fmt, clippy, `npm run lint`, `npm run typecheck` and `npm run format:check` clean; 443 Rust tests (both context soaks included) and 55 frontend tests pass |
 | B-004 | Code formatting | style | 1 | `style/code-formatting` | 2026-12-24: `cargo fmt --all` and `npm run format` changed no file, so there is no `style: code formatting` commit; the test results are B-003's |
-| B-005 | README layout | docs | 2 | `docs/readme-layout` | |
+| B-005 | README layout | docs | 2 | `docs/readme-layout` | Script check: every line of the old file is in the new one, apart from headings, status notes brought up to date and the replaced Getting Started text; the Benchmarks section is word for word; the diagram is now a `mermaid` block |
 | B-006 | Changelog | docs | 2 | `docs/changelog` | |
 | B-007 | Version tag names | chore | 1 | none (tags only; the documents change with B-001, B-002 and B-006) | 2026-12-24: the PO pushed the new tags and deleted the old ones; `git ls-remote --tags origin` lists `0.1.0` to `0.7.0`, each on the listed commit, and no `v` tag |
 
@@ -108,7 +108,7 @@ No test setup item: the workspace already has 461 Rust tests and 55 frontend tes
 
 ### B-005 README layout
 
-- [ ] `readme.md` → `README.md` in the dev-standards layout, keeping all its real content, including the Benchmarks section and its reporting rules (D-070)
+- [x] `readme.md` → `README.md` in the dev-standards layout, keeping all its real content, including the Benchmarks section and its reporting rules (D-070)
 
 ### B-006 Changelog
 

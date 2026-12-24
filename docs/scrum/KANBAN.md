@@ -61,7 +61,7 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-006 | Changelog | Sprint 08 |
+| — | Nothing here | |
 
 ## In progress
 
@@ -69,7 +69,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-005 | README layout | `docs/readme-layout` |
+| B-006 | Changelog | `docs/changelog` |
 
 ## Blocked / needs decision
 
@@ -91,6 +91,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-002 | Project documents | Nothing left, unless the PO prefers a different answer on the D-071 / D-074 renumbering |
 | B-003 | Formatter and linter setup | The Windows-only Rust tests run in the pull request's CI |
 | B-004 | Code formatting | Nothing left: both formatters changed no file |
+| B-005 | README layout | Look at the rendered README on the sprint branch on GitHub, the architecture diagram included |
 
 ## Done
 
