@@ -169,6 +169,8 @@ pub async fn chat_send(
                 TurnEvent::ToolResultsRecorded { .. } => {}
                 // Truncation changes what is sent, not what the chat shows.
                 TurnEvent::ContextOperations(_) => {}
+                // The chat does not fold until the gate decision (D-064(6)).
+                TurnEvent::Folded { .. } => {}
                 TurnEvent::Compacted { report, .. } => emit(
                     &handle,
                     CHAT_COMPACTED_NAME,

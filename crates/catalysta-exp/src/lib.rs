@@ -16,6 +16,7 @@
 //! This crate is experiment-only. The desktop app never links it, so its
 //! auto-approve can never reach a user (D-041).
 
+pub mod analyze;
 pub mod copy;
 pub mod hidden;
 pub mod measure;
@@ -24,6 +25,7 @@ pub mod mock;
 pub mod night;
 pub mod plan;
 pub mod policy;
+pub mod probe;
 pub mod progress;
 pub mod run;
 pub mod schedule;

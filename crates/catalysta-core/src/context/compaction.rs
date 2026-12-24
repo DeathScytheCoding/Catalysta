@@ -7,9 +7,21 @@
 //! mechanical validation, the deterministic fallback, and the summary text.
 //! The pipeline makes the summarizer request and commits the result.
 //!
-//! * **Kept verbatim:** pinned items (system and user messages), earlier
-//!   summaries, and the last `keep_steps` steps. A tool result whose call is
-//!   replaced is replaced with it, so no pair is split.
+//! * **Kept verbatim:** pinned items (system and user messages) and the last
+//!   `keep_steps` steps. A tool result whose call is replaced is replaced
+//!   with it, so no pair is split.
+//! * **Earlier summaries are absorbed (D-065):** every shown summary (from
+//!   folds and earlier compactions) is replaced too, so one summary is ever
+//!   shown; kept verbatim forever, they piled up until each compaction freed
+//!   almost nothing (the Arm C smoke, S7-08). The model summarizes only the
+//!   newly replaced items; the absorbed summaries are parsed back into their
+//!   fields ([`parse`]) and merged in mechanically ([`absorb`]): the newest
+//!   entries first, every file changed anywhere in the stretch kept from the
+//!   ledger ([`expand`]). Fitting the cap drops the oldest commands and files
+//!   read before decisions, errors, issues, and facts. (A first version had
+//!   the model rewrite the carried digest on every compaction, which in the
+//!   A/C re-smoke cost about 4,400 tokens per compaction and half the run's
+//!   wall clock.)
 //! * **Validation (`CX-4c`):** the reply must be one JSON object with every
 //!   digest field; `files_modified` must list every file the replaced steps
 //!   changed (from the ledger's successful file-changing calls); the rendered
@@ -77,10 +89,28 @@ nothing else, with exactly these keys:\n\
 - \"facts\": list of objects {\"fact\": string, \"label\": \"confirmed\" or \"assumed\"}\n\
 Keep every entry short. Do not invent anything that is not in the history.";
 
-/// A state digest (`CX-7`).
+/// The compaction summarizer's system prompt for a digest capped at
+/// `cap_tokens`: [`SUMMARIZER_PROMPT`] plus the limit validation enforces.
+pub fn prompt(cap_tokens: u32) -> String {
+    format!(
+        "{SUMMARIZER_PROMPT}\nThe whole digest must stay under {cap_tokens} tokens (about {} \
+         words): keep entries brief, and leave out the least important ones first.",
+        cap_tokens * 3 / 4
+    )
+}
+
+/// A state digest (`CX-7`), or a branch summary (`CX-4`), which adds the
+/// branch's goal, outcome, and key findings and leaves `task` empty.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Digest {
+    #[serde(default)]
     pub task: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub goal: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub outcome: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_findings: Vec<String>,
     pub decisions: Vec<String>,
     pub files_read: Vec<String>,
     pub files_modified: Vec<String>,
@@ -112,8 +142,9 @@ fn step_index(items: &[LedgerItem]) -> HashMap<&str, usize> {
 }
 
 /// The ids of the items a compaction replaces, in ledger order: shown items
-/// older than the last `keep_steps` steps, except pinned items and summaries,
-/// plus any result whose call is replaced. Empty when nothing qualifies.
+/// older than the last `keep_steps` steps, except pinned items, plus every
+/// shown summary, plus any result whose call is replaced. Empty when nothing
+/// qualifies or only a lone summary would be replaced.
 pub fn select(items: &[LedgerItem], view: &[ViewItem], keep_steps: u32) -> Vec<String> {
     let steps = step_index(items);
     let last = steps.len().saturating_sub(1);
@@ -126,15 +157,18 @@ pub fn select(items: &[LedgerItem], view: &[ViewItem], keep_steps: u32) -> Vec<S
             Some(ItemState::Live | ItemState::Truncated | ItemState::Reduced)
         )
     };
+    // Every shown summary is absorbed, whatever step recorded it: a summary
+    // always stands for older history (D-065).
     let mut chosen: Vec<&LedgerItem> = items
         .iter()
-        .filter(|i| steps[i.run_id.as_str()] < cutoff)
         .filter(|i| shown(i))
         .filter(|i| {
-            matches!(
-                i.kind,
-                ItemKind::AssistantMessage | ItemKind::ToolCall | ItemKind::ToolResult
-            )
+            i.kind == ItemKind::Summary
+                || (steps[i.run_id.as_str()] < cutoff
+                    && matches!(
+                        i.kind,
+                        ItemKind::AssistantMessage | ItemKind::ToolCall | ItemKind::ToolResult
+                    ))
         })
         .collect();
     let replaced_calls: HashSet<&str> = chosen
@@ -153,7 +187,15 @@ pub fn select(items: &[LedgerItem], view: &[ViewItem], keep_steps: u32) -> Vec<S
         chosen.push(item);
     }
     chosen.sort_by_key(|i| i.seq);
-    // A replaced range must leave something worth summarizing.
+    // A replaced range must leave something worth summarizing, and more than
+    // a lone summary (re-summarizing one summary frees nothing).
+    let summaries = chosen
+        .iter()
+        .filter(|i| i.kind == ItemKind::Summary)
+        .count();
+    if summaries == chosen.len() && summaries < 2 {
+        return Vec::new();
+    }
     if !chosen
         .iter()
         .any(|i| i.kind != ItemKind::AssistantMessage || !i.content.is_empty())
@@ -163,7 +205,210 @@ pub fn select(items: &[LedgerItem], view: &[ViewItem], keep_steps: u32) -> Vec<S
     chosen.into_iter().map(|i| i.id.clone()).collect()
 }
 
-fn calls_by_id(items: &[LedgerItem]) -> HashMap<String, ToolCall> {
+/// `replaced` plus, recursively, the items each replaced summary replaced:
+/// the whole stretch of history the new digest stands for.
+pub fn expand(items: &[LedgerItem], replaced: &[String]) -> Vec<String> {
+    let by_id: HashMap<&str, &LedgerItem> = items.iter().map(|i| (i.id.as_str(), i)).collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut stack: Vec<String> = replaced.iter().rev().cloned().collect();
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if let Some(item) = by_id.get(id.as_str()) {
+            if item.kind == ItemKind::Summary {
+                stack.extend(item.refs.iter().rev().cloned());
+            }
+        }
+        out.push(id);
+    }
+    let order: HashMap<&str, u64> = items.iter().map(|i| (i.id.as_str(), i.seq)).collect();
+    out.sort_by_key(|id| order.get(id.as_str()).copied().unwrap_or(u64::MAX));
+    out
+}
+
+/// The list headings [`render`] and the fold renderer write, as [`parse`]
+/// recognises them.
+const DIGEST_SECTIONS: &[&str] = &[
+    "Decisions:",
+    "Files read:",
+    "Files modified:",
+    "Commands:",
+    "Errors:",
+    "Open issues:",
+    "Facts:",
+    "Key findings:",
+];
+
+/// A rendered summary (a compaction's or a fold's) read back into its
+/// fields. A fold's goal and outcome become one confirmed fact and its key
+/// findings confirmed facts, since a compaction digest has no such fields.
+/// An entry or field rendered over several lines (its text held a newline)
+/// is read back whole: a line that is neither an entry, a heading nor a
+/// labelled field continues the one before it.
+pub fn parse(text: &str) -> Digest {
+    /// Where a line that is neither an entry nor a heading belongs: an entry
+    /// or a field that held a newline was rendered over several lines.
+    #[derive(Clone, Copy)]
+    enum Last {
+        Nothing,
+        Task,
+        Goal,
+        Outcome,
+        Entry,
+    }
+    let mut d = Digest::default();
+    let mut section = "";
+    let mut goal = String::new();
+    let mut outcome = String::new();
+    let mut last = Last::Nothing;
+    for line in text.lines() {
+        if let Some(entry) = line.strip_prefix("- ") {
+            let entry = entry.trim().to_string();
+            let tagged = |e: &str| -> Option<(String, String)> {
+                let rest = e.strip_prefix('[')?;
+                let (tag, body) = rest.split_once("] ")?;
+                Some((tag.to_string(), body.to_string()))
+            };
+            last = Last::Entry;
+            match section {
+                "Decisions:" => d.decisions.push(entry),
+                "Files read:" => d.files_read.push(entry),
+                "Files modified:" => d.files_modified.push(entry),
+                "Commands:" => d.commands.push(entry),
+                "Open issues:" => d.open_issues.push(entry),
+                "Key findings:" => d.facts.push(Fact {
+                    fact: entry,
+                    label: "confirmed".into(),
+                }),
+                "Errors:" => {
+                    let (status, error) =
+                        tagged(&entry).unwrap_or(("unresolved".into(), entry.clone()));
+                    d.errors.push(DigestError { error, status });
+                }
+                "Facts:" => {
+                    let (label, fact) = tagged(&entry).unwrap_or(("assumed".into(), entry.clone()));
+                    d.facts.push(Fact { fact, label });
+                }
+                _ => last = Last::Nothing,
+            }
+        } else if let Some(t) = line.strip_prefix("Task: ") {
+            d.task = t.trim().to_string();
+            section = "";
+            last = Last::Task;
+        } else if let Some(g) = line.strip_prefix("Goal: ") {
+            goal = g.trim().to_string();
+            section = "";
+            last = Last::Goal;
+        } else if let Some(o) = line.strip_prefix("Outcome: ") {
+            outcome = o.trim().to_string();
+            section = "";
+            last = Last::Outcome;
+        } else if let Some(heading) = DIGEST_SECTIONS.iter().find(|h| line.trim() == **h) {
+            section = heading;
+            last = Last::Nothing;
+        } else if line.trim().is_empty() || line.starts_with('[') && matches!(last, Last::Nothing) {
+            // A blank line, or the summary's bracketed header.
+        } else {
+            let more = line.trim_end();
+            let add = |s: &mut String| {
+                s.push('\n');
+                s.push_str(more);
+            };
+            match last {
+                Last::Task => add(&mut d.task),
+                Last::Goal => add(&mut goal),
+                Last::Outcome => add(&mut outcome),
+                Last::Entry => match section {
+                    "Decisions:" => d.decisions.last_mut().into_iter().for_each(add),
+                    "Files read:" => d.files_read.last_mut().into_iter().for_each(add),
+                    "Files modified:" => d.files_modified.last_mut().into_iter().for_each(add),
+                    "Commands:" => d.commands.last_mut().into_iter().for_each(add),
+                    "Open issues:" => d.open_issues.last_mut().into_iter().for_each(add),
+                    "Key findings:" | "Facts:" => {
+                        d.facts
+                            .last_mut()
+                            .into_iter()
+                            .for_each(|f| add(&mut f.fact));
+                    }
+                    "Errors:" => d
+                        .errors
+                        .last_mut()
+                        .into_iter()
+                        .for_each(|e| add(&mut e.error)),
+                    _ => {}
+                },
+                Last::Nothing => {}
+            }
+        }
+    }
+    if !goal.is_empty() {
+        d.facts.insert(
+            0,
+            Fact {
+                fact: if outcome.is_empty() {
+                    format!("finished part: {goal}")
+                } else {
+                    format!("finished part: {goal} ({outcome})")
+                },
+                label: "confirmed".into(),
+            },
+        );
+    }
+    d
+}
+
+/// Merge the summaries among `replaced` into `fresh`, the digest of the newly
+/// replaced items: `fresh`'s entries first (newest), then each absorbed
+/// summary's, newest summary first, without duplicates; every file changed
+/// anywhere in the stretch (ledger truth) is listed. The caller fits the
+/// result to the cap, which drops from the ends of the lists: the oldest
+/// entries go first.
+pub fn absorb(items: &[LedgerItem], replaced: &[String], fresh: Digest) -> Digest {
+    let set: HashSet<&str> = replaced.iter().map(String::as_str).collect();
+    let mut out = fresh;
+    fn extend(into: &mut Vec<String>, from: Vec<String>) {
+        for x in from {
+            if !into.iter().any(|y| normalize(y) == normalize(&x)) {
+                into.push(x);
+            }
+        }
+    }
+    let mut olds: Vec<&LedgerItem> = items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Summary && set.contains(i.id.as_str()))
+        .collect();
+    olds.sort_by_key(|i| std::cmp::Reverse(i.seq));
+    for old in olds {
+        let d = parse(&old.content);
+        if out.task.is_empty() {
+            out.task = d.task;
+        }
+        extend(&mut out.decisions, d.decisions);
+        extend(&mut out.files_modified, d.files_modified);
+        extend(&mut out.open_issues, d.open_issues);
+        extend(&mut out.files_read, d.files_read);
+        extend(&mut out.commands, d.commands);
+        for e in d.errors {
+            if !out.errors.iter().any(|x| x.error == e.error) {
+                out.errors.push(e);
+            }
+        }
+        for f in d.facts {
+            if !out.facts.iter().any(|x| x.fact == f.fact) {
+                out.facts.push(f);
+            }
+        }
+    }
+    extend(
+        &mut out.files_modified,
+        modified_files(items, &expand(items, replaced)),
+    );
+    out
+}
+
+pub(crate) fn calls_by_id(items: &[LedgerItem]) -> HashMap<String, ToolCall> {
     items
         .iter()
         .filter(|i| i.kind == ItemKind::ToolCall)
@@ -172,7 +417,7 @@ fn calls_by_id(items: &[LedgerItem]) -> HashMap<String, ToolCall> {
         .collect()
 }
 
-fn normalize(path: &str) -> String {
+pub(crate) fn normalize(path: &str) -> String {
     path.trim()
         .replace('\\', "/")
         .trim_start_matches("./")
@@ -211,12 +456,25 @@ pub fn modified_files(items: &[LedgerItem], replaced: &[String]) -> Vec<String> 
 }
 
 /// The summarizer's input: the replaced items as a transcript, each capped
-/// at `item_cap_tokens` (head and tail kept).
+/// at `item_cap_tokens` (head and tail kept). Items are shown as the view
+/// shows them (stubs for truncated items).
 pub fn transcript(
     items: &[LedgerItem],
     view: &[ViewItem],
     replaced: &[String],
     item_cap_tokens: u32,
+) -> String {
+    transcript_of(items, view, replaced, item_cap_tokens, false)
+}
+
+/// [`transcript`], with each item's original content instead of its stub
+/// when `originals` (folding reads originals, D-064(4)).
+pub fn transcript_of(
+    items: &[LedgerItem],
+    view: &[ViewItem],
+    replaced: &[String],
+    item_cap_tokens: u32,
+    originals: bool,
 ) -> String {
     let replaced: HashSet<&str> = replaced.iter().map(String::as_str).collect();
     let calls = calls_by_id(items);
@@ -225,7 +483,18 @@ pub fn transcript(
         .iter()
         .filter(|v| replaced.contains(v.item.id.as_str()))
     {
-        let content = v.stub.as_deref().unwrap_or(&v.item.content);
+        let content = if originals {
+            v.item.content.as_str()
+        } else {
+            v.stub.as_deref().unwrap_or(&v.item.content)
+        };
+        // Earlier summaries are read whole: their content is what the new
+        // digest must carry forward (D-065).
+        let cap = if v.item.kind == ItemKind::Summary {
+            u32::MAX
+        } else {
+            item_cap_tokens
+        };
         let label = match v.item.kind {
             ItemKind::AssistantMessage => "assistant".to_string(),
             ItemKind::ToolCall => "tool calls".to_string(),
@@ -245,10 +514,7 @@ pub fn transcript(
         if content.trim().is_empty() {
             continue;
         }
-        out.push_str(&format!(
-            "### {label}\n{}\n\n",
-            cap_text(content, item_cap_tokens)
-        ));
+        out.push_str(&format!("### {label}\n{}\n\n", cap_text(content, cap)));
     }
     out
 }
@@ -513,6 +779,7 @@ pub fn render(digest: &Digest, handles: &str, replaced_count: usize) -> String {
 mod tests {
     use super::*;
     use crate::context::view::compute;
+    use crate::context::ContextOperation;
     use crate::context::{content_hash, new_id, Provenance};
     use serde_json::json;
 
@@ -642,6 +909,306 @@ mod tests {
             "the result follows its call"
         );
         assert!(select(&items, &view, 100).is_empty());
+    }
+
+    /// `session()` with steps r1..r4's items compacted into a summary that
+    /// was recorded in r5 (as a compaction at step 5 would record it).
+    fn session_with_summary() -> (Vec<LedgerItem>, Vec<ContextOperation>, LedgerItem) {
+        let mut items = session();
+        let old: Vec<String> = items
+            .iter()
+            .filter(|i| ["r1", "r2", "r3", "r4"].contains(&i.run_id.as_str()))
+            .filter(|i| !matches!(i.kind, ItemKind::System | ItemKind::UserMessage))
+            .map(|i| i.id.clone())
+            .collect();
+        let digest = Digest {
+            task: "fix the parser".into(),
+            decisions: vec!["keep parse() pure, because callers share it".into()],
+            files_modified: vec!["src/parse.rs".into()],
+            errors: vec![DigestError {
+                error: "cargo test: E0425".into(),
+                status: "unresolved".into(),
+            }],
+            open_issues: vec!["tests still fail".into()],
+            facts: vec![Fact {
+                fact: "codename Bluefinch".into(),
+                label: "confirmed".into(),
+            }],
+            ..Digest::default()
+        };
+        let mut summary = item(
+            "r5",
+            ItemKind::Summary,
+            &render(&digest, "ctx_a … ctx_b", old.len()),
+            &[],
+        );
+        summary.refs = old.clone();
+        summary.seq = items.len() as u64 + 1;
+        // Recorded where r5's items are, before the rest of r5..r7.
+        let at = items.iter().position(|i| i.run_id == "r5").unwrap();
+        items.insert(at, summary.clone());
+        for (i, it) in items.iter_mut().enumerate() {
+            it.seq = i as u64 + 1;
+        }
+        let summary = items
+            .iter()
+            .find(|i| i.kind == ItemKind::Summary)
+            .unwrap()
+            .clone();
+        let ops = vec![ContextOperation {
+            id: "op1".into(),
+            seq: 1,
+            conversation_id: "c".into(),
+            kind: crate::context::OperationKind::Compact,
+            item_ids: old,
+            reason: String::new(),
+            decided_by: DECIDER.into(),
+            branch_id: None,
+            created_at: 0,
+        }];
+        (items, ops, summary)
+    }
+
+    #[test]
+    fn select_absorbs_an_earlier_summary_and_expand_reaches_what_it_replaced() {
+        let (items, ops, summary) = session_with_summary();
+        let view = compute(&items, &ops);
+        let replaced = select(&items, &view, 2);
+        assert!(
+            replaced.contains(&summary.id),
+            "the old summary is absorbed"
+        );
+        // The items the old summary replaced are already out of the view.
+        assert!(summary.refs.iter().all(|id| !replaced.contains(id)));
+        let expanded = expand(&items, &replaced);
+        assert!(summary.refs.iter().all(|id| expanded.contains(id)));
+        // src/parse.rs was edited in r2, inside the old summary's range: the
+        // new digest must still list it.
+        let modified = modified_files(&items, &expanded);
+        assert!(modified.iter().any(|f| f == "src/parse.rs"), "{modified:?}");
+        assert!(!modified_files(&items, &replaced)
+            .iter()
+            .any(|f| f == "src/parse.rs"));
+        // Keeping 4 steps leaves nothing older but the summary itself: a lone
+        // summary is not re-summarized.
+        assert!(select(&items, &view, 4).is_empty());
+    }
+
+    #[test]
+    fn a_rendered_summary_parses_back_into_its_fields() {
+        let digest = Digest {
+            task: "fix the parser".into(),
+            decisions: vec!["keep parse() pure".into()],
+            files_read: vec!["src/a.rs".into()],
+            files_modified: vec!["src/b.rs".into()],
+            commands: vec!["cargo test -> exit 0".into()],
+            errors: vec![DigestError {
+                error: "E0425".into(),
+                status: "unresolved".into(),
+            }],
+            open_issues: vec!["docs".into()],
+            facts: vec![Fact {
+                fact: "codename Bluefinch".into(),
+                label: "confirmed".into(),
+            }],
+            ..Digest::default()
+        };
+        assert_eq!(parse(&render(&digest, "ctx_a … ctx_b", 9)), digest);
+        // A fold summary: goal and outcome become a fact, findings facts.
+        let fold = crate::context::folding::render(
+            &Digest {
+                goal: "find the bug".into(),
+                outcome: "found".into(),
+                key_findings: vec!["it is in a.rs".into()],
+                ..Digest::default()
+            },
+            "explore",
+            "resolved",
+            "ctx_a",
+            3,
+        );
+        let parsed = parse(&fold);
+        assert_eq!(parsed.facts[0].fact, "finished part: find the bug (found)");
+        assert_eq!(parsed.facts[1].fact, "it is in a.rs");
+    }
+
+    #[test]
+    fn parsing_keeps_entries_that_span_several_lines() {
+        // Review fix: a summarizer string with a newline renders over two
+        // lines; reading it back must keep the second line in the entry, and
+        // the entries after it, instead of taking it for a heading.
+        let digest = Digest {
+            task: "Build the ledger.\nKeep it small.".into(),
+            decisions: vec![
+                "Use JSON.\nKeep timestamps in UTC.".into(),
+                "Amounts are integer cents.".into(),
+            ],
+            files_modified: vec!["ledger.py".into()],
+            errors: vec![DigestError {
+                error: "pytest failed:\nassert 2 == 3".into(),
+                status: "unresolved".into(),
+            }],
+            facts: vec![Fact {
+                fact: "The CLI is argparse.\nSubcommands nest.".into(),
+                label: "confirmed".into(),
+            }],
+            ..Digest::default()
+        };
+        let back = parse(&render(&digest, "ctx_a … ctx_b", 3));
+        assert_eq!(back.task, digest.task);
+        assert_eq!(back.decisions, digest.decisions);
+        assert_eq!(back.files_modified, digest.files_modified);
+        assert_eq!(back.errors, digest.errors);
+        assert_eq!(back.facts, digest.facts);
+    }
+
+    #[test]
+    fn absorbing_merges_old_summaries_after_the_new_digest_and_keeps_every_changed_file() {
+        let (items, ops, summary) = session_with_summary();
+        let view = compute(&items, &ops);
+        let replaced = select(&items, &view, 2);
+        let fresh = Digest {
+            task: String::new(),
+            decisions: vec!["add new.rs".into()],
+            commands: vec!["list_dir".into()],
+            ..Digest::default()
+        };
+        let merged = absorb(&items, &replaced, fresh);
+        assert_eq!(
+            merged.task, "fix the parser",
+            "carried from the old summary"
+        );
+        assert_eq!(
+            merged.decisions,
+            vec!["add new.rs", "keep parse() pure, because callers share it"],
+            "newest first"
+        );
+        assert!(merged.files_modified.iter().any(|f| f == "src/parse.rs"));
+        assert!(merged.files_modified.iter().any(|f| f == "src/new.rs"));
+        assert_eq!(merged.errors[0].error, "cargo test: E0425");
+        assert_eq!(merged.open_issues, vec!["tests still fail"]);
+        assert_eq!(merged.facts[0].fact, "codename Bluefinch");
+        // Fitting drops commands and old reads before decisions.
+        let fitted = fit(merged.clone(), 80);
+        assert!(fitted.commands.len() <= 1);
+        assert_eq!(fitted.decisions.first(), merged.decisions.first());
+        // The model never sees the old summary: the transcript of the new
+        // items only.
+        let fresh_ids: Vec<String> = replaced
+            .iter()
+            .filter(|id| **id != summary.id)
+            .cloned()
+            .collect();
+        let text = transcript(&items, &view, &fresh_ids, 1_500);
+        assert!(!text.contains("keep parse() pure"));
+    }
+
+    #[test]
+    fn repeated_compactions_keep_one_summary_instead_of_piling_them_up() {
+        // The Arm C smoke's thrash (S7-08): summaries kept verbatim piled up
+        // until compaction freed nothing. Thirty rounds of two new steps and
+        // a compaction keeping the last two: one summary is ever shown.
+        let mut items = vec![
+            item("r0", ItemKind::System, "sys", &[]),
+            item("r0", ItemKind::UserMessage, "task", &[]),
+        ];
+        let mut ops: Vec<ContextOperation> = Vec::new();
+        let mut step = 0;
+        for round in 0..30 {
+            for _ in 0..2 {
+                step += 1;
+                let id = format!("c{step}");
+                items.push(item(
+                    &format!("r{step}"),
+                    ItemKind::AssistantMessage,
+                    "work",
+                    &[],
+                ));
+                items.push(item(
+                    &format!("r{step}"),
+                    ItemKind::ToolCall,
+                    &calls(&[(&id, "read_file", json!({"path": format!("f{step}.rs")}))]),
+                    &[&id],
+                ));
+                items.push(item(
+                    &format!("r{}", step + 1),
+                    ItemKind::ToolResult,
+                    &"text ".repeat(200),
+                    &[&id, "read_file"],
+                ));
+            }
+            for (i, it) in items.iter_mut().enumerate() {
+                it.seq = i as u64 + 1;
+            }
+            let view = compute(&items, &ops);
+            let replaced = select(&items, &view, 2);
+            assert!(!replaced.is_empty(), "round {round}");
+            let mut summary = item(
+                &format!("r{}", step + 1),
+                ItemKind::Summary,
+                "[Context summary]",
+                &[],
+            );
+            summary.refs = replaced.clone();
+            summary.seq = items.len() as u64 + 1;
+            items.push(summary);
+            ops.push(ContextOperation {
+                id: format!("op{round}"),
+                seq: round + 1,
+                conversation_id: "c".into(),
+                kind: crate::context::OperationKind::Compact,
+                item_ids: replaced,
+                reason: String::new(),
+                decided_by: DECIDER.into(),
+                branch_id: None,
+                created_at: 0,
+            });
+            let shown = compute(&items, &ops)
+                .iter()
+                .filter(|v| v.item.kind == ItemKind::Summary && v.state == ItemState::Live)
+                .count();
+            assert_eq!(shown, 1, "round {round}");
+        }
+    }
+
+    #[test]
+    fn the_prompt_states_the_cap() {
+        let p = prompt(400);
+        assert!(p.starts_with(SUMMARIZER_PROMPT));
+        assert!(p.contains("under 400 tokens"));
+    }
+
+    #[test]
+    fn a_digest_that_absorbed_a_summary_takes_its_place_in_the_view() {
+        let (mut items, mut ops, old) = session_with_summary();
+        let view = compute(&items, &ops);
+        let replaced = select(&items, &view, 2);
+        let mut new = item("r7", ItemKind::Summary, "[Context summary: new]", &[]);
+        new.refs = replaced.clone();
+        new.seq = items.len() as u64 + 1;
+        items.push(new.clone());
+        ops.push(ContextOperation {
+            id: "op2".into(),
+            seq: 2,
+            conversation_id: "c".into(),
+            kind: crate::context::OperationKind::Compact,
+            item_ids: replaced,
+            reason: String::new(),
+            decided_by: DECIDER.into(),
+            branch_id: None,
+            created_at: 0,
+        });
+        let view = compute(&items, &ops);
+        let sent = crate::context::view::sent_items(&view);
+        let kinds: Vec<ItemKind> = sent.iter().map(|s| s.kind).collect();
+        // system, user, then the new digest where the old one was.
+        assert_eq!(
+            &kinds[..3],
+            &[ItemKind::System, ItemKind::UserMessage, ItemKind::Summary]
+        );
+        assert_eq!(sent[2].id, new.id);
+        assert!(sent.iter().all(|s| s.id != old.id));
+        assert_eq!(kinds.iter().filter(|k| **k == ItemKind::Summary).count(), 1);
     }
 
     #[test]

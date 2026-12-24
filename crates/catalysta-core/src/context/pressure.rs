@@ -6,12 +6,14 @@
 //!
 //! | Level | U | Allowed |
 //! |---|---|---|
-//! | 0 | below 50% | Tier-1 truncation as configured; eager folding (PB-021) |
-//! | 1 | 50–70% | + aggressive stale truncation (`stale_steps` halved); fold completed sub-spans (PB-021) |
-//! | 2 | 70–85% | + recency window shrunk to 1 step; fold everything outside the active branch (PB-021) |
+//! | 0 | below 50% | Tier-1 truncation as configured; eager folding of branches that save `min_fold_savings` (PB-021) |
+//! | 1 | 50–70% | + aggressive stale truncation (`stale_steps` halved); fold closed branches that save `folding::PRESSURE_MIN_SAVINGS` (400) |
+//! | 2 | 70–85% | + recency window shrunk to 1 step; close stale open branches (`segmentation::close_stale`) and fold them |
 //! | 3 | above 85%, or the guard would refuse | levels 0–2 first; then, only if still over, full compaction (`CX-7`, PB-022) |
 //!
-//! Folding's actions are no-ops until PB-021. Thresholds are per profile.
+//! Folding's actions apply when the policy has segmentation and folding
+//! (EXP-1 Arm C), at the step end and before the guard refuses. Thresholds
+//! are per profile.
 
 use serde::{Deserialize, Serialize};
 

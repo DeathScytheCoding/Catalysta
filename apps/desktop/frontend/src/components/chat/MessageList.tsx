@@ -2,6 +2,7 @@ import { Fragment, type RefObject } from 'react';
 import type { ChatMessage } from '../../settings';
 import CopyButton from './CopyButton';
 import SafeMarkdown from './SafeMarkdown';
+import ToolCalls from './ToolCalls';
 import Typewriter, { LiveLine } from './Typewriter';
 
 interface MessageListProps {
@@ -66,6 +67,7 @@ function MessageList({
                     <SafeMarkdown text={message.content} />
                   )}
                 </div>
+                {message.tools && message.tools.length > 0 && <ToolCalls tools={message.tools} />}
                 {message.content !== '' && !inFlight && <CopyButton text={message.content} />}
               </li>
             )}

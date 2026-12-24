@@ -14,13 +14,16 @@
 //! event log records application events; the ledger records conversation
 //! content and is what requests are built from.
 
+pub mod branch;
 pub mod budget;
 pub mod calibration;
 pub mod compaction;
 pub mod estimate;
+pub mod folding;
 pub mod pipeline;
 pub mod policy;
 pub mod pressure;
+pub mod segmentation;
 pub mod store;
 pub mod truncation;
 pub mod view;
@@ -47,8 +50,9 @@ pub enum ItemKind {
     ToolResult,
     /// Token usage the endpoint reported for a request (`PR-10`). Never sent.
     UsageReport,
-    /// A compaction digest that replaces earlier items in the view (`CX-7`).
-    /// Its refs are the ids of the items it replaced.
+    /// A digest that replaces earlier items in the view: a compaction
+    /// (`CX-7`) or a folded branch (`CX-4`). Its refs are the ids of the items
+    /// it replaced.
     Summary,
 }
 
@@ -118,7 +122,9 @@ pub struct LedgerItem {
     /// References such as a tool call id or a file path.
     #[serde(default)]
     pub refs: Vec<String>,
-    /// The branch the item belongs to, once branches exist (PB-021).
+    /// Unused: branch membership is recorded by `branch_open`/`branch_close`
+    /// operations, because harness segmentation (`CX-3`) decides it after
+    /// the items are appended (D-064). Kept for model-declared branches.
     #[serde(default)]
     pub branch_id: Option<String>,
     /// Hash of kind and content, to prove items never change (AC-CX-3).
@@ -196,6 +202,15 @@ pub enum OperationKind {
     /// Replace items with a summary item (`CX-7`); recorded together with the
     /// summary by [`LedgerStore::append_compaction`].
     Compact,
+    /// Open a branch (`CX-3`) over its first items; the operation's
+    /// `branch_id` names the branch. Changes no item's state.
+    BranchOpen,
+    /// Close a branch with its outcome and full membership (`CX-3`). Changes
+    /// no item's state.
+    BranchClose,
+    /// Replace a closed branch's items with a summary item (`CX-4`); recorded
+    /// together with the summary by [`LedgerStore::append_compaction`].
+    Fold,
 }
 
 impl OperationKind {
@@ -207,6 +222,9 @@ impl OperationKind {
             OperationKind::Restore => "restore",
             OperationKind::Compact => "compact",
             OperationKind::Reduce => "reduce",
+            OperationKind::BranchOpen => "branch_open",
+            OperationKind::BranchClose => "branch_close",
+            OperationKind::Fold => "fold",
         }
     }
 
@@ -218,6 +236,9 @@ impl OperationKind {
             "restore" => Some(OperationKind::Restore),
             "compact" => Some(OperationKind::Compact),
             "reduce" => Some(OperationKind::Reduce),
+            "branch_open" => Some(OperationKind::BranchOpen),
+            "branch_close" => Some(OperationKind::BranchClose),
+            "fold" => Some(OperationKind::Fold),
             _ => None,
         }
     }
@@ -235,6 +256,10 @@ pub struct ContextOperation {
     pub reason: String,
     /// What decided it (for example `harness:PR-7`).
     pub decided_by: String,
+    /// The branch a `branch_open`, `branch_close`, or `fold` operation is
+    /// about (`brn_…`); `None` for every other kind.
+    #[serde(default)]
+    pub branch_id: Option<String>,
     pub created_at: i64,
 }
 
@@ -296,6 +321,9 @@ mod tests {
             OperationKind::Restore,
             OperationKind::Compact,
             OperationKind::Reduce,
+            OperationKind::BranchOpen,
+            OperationKind::BranchClose,
+            OperationKind::Fold,
         ] {
             assert_eq!(OperationKind::parse(kind.as_str()), Some(kind));
         }

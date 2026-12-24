@@ -4,8 +4,15 @@
 //! reply: optional text, optional reasoning, and optional tool calls. The
 //! mock picks the step from the request itself, so it stays stateless and one
 //! mock can serve several conversations: **step `n` answers a request that
-//! already holds `n` assistant messages**. A request past the last step gets
-//! [`FINISHED_TEXT`] with no tool calls, which ends a well-behaved agent loop.
+//! already holds `n` assistant messages**, or, when context management has
+//! folded or compacted earlier steps away, one past the highest step named
+//! in a tool-call id the mock gave (`call_s{n}_{i}`; the newest step is never
+//! folded). A request past the last step gets [`FINISHED_TEXT`] with no tool
+//! calls, which ends a well-behaved agent loop.
+//!
+//! A **summarizer request** (compaction or folding: its system prompt starts
+//! with [`SUMMARIZER_PREFIXES`]) is not a script step: it gets a valid digest
+//! built from the transcript it was sent ([`summary_reply`]).
 //!
 //! ```json
 //! { "steps": [
@@ -62,18 +69,124 @@ impl Script {
 
     /// The step answering `request`, with its index; `None` past the end.
     pub fn step_for(&self, request: &serde_json::Value) -> (usize, Option<&ScriptStep>) {
-        let index = request
+        let assistants: Vec<&serde_json::Value> = request
             .get("messages")
             .and_then(|m| m.as_array())
             .map(|messages| {
                 messages
                     .iter()
                     .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("assistant"))
-                    .count()
+                    .collect()
             })
+            .unwrap_or_default();
+        let after_named = assistants
+            .iter()
+            .filter_map(|m| m.get("tool_calls").and_then(|c| c.as_array()))
+            .flatten()
+            .filter_map(|c| c.get("id").and_then(|id| id.as_str()))
+            .filter_map(|id| {
+                id.strip_prefix("call_s")?
+                    .split('_')
+                    .next()?
+                    .parse::<usize>()
+                    .ok()
+            })
+            .map(|n| n + 1)
+            .max()
             .unwrap_or(0);
+        let index = assistants.len().max(after_named);
         (index, self.steps.get(index))
     }
+}
+
+/// System prompts that mark a summarizer request (the core's compaction and
+/// folding prompts).
+pub const SUMMARIZER_PREFIXES: &[&str] = &["You compress", "You summarize"];
+
+/// Whether `request` is a summarizer request: its system prompt starts with
+/// one of [`SUMMARIZER_PREFIXES`].
+pub fn is_summarizer(request: &serde_json::Value) -> bool {
+    request
+        .pointer("/messages/0/content")
+        .and_then(|c| c.as_str())
+        .is_some_and(|system| SUMMARIZER_PREFIXES.iter().any(|p| system.starts_with(p)))
+}
+
+/// Tools whose call changes a file, as the core's summary validation counts
+/// them.
+const FILE_CHANGE_TOOLS: &[&str] = &[
+    "edit_file",
+    "write_file",
+    "delete_file",
+    "move_file",
+    "copy_file",
+];
+
+/// A valid digest for a summarizer request, or `None` if `request` is not
+/// one. It has every key compaction and folding require, lists every file the
+/// transcript shows a file-changing call on (from its `### result of TOOL
+/// {args}` headers), and records an unresolved error when the transcript
+/// shows a failure, so the core's mechanical validation passes.
+pub fn summary_reply(request: &serde_json::Value) -> Option<ScriptStep> {
+    let messages = request.get("messages")?.as_array()?;
+    if !is_summarizer(request) {
+        return None;
+    }
+    let transcript: String = messages
+        .iter()
+        .skip(1)
+        .filter(|m| m.get("role").and_then(|r| r.as_str()) == Some("user"))
+        .filter_map(|m| m.get("content").and_then(|c| c.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut files: Vec<String> = Vec::new();
+    for line in transcript.lines() {
+        let Some(rest) = line.strip_prefix("### result of ") else {
+            continue;
+        };
+        let Some((tool, args)) = rest.split_once(' ') else {
+            continue;
+        };
+        if !FILE_CHANGE_TOOLS.contains(&tool) {
+            continue;
+        }
+        let Ok(args) = serde_json::from_str::<serde_json::Value>(args) else {
+            continue;
+        };
+        for key in ["path", "to", "from"] {
+            if let Some(p) = args.get(key).and_then(|v| v.as_str()) {
+                if !files.iter().any(|f| f == p) {
+                    files.push(p.to_string());
+                }
+            }
+        }
+    }
+    let failed = transcript.contains("error (")
+        || transcript
+            .lines()
+            .any(|l| l.starts_with("exit code ") && l.trim() != "exit code 0");
+    let errors = if failed {
+        serde_json::json!([{"error": "a call failed in this part", "status": "unresolved"}])
+    } else {
+        serde_json::json!([])
+    };
+    let digest = serde_json::json!({
+        "task": "continue the scripted task",
+        "goal": "a scripted part of the task",
+        "outcome": "finished",
+        "key_findings": ["the mock summarized this part"],
+        "decisions": [],
+        "files_read": [],
+        "files_modified": files,
+        "commands": [],
+        "errors": errors,
+        "open_issues": [],
+        "facts": [],
+    });
+    Some(ScriptStep {
+        content: digest.to_string(),
+        ..ScriptStep::default()
+    })
 }
 
 fn chunk(delta: serde_json::Value, finish: Option<&str>) -> String {
@@ -157,6 +270,40 @@ pub fn script_stream_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folded_request_continues_after_the_highest_step_it_names() {
+        let s = Script::parse(
+            r#"{"steps": [{"content": "0"}, {"content": "1"}, {"content": "2"}, {"content": "3"}]}"#,
+        )
+        .unwrap();
+        // Steps 0 and 1 were folded away; step 2's message remains.
+        let request = serde_json::json!({"messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "[Folded branch ...]"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "call_s2_0", "type": "function", "function": {"name": "x", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "call_s2_0", "content": "ok"}
+        ]});
+        assert_eq!(s.step_for(&request).0, 3);
+    }
+
+    #[test]
+    fn summarizer_requests_get_a_valid_digest() {
+        let request = serde_json::json!({"messages": [
+            {"role": "system", "content": "You summarize one finished part (a branch) ..."},
+            {"role": "user", "content": "### result of write_file {\"path\":\"app.py\",\"content\":\"x\"}\nwrote app.py\n\n### result of run_command {\"command\":\"python app.py\"}\nexit code 1\nTraceback"}
+        ]});
+        let reply = summary_reply(&request).expect("a summarizer request");
+        let digest: serde_json::Value = serde_json::from_str(&reply.content).unwrap();
+        assert_eq!(digest["files_modified"], serde_json::json!(["app.py"]));
+        assert_eq!(digest["errors"][0]["status"], "unresolved");
+        for key in ["task", "goal", "outcome", "key_findings", "facts"] {
+            assert!(digest.get(key).is_some(), "{key}");
+        }
+        let normal = serde_json::json!({"messages": [{"role": "system", "content": "You are a coding agent."}]});
+        assert!(summary_reply(&normal).is_none());
+    }
 
     fn script() -> Script {
         Script::parse(

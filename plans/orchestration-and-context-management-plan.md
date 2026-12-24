@@ -1465,7 +1465,7 @@ After the rescope, only part of the groupings above is in the MVP. Sequencing fo
 
 ---
 
-### 18.2 Research refinements (2026-12-18, D-063)
+### 18.2 Research refinements (2026-12-18, D-069)
 
 This extends the design reference only; `MASTER-SPEC.md` §6.11 controls current MVP experiments, and §8.1 remains deferred. EXP-1 is not modified.
 

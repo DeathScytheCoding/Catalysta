@@ -31,6 +31,8 @@
 //!   send a `Retry-After` header on the failed attempt.
 //! * `--tool-calls` / `MOCK_TOOL_CALLS=1` — with `--stream`, stream two parallel
 //!   tool calls with partial-JSON argument fragments instead of text.
+//! * `--overflow-summaries` / `MOCK_OVERFLOW_SUMMARIES=1` — reject every
+//!   summarizer request (compaction or fold) as a context overflow (400).
 //! * `--context-window TOKENS` / `MOCK_CONTEXT_WINDOW` — reject (400,
 //!   `context_length_exceeded`) any request whose true prompt tokens plus its
 //!   `max_tokens` exceed the window.
@@ -73,7 +75,7 @@ use std::time::Duration;
 use tiny_http::{Method, Request, Response, Server, StatusCode};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use catalysta_mock::script::{script_stream_body, Script};
+use catalysta_mock::script::{self, script_stream_body, Script};
 use catalysta_mock::{
     chat_completion_body, chat_completion_stream_body, chat_completion_tool_call_stream_body,
     context_overflow_body, count_request_tokens, model_detail_body, model_list_body,
@@ -107,6 +109,8 @@ struct Args {
     tool_calls: bool,
     /// Reject requests over this many tokens (prompt plus `max_tokens`).
     context_window: Option<u32>,
+    /// Reject every summarizer request as a context overflow.
+    overflow_summaries: bool,
     /// Multiplier on the true prompt count.
     token_skew: f64,
     /// Further multiplier for messages that contain a fenced code block.
@@ -153,6 +157,7 @@ fn parse_args() -> Args {
         retry_after: None,
         tool_calls: false,
         context_window: None,
+        overflow_summaries: false,
         token_skew: 1.0,
         code_skew: 1.0,
         start_delay: None,
@@ -190,6 +195,7 @@ fn parse_args() -> Args {
                 });
             }
             "--fail-models" => args.fail_models = true,
+            "--overflow-summaries" => args.overflow_summaries = true,
             "--fail-auth" => args.fail_auth = true,
             "--fail-once" => args.fail_once = true,
             "--stream" => args.stream = true,
@@ -289,6 +295,9 @@ fn parse_args() -> Args {
             Some(value),
             "MOCK_TOKEN_DELAY_MS",
         )));
+    }
+    if env::var("MOCK_OVERFLOW_SUMMARIES").is_ok_and(|v| v == "1") {
+        args.overflow_summaries = true;
     }
     if let Ok(value) = env::var("MOCK_CONTEXT_WINDOW") {
         args.context_window = Some(parse_or_exit(Some(value), "MOCK_CONTEXT_WINDOW"));
@@ -538,6 +547,16 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         .get("max_tokens")
         .and_then(|m| m.as_u64())
         .unwrap_or(0) as u32;
+    if args.overflow_summaries && script::is_summarizer(&request) {
+        tracing::warn!(
+            "rejecting a summarizer request as a context overflow (--overflow-summaries)"
+        );
+        let _ = req.respond(json_response(
+            context_overflow_body(true_prompt, true_prompt.saturating_add(max_tokens)),
+            StatusCode(400),
+        ));
+        return;
+    }
     if let Some(window) = args.context_window {
         let requested = true_prompt.saturating_add(max_tokens);
         if requested > window {
@@ -565,8 +584,13 @@ fn serve_stream(req: Request, body: &str, args: &Args) {
         return;
     }
     let body = if let Some(script) = &args.script {
-        let (index, step) = script.step_for(&request);
-        script_stream_body(index, step, usage.map(usage_block))
+        match script::summary_reply(&request) {
+            Some(summary) => script_stream_body(0, Some(&summary), usage.map(usage_block)),
+            None => {
+                let (index, step) = script.step_for(&request);
+                script_stream_body(index, step, usage.map(usage_block))
+            }
+        }
     } else if args.tool_calls {
         chat_completion_tool_call_stream_body(usage)
     } else {

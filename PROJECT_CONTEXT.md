@@ -1,6 +1,6 @@
 # Catalysta — Project Context
 
-> Last updated: 2026-12-14 (Sprint 6 implemented except the EXP-1 freeze; D-055 docs; America/Indianapolis, UTC-5).
+> Last updated: 2026-12-23 (EXP-1 complete, ITERATE proposed as D-071; research roadmap D-069 and benchmark suite D-070 merged from `main`; America/Indianapolis, UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
 > exact build/test commands, and what hurt while working here.
 
@@ -25,18 +25,18 @@ scrum-style Backlog/Sprint/Task views over project memory.
 - **Subordinate:** [`docs/DYNAMIC-SCRUM.md`](docs/DYNAMIC-SCRUM.md), [`docs/DECISIONS.md`](docs/DECISIONS.md),
   [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
 
-## Research roadmap (approved 2026-12-18, D-063)
+## Research roadmap (approved 2026-12-18, D-069)
 
-The [master spec §6.11](docs/MASTER-SPEC.md) and [research consolidation](docs/research/2026-12-18-consolidation.md) describe approved experiments, **not implemented features**. Main contains Sprint 6 merge PR #8; Sprint 7 still needs explicit authorization. EXP-1's D-061 freeze remains authoritative and unchanged. Do not insert later compaction/recovery/workflow/profile behavior into any EXP-1 arm.
+The [master spec §6.11](docs/MASTER-SPEC.md) and [research consolidation](docs/research/2026-12-18-consolidation.md) describe approved experiments, **not implemented features**. Sprint 7 (authorized 2026-12-16, D-063) is running EXP-1; the roadmap adds nothing to it. EXP-1's D-061 freeze, with the amendments recorded before the scored runs (D-065 to D-068, `experiments/exp-1/freeze.md` §11), remains authoritative and unchanged by this roadmap. Do not insert later compaction/recovery/workflow/profile behavior into any EXP-1 arm.
 
 - Extend the Rust context pipeline with typed ledger-derived execution state, transparent extraction and hybrid summary candidates. Keep original ledger and provenance, budget guard and rollback; measure before choosing a default.
 - Use existing tool registry/agent loop and completion protocol for opt-in safe error repair and evidence-based verification. Never change authorization or fabricate results.
 - EXP-2 reuses the headless experiment infrastructure and adopts Compact-Bench as an external suite; see [protocol](docs/experiments/exp-2-plan.md). EXP-3–5 measure verification, recovery and model-profile pairing; run experiments separately after EXP-1 with approval.
 - Bounded memory layers reuse existing schema if project memory is GO-authorized. Sequential isolated Manager/worker architecture (EXP-6), semantic retrieval and advanced consolidation remain post-MVP.
 
-### Benchmark suite and reporting (D-064)
+### Benchmark suite and reporting (D-070)
 
-The PO approved CompAct-Bench, BFCL and LongMemEval-V2 in addition to Compact-Bench. PB-080–083 are unscheduled; CompAct-Bench follows the EXP-2 pilot, BFCL extends EXP-4/5, and LongMemEval-V2 follows EXP-1 GO and project memory. Do not alter the frozen EXP-1 or begin an implementation sprint on this authority. Maintain release-tagged benchmark reports and historical release-note deltas; refresh the README best-verified-release table when a comparable result improves, label regressions/noncomparability, and link evidence. See [reporting policy](docs/experiments/benchmark-reporting.md).
+The PO approved CompAct-Bench, BFCL and LongMemEval-V2 in addition to Compact-Bench. PB-083–086 are unscheduled; CompAct-Bench follows the EXP-2 pilot, BFCL extends EXP-4/5, and LongMemEval-V2 follows EXP-1 GO and project memory. Do not alter the frozen EXP-1 or begin an implementation sprint on this authority. Maintain release-tagged benchmark reports and historical release-note deltas; refresh the README best-verified-release table when a comparable result improves, label regressions/noncomparability, and link evidence. See [reporting policy](docs/experiments/benchmark-reporting.md).
 
 ## Phase / Sprint
 
@@ -51,10 +51,35 @@ after the review fixes (D-038 to D-040). Plan and review: [`plans/sprint-4.md`](
 through PR 6 on 2026-12-11. Plan: [`plans/sprint-5.md`](plans/sprint-5.md).
 
 **Sprint 6 (Truncation, compaction, pilot: PB-020, PB-058, PB-022, PB-059, PB-060, PB-054, PB-061; 35 points) is
-authorized (2026-12-12, D-045; S6-Q1–Q12 approved, D-046) and implemented except the EXP-1 freeze** on branch
-`sprint/sprint-6`. Plan and task statuses: [`plans/sprint-6.md`](plans/sprint-6.md). **Workflow:** each feature or
-fix on its own branch, squash-merged into `sprint/sprint-6` (one commit per task); nothing is pushed until the PO
-approves after review. Sprint 7 needs explicit authorization.
+Done**: merged to `main` through PR 8 on 2026-12-16. Plan and Sprint Review: [`plans/sprint-6.md`](plans/sprint-6.md).
+
+**Sprint 7 (Folding and the experiment: PB-021, PB-044) is authorized (2026-12-16, D-063)** on branch
+`sprint/sprint-7`. Plan: [`plans/sprint-7.md`](plans/sprint-7.md). Plan decisions S7-Q1–Q10 approved as recommended
+(D-064); no scored EXP-1 run without the PO's go-ahead. **Workflow:** each
+feature or fix on its own branch, squash-merged into `sprint/sprint-7` (one commit per task); nothing is pushed until
+the PO approves after review. Sprint 8 needs explicit authorization.
+
+### Sprint 7 at a glance (where things live)
+
+- `crates/catalysta-core/src/context/`: `branch.rs` (branches computed from `branch_open`/`branch_close`/`fold`
+  operations; `ContextOperation.branch_id`, migration 9), `segmentation.rs` (harness heuristics H1 exploration, H2 fix
+  cycle, H3 repeated error, H4 superseded writes, over a step's work: its assistant items plus its calls' results;
+  `close_stale` for ladder level 2), `folding.rs` (candidates, the fold prompt with its cap, `CX-4c` validation,
+  fallback, chunking and merge). The pipeline folds after the step-end batch (`fold_branches`) and in `relieve` at
+  levels 1-2 before compaction. Compaction absorbs every shown summary and merges its fields in without the model
+  (D-065, `compaction::parse`, `absorb`, `expand`). Each step's usage report records `sent_items` and
+  `sent_operations`. `ContextPolicy.segmentation`/`folding` are off in `product()` until the gate (D-064(6)).
+- `crates/catalysta-exp/`: Arm C (`plan::arm("C")` = B + segmentation + folding), M6 and M7 in the metrics, `probe.rs`
+  and `catalysta-exp probe` (offline retention probes from each run's ledger, `probes/NAME.json`), `analyze.rs` and
+  `catalysta-exp analyze` (`AC-EX-1` to `AC-EX-7` as run counts and the decision rule; INCOMPLETE until every arm has
+  every run).
+  `tests/arm_equivalence.rs` holds request fingerprints of Arms A, B, D from `fcd5863` (A re-recorded for D-065).
+- `crates/catalysta-mock/`: continues a script after folds (reads the step from its tool-call ids) and answers
+  summarizer requests with a valid digest.
+- `apps/desktop/`: tool calls shown in resumed chats (`chat/ToolCalls.tsx`), hidden Unicode flagged (`chat/unicode.ts`),
+  links opened only after a confirm through `open_link` (`src-tauri/src/links.rs`).
+- Tests: `tests/agent_soak.rs` (agent soak with folding; full matrix with `--ignored`), `tests/probe.rs`.
+- `experiments/exp-1/`: `smoke-c.json`, `smoke-ac.json` and their launchers, `place-arm-r.ps1`, `run-scored-night.ps1`.
 
 ### Sprint 6 at a glance (where things live)
 
@@ -329,18 +354,13 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 
 ## Resume Here
 
-**Sprint 6 is implemented on `sprint/sprint-6` except S6-13 (A/B/D live smoke results), S6-14 (the freeze), and the
-Sprint Review (2026-12-13).** Nothing is pushed. The next session starts by reading the results of the night runs
-started with `run-tonight.ps1`: the re-pilot (`pilot-2.json`, Arm R, t5 and t6 ×2, ledgerly and mdsite ×1) in
-`Catalysta-pilot\out-2` and the A/B/D smoke (`smoke-abd.json`, ledgerly once per arm at 32k) in `out-smoke`; logs
-`pilot-2.log`, `smoke-abd.log`, and `*.out.log` beside them. The first attempt (`out-2-attempt-1`) was lost to K-035
-after one run (t6 r0 passed). Then: apply the W1 filter (≥ 1 of 2 Arm R passes; ≥ 4 tasks kept) and the size bars
-(W1 ledger > 1.5 × W = 49,152; W2 code + session ≥ 98,304), record results in the plan, write
-`experiments/exp-1/freeze.md` and a Decisions Log entry (PO review first), then the Sprint Review.
-`HANDOFF.md` (untracked) holds the same state in more detail.
+**Sprint 7: EXP-1 is complete (2026-12-23).** All 60 scored runs and their retention probes are done; results in
+[`docs/experiments/exp-1-results.md`](docs/experiments/exp-1-results.md) (run data in `Catalysta-pilot\out-scored`). The gate is
+**ITERATE**, confirmed by the PO (D-071) with a remediation focus (K-040 to K-042, early-requirement regressions). Sprint 7 is
+approved and its pull request is open; it closes when that merges. Next after the merge: Sprint 08 (dev-standards migration).
 
-**Open for the PO:** whether the spec should bound total pinned user content (K-033); a manual look at the
-"Context compacted" note and the Tidewater frontend in the desktop app (S6-10, S6-17); Sprint 7 authorization.
+**Open for the PO:** the re-run design problems in D-071; the order of the remediation sprint
+and the refactor sprint after Sprint 08 (the dev-standards migration, authorized to start once Sprint 7 merges); K-039 and K-033.
 
 **EXP-1 endpoint (from the PO):** `http://127.0.0.1:8080` (PolyStrata), model `qwen4-35b-a3b-ud-q3_k_xl` at reasoning
 `high` (D-047; was Tiel Coder), 131,072-token context, one slot, no API key (set in `experiments/exp-1/plan.json`).
@@ -375,7 +395,7 @@ model (Tiel Coder 35B-A3B) with Arm R at 128k as the reference; DCG = destructiv
 Git CLI with no mutating model tools; memory in SQLite only; three modes; D-020–D-024 accepted. **No PO
 decisions are open.** Backlog total 259 points (PB-055 added).
 
-**Do NOT:** start Sprint 7 work without authorization; push before the PO approves; expose the agent loop or auto-approve in the app; expose the tool
+**Do NOT:** start Sprint 8 work without authorization, or start a scored EXP-1 run without the PO's go-ahead; push before the PO approves; expose the agent loop or auto-approve in the app; expose the tool
 loop through Tauri or the chat page before PB-016; let experiment auto-approve exist outside `catalysta-exp`; implement orchestration, subagents, the knowledge
 base, or scrum views (all deferred); build a chat path that bypasses `context::pipeline::run_turn` (the
 queue and the preflight guard); store an API key anywhere but the credential store; commit to `main`.

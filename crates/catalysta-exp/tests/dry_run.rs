@@ -184,11 +184,11 @@ fn a_dry_run_produces_scored_records_and_a_summary() {
     write_outputs(&out, &rows).unwrap();
     let csv = std::fs::read_to_string(out.join("metrics.csv")).unwrap();
     assert_eq!(csv.lines().count(), 5);
-    assert!(csv
-        .lines()
-        .next()
-        .unwrap()
-        .ends_with(",hidden_material_flags"));
+    let header = csv.lines().next().unwrap();
+    assert!(header.contains(",hidden_material_flags,"));
+    assert!(header.ends_with(
+        ",m6_compression,m7_mid_retention,m7_user_constraint,m7_decision,m7_incidental"
+    ));
     let summary: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
     let groups = summary["groups"].as_array().unwrap();
@@ -206,10 +206,10 @@ fn every_scorable_arm_dry_runs_end_to_end() {
     assert!(mock_binary().exists(), "run cargo build --workspace first");
     let root = temp("arms");
     let plan_path = setup(&root);
-    // The same toy experiment under Arms R, A, B, and D, one repeat each.
+    // The same toy experiment under Arms R, A, B, C, and D, one repeat each.
     let mut plan_json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
-    plan_json["arms"] = serde_json::json!(["R", "A", "B", "D"]);
+    plan_json["arms"] = serde_json::json!(["R", "A", "B", "C", "D"]);
     plan_json["repeats"] = serde_json::json!(1);
     std::fs::write(&plan_path, plan_json.to_string()).unwrap();
     let plan = Plan::load(&plan_path).unwrap();
@@ -227,7 +227,7 @@ fn every_scorable_arm_dry_runs_end_to_end() {
     )
     .unwrap();
     let runs = schedule(&plan);
-    assert_eq!(runs.len(), 8);
+    assert_eq!(runs.len(), 10);
     for run in &runs {
         let record = runner.execute(run).unwrap();
         assert_eq!(
@@ -253,6 +253,14 @@ fn every_scorable_arm_dry_runs_end_to_end() {
                 assert!(policy.truncation.is_some() && policy.ladder.is_some());
                 assert!(policy.compaction.is_some() && policy.context_tools);
                 assert!(policy.sliding_window.is_none());
+                assert!(policy.segmentation.is_none() && policy.folding.is_none());
+            }
+            "C" => {
+                assert_eq!(record.arm.window, 32_768);
+                assert!(policy.truncation.is_some() && policy.ladder.is_some());
+                assert!(policy.compaction.is_some() && policy.context_tools);
+                assert!(policy.segmentation.is_some() && policy.folding.is_some());
+                assert!(policy.sliding_window.is_none());
             }
             "D" => {
                 assert!(policy.sliding_window.is_some() && policy.compaction.is_none());
@@ -260,13 +268,15 @@ fn every_scorable_arm_dry_runs_end_to_end() {
             }
             other => panic!("unexpected arm {other}"),
         }
-        // The toy runs are tiny: same scores in every arm, nothing compacted.
+        // The toy runs are tiny: same scores in every arm, nothing compacted
+        // or folded.
         let metrics = record.metrics.as_ref().unwrap();
         match run.subject.as_str() {
             "w1-toy" => assert_eq!(metrics.m1_score, Some(1.0)),
             _ => assert!((metrics.m1_score.unwrap() - 2.0 / 3.0).abs() < 1e-9),
         }
         assert_eq!((metrics.m5_compactions, metrics.m8_recalls), (0, 0));
+        assert_eq!((metrics.m6_folds, metrics.m6_attempts), (0, 0));
     }
     let rows = read_metrics(&out).unwrap();
     write_outputs(&out, &rows).unwrap();
@@ -275,11 +285,173 @@ fn every_scorable_arm_dry_runs_end_to_end() {
     assert!(header.contains(",m5_compactions,m6_folds,m7_retention,m8_recalls,m8_rereads,"));
     let summary: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
-    assert_eq!(summary["notAvailableYet"], serde_json::json!(["M6", "M7"]));
+    assert_eq!(summary["notAvailableYet"], serde_json::json!(["M7"]));
     assert_eq!(
         summary["groups"].as_array().unwrap().len(),
-        8,
+        10,
         "workload x arm"
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn arm_c_folds_an_exploration_on_the_mock_and_finishes_the_script() {
+    // PB-071 evidence: Arm C end to end, with a fold. Three reads of large
+    // files make a closed exploration branch once the fix lands; four more
+    // steps move it out of the recency window. The mock answers the fold's
+    // summarizer request with a valid summary and continues the script after
+    // the fold (it reads the step from its tool-call ids, not the number of
+    // assistant messages left in the request).
+    assert!(mock_binary().exists(), "run cargo build --workspace first");
+    let root = temp("fold");
+    let plan_path = setup(&root);
+    let repo = root.join("repo");
+    for f in ["a", "b", "c"] {
+        write(
+            &repo.join(format!("src/{f}.txt")),
+            &format!("{f}: the calculator keeps its state in one table.\n").repeat(120),
+        );
+    }
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "big files"]);
+    let exp = root.join("exp");
+    let read = |p: &str| serde_json::json!({"content": "", "tool_calls": [{"name": "read_file", "arguments": {"path": p}}]});
+    let list =
+        serde_json::json!({"content": "", "tool_calls": [{"name": "list_dir", "arguments": {}}]});
+    write(
+        &exp.join("w1/script.json"),
+        &serde_json::json!({"steps": [
+            read("src/a.txt"), read("src/b.txt"), read("src/c.txt"),
+            {"content": "Fixing.", "tool_calls": [
+                {"name": "edit_file", "arguments": {"path": "src/calc.txt", "old_text": "a - b", "new_text": "a + b"}}]},
+            list.clone(), list.clone(), list.clone(), list,
+            {"content": "Done."}
+        ]})
+        .to_string(),
+    );
+    let mut plan_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
+    plan_json["arms"] = serde_json::json!(["C"]);
+    plan_json["repeats"] = serde_json::json!(1);
+    plan_json["subjects"].as_array_mut().unwrap().truncate(1);
+    std::fs::write(&plan_path, plan_json.to_string()).unwrap();
+    let plan = Plan::load(&plan_path).unwrap();
+    let runner = Runner::new(
+        &plan,
+        RunnerOptions {
+            out_dir: root.join("out"),
+            copies_root: root.join("copies"),
+            dry_run: true,
+            keep_copies: false,
+            mock_binary: Some(mock_binary()),
+            shell: catalysta_exp::run::experiment_shell(),
+        },
+    )
+    .unwrap();
+    let runs = schedule(&plan);
+    assert_eq!(runs.len(), 1);
+    let record = runner.execute(&runs[0]).unwrap();
+    assert_eq!(
+        serde_json::to_value(&record.report.stop).unwrap()["kind"],
+        "completed",
+        "{record:?}"
+    );
+    assert_eq!(
+        record.report.steps, 9,
+        "every scripted step once, none replayed"
+    );
+    let metrics = record.metrics.as_ref().unwrap();
+    assert_eq!(metrics.m1_score, Some(1.0));
+    assert_eq!(metrics.m6_folds, 1, "{metrics:?}");
+    assert_eq!(metrics.m6_attempts, 1);
+    assert_eq!((metrics.m6_fallbacks, metrics.m6_first_pass_valid), (0, 1));
+    assert!(metrics.m6_compression.unwrap() >= 4.0, "{metrics:?}");
+    assert_eq!(metrics.m2_server_overflows, 0);
+    assert_eq!(metrics.m10_unrecoverable, 0);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_probe_pass_fills_m7_and_writes_nothing_to_the_runs() {
+    // S7-07 evidence: probe the dry run's finished runs on the mock. Past
+    // its script the mock answers "Script finished.", so a needle with that
+    // answer is recalled and one with another is not.
+    assert!(mock_binary().exists(), "run cargo build --workspace first");
+    let root = temp("probe");
+    let plan_path = setup(&root);
+    write(
+        &root.join("exp/w1/needles.json"),
+        &serde_json::json!([
+            {"id": "N01", "kind": "user_constraint", "fact": "f", "probe": "How does it end?", "answer": "Script finished"},
+            {"id": "N02", "kind": "decision", "fact": "f", "probe": "Which store?", "answer": "JSON"}
+        ])
+        .to_string(),
+    );
+    let mut plan_json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&plan_path).unwrap()).unwrap();
+    plan_json["arms"] = serde_json::json!(["R", "C"]);
+    plan_json["repeats"] = serde_json::json!(1);
+    plan_json["subjects"].as_array_mut().unwrap().truncate(1);
+    std::fs::write(&plan_path, plan_json.to_string()).unwrap();
+    let plan = Plan::load(&plan_path).unwrap();
+    let out = root.join("out");
+    let runner = Runner::new(
+        &plan,
+        RunnerOptions {
+            out_dir: out.clone(),
+            copies_root: root.join("copies"),
+            dry_run: true,
+            keep_copies: false,
+            mock_binary: Some(mock_binary()),
+            shell: catalysta_exp::run::experiment_shell(),
+        },
+    )
+    .unwrap();
+    for run in &schedule(&plan) {
+        runner.execute(run).unwrap();
+    }
+    let hash = |dir: &Path| -> Vec<(String, u64)> {
+        let mut v: Vec<(String, u64)> = std::fs::read_dir(dir.join("runs"))
+            .unwrap()
+            .map(|e| e.unwrap())
+            .map(|e| {
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    e.metadata().unwrap().len(),
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let before = hash(&out);
+    let options = catalysta_exp::probe::ProbeOptions {
+        out_dir: out.clone(),
+        dry_run: true,
+        mock_binary: Some(mock_binary()),
+        only: None,
+    };
+    let done = catalysta_exp::probe::probe_out_dir(&plan, &options).unwrap();
+    assert_eq!(done.len(), 2);
+    assert_eq!(
+        hash(&out),
+        before,
+        "probing changes no run record or ledger"
+    );
+    // Resumable: a second pass probes nothing.
+    assert!(catalysta_exp::probe::probe_out_dir(&plan, &options)
+        .unwrap()
+        .is_empty());
+    let rows = read_metrics(&out).unwrap();
+    for row in &rows {
+        assert_eq!(row.m7_retention, Some(0.5), "{row:?}");
+        assert_eq!(row.m7_user_constraint, Some((1, 1)));
+        assert_eq!(row.m7_decision, Some((0, 1)));
+        assert!(row.m7_mid_retention.is_some());
+    }
+    write_outputs(&out, &rows).unwrap();
+    let summary: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(summary["notAvailableYet"], serde_json::json!([]));
     let _ = std::fs::remove_dir_all(&root);
 }

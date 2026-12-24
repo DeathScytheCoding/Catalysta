@@ -66,6 +66,8 @@ pub struct NewOperation {
     pub item_ids: Vec<String>,
     pub reason: String,
     pub decided_by: String,
+    /// The branch the operation is about (branch and fold operations only).
+    pub branch_id: Option<String>,
 }
 
 impl NewOperation {
@@ -80,7 +82,14 @@ impl NewOperation {
             item_ids,
             reason: reason.into(),
             decided_by: decided_by.into(),
+            branch_id: None,
         }
+    }
+
+    /// The same operation, about `branch_id`.
+    pub fn for_branch(mut self, branch_id: impl Into<String>) -> Self {
+        self.branch_id = Some(branch_id.into());
+        self
     }
 }
 
@@ -278,8 +287,8 @@ fn insert_operation(
     let created_at = Event::now_ms();
     conn.execute(
         "INSERT INTO context_operations
-            (id, conversation_id, kind, item_ids, reason, decided_by, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            (id, conversation_id, kind, item_ids, reason, decided_by, created_at, branch_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             id,
             conversation_id,
@@ -287,7 +296,8 @@ fn insert_operation(
             serde_json::to_string(&operation.item_ids)?,
             operation.reason,
             operation.decided_by,
-            created_at
+            created_at,
+            operation.branch_id
         ],
     )?;
     Ok(ContextOperation {
@@ -298,6 +308,7 @@ fn insert_operation(
         item_ids: operation.item_ids.clone(),
         reason: operation.reason.clone(),
         decided_by: operation.decided_by.clone(),
+        branch_id: operation.branch_id.clone(),
         created_at,
     })
 }
@@ -448,7 +459,7 @@ impl LedgerStore for SqliteLedgerStore {
     fn operations(&self, conversation_id: &str) -> Result<Vec<ContextOperation>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT seq, id, kind, item_ids, reason, decided_by, created_at
+            "SELECT seq, id, kind, item_ids, reason, decided_by, created_at, branch_id
              FROM context_operations WHERE conversation_id = ?1 ORDER BY seq",
         )?;
         let rows = stmt
@@ -461,12 +472,13 @@ impl LedgerStore for SqliteLedgerStore {
                     row.get::<_, String>(4)?,
                     row.get::<_, String>(5)?,
                     row.get::<_, i64>(6)?,
+                    row.get::<_, Option<String>>(7)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         rows.into_iter()
             .map(
-                |(seq, id, kind, item_ids, reason, decided_by, created_at)| {
+                |(seq, id, kind, item_ids, reason, decided_by, created_at, branch_id)| {
                     Ok(ContextOperation {
                         id,
                         seq: seq as u64,
@@ -476,6 +488,7 @@ impl LedgerStore for SqliteLedgerStore {
                         item_ids: serde_json::from_str(&item_ids)?,
                         reason,
                         decided_by,
+                        branch_id,
                         created_at,
                     })
                 },
@@ -698,6 +711,7 @@ impl MemoryState {
             item_ids: op.item_ids.clone(),
             reason: op.reason.clone(),
             decided_by: op.decided_by.clone(),
+            branch_id: op.branch_id.clone(),
             created_at: Event::now_ms(),
         };
         self.operations.push(operation.clone());

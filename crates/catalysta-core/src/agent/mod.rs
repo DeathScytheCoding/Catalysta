@@ -202,11 +202,26 @@ pub struct RunReport {
     pub compactions: u32,
     pub compaction_fallbacks: u32,
     pub compaction_first_pass_valid: u32,
+    /// Folds committed (EXP-1 M6), fold attempts in all, those that used the
+    /// deterministic digest, and those whose every chunk passed validation
+    /// on the first reply (AC-EX-6).
+    pub folds: u32,
+    pub fold_attempts: u32,
+    pub fold_fallbacks: u32,
+    pub fold_first_pass_valid: u32,
+    /// Original and summary tokens of committed folds (M6's compression).
+    pub fold_original_tokens: u64,
+    pub fold_summary_tokens: u64,
     /// `read_file` calls on a path whose earlier read was truncated (M8).
     pub rereads_of_elided: u32,
     /// Whether the run ended because the server rejected a request as longer
     /// than its context window (`ProviderError::ContextOverflow`, EXP-1 M2).
     pub server_overflow: bool,
+    /// Compaction and fold summarizer requests the server rejected as longer
+    /// than its context window. The step goes on with the deterministic
+    /// digest, but each one is a request the guard passed and the server
+    /// refused, so it counts as a server overflow (M2, AC-EX-1).
+    pub summarizer_overflows: u32,
 }
 
 impl RunReport {
@@ -244,11 +259,18 @@ pub fn run_loop(
         wall_clock: Duration::ZERO,
         final_text: String::new(),
         server_overflow: false,
+        summarizer_overflows: 0,
         empty_replies: 0,
         recalls: 0,
         compactions: 0,
         compaction_fallbacks: 0,
         compaction_first_pass_valid: 0,
+        folds: 0,
+        fold_attempts: 0,
+        fold_fallbacks: 0,
+        fold_first_pass_valid: 0,
+        fold_original_tokens: 0,
+        fold_summary_tokens: 0,
         rereads_of_elided: 0,
     };
     let finish = |mut report: RunReport, stop: StopReason| {
@@ -383,6 +405,8 @@ pub fn run_loop(
                 ladder: config.policy.ladder.as_ref(),
                 compaction: config.policy.compaction.as_ref(),
                 sliding_window: config.policy.sliding_window.as_ref(),
+                segmentation: config.policy.segmentation.as_ref(),
+                folding: config.policy.folding.as_ref(),
             },
             entry.id,
             step_cancel.clone(),
@@ -420,9 +444,24 @@ pub fn run_loop(
             report.compactions += 1;
             report.compaction_fallbacks += u32::from(c.fallback);
             report.compaction_first_pass_valid += u32::from(c.first_pass_valid);
+            report.summarizer_overflows += u32::from(c.summarizer_overflow);
             // Summarizer tokens count toward the run's total (M3).
             report.prompt_tokens += c.prompt_tokens;
             report.completion_tokens += c.completion_tokens;
+        }
+        for f in &outcome.folds {
+            report.fold_attempts += 1;
+            report.fold_fallbacks += u32::from(f.fallback);
+            report.fold_first_pass_valid += u32::from(f.first_pass_valid);
+            report.summarizer_overflows += u32::from(f.summarizer_overflow);
+            if f.committed {
+                report.folds += 1;
+                report.fold_original_tokens += u64::from(f.original_tokens);
+                report.fold_summary_tokens += u64::from(f.summary_tokens);
+            }
+            // Fold summarizer tokens count toward the run's total (M3).
+            report.prompt_tokens += f.prompt_tokens;
+            report.completion_tokens += f.completion_tokens;
         }
         let response = &outcome.response;
         if response.usage_reported {
@@ -679,7 +718,9 @@ fn reads_elided_path(
     crate::context::view::compute(&items, &ops).iter().any(|v| {
         matches!(
             v.state,
-            crate::context::view::ItemState::Truncated | crate::context::view::ItemState::Compacted
+            crate::context::view::ItemState::Truncated
+                | crate::context::view::ItemState::Compacted
+                | crate::context::view::ItemState::Folded
         ) && v.item.kind == ItemKind::ToolResult
             && v.item
                 .refs

@@ -263,6 +263,19 @@ export interface ChatMessage {
   content: string;
   /** The model's thinking text; shown in the UI only, never sent back as context. */
   reasoning?: string;
+  /** Tool calls the reply made, with their results (shown collapsed, CH-1). */
+  tools?: ToolEntry[];
+}
+
+/** One tool call and, once it ran, its result. */
+export interface ToolEntry {
+  id: string;
+  name: string;
+  /** The arguments as JSON text. */
+  args: string;
+  result?: string;
+  /** Whether the result reports a failure (a tool error or a non-zero exit). */
+  failed?: boolean;
 }
 
 /** snake_case usage block inside a `chat-event` / `chat-complete` payload. */
@@ -382,6 +395,19 @@ const CHAT_RESUME = 'chat_resume';
 const CONVERSATIONS_LIST = 'conversations_list';
 const CONVERSATION_CREATE = 'conversation_create';
 const CONTEXT_USAGE = 'context_usage';
+const OPEN_LINK = 'open_link';
+
+/** Open a link in the system browser; the core accepts http, https, and mailto only. */
+export async function openLink(url: string): Promise<void> {
+  await invoke<void>(OPEN_LINK, { url });
+}
+
+/** Whether a tool result reports a failure, as the core's truncation reads it. */
+function resultFailed(content: string): boolean {
+  if (content.startsWith('error (')) return true;
+  const first = content.split('\n', 1)[0];
+  return first.startsWith('exit code ') && first.slice('exit code '.length).trim() !== '0';
+}
 
 /**
  * Send the next user message of a conversation. Returns the queue entry id so
@@ -425,7 +451,8 @@ export async function getContextUsage(
 
 /**
  * Rebuild the chat view from ledger items. Reasoning is attached to the reply
- * of the same turn; usage reports and tool items are not shown.
+ * of the same turn; tool calls are attached to the reply that made them, with
+ * their results; usage reports are not shown.
  */
 export function messagesFromItems(items: LedgerItem[]): ChatMessage[] {
   const messages: ChatMessage[] = [];
@@ -437,6 +464,35 @@ export function messagesFromItems(items: LedgerItem[]): ChatMessage[] {
       messages.push({ role: 'user', content: item.content });
     } else if (item.kind === 'reasoning') {
       pendingReasoning = { turn: item.turn, text: item.content };
+    } else if (item.kind === 'tool_call') {
+      const last = messages[messages.length - 1];
+      if (last?.role === 'assistant') {
+        let calls: { id?: string; function_name?: string; arguments?: unknown }[] = [];
+        try {
+          const parsed: unknown = JSON.parse(item.content);
+          if (Array.isArray(parsed)) calls = parsed as typeof calls;
+        } catch {
+          calls = [];
+        }
+        last.tools = [
+          ...(last.tools ?? []),
+          ...calls.map((c, i) => ({
+            id: c.id ?? `${item.id}-${i}`,
+            name: c.function_name ?? 'tool',
+            args: typeof c.arguments === 'string' ? c.arguments : JSON.stringify(c.arguments ?? {}),
+          })),
+        ];
+      }
+    } else if (item.kind === 'tool_result') {
+      const callId = item.refs?.[0];
+      for (let m = messages.length - 1; m >= 0 && callId; m -= 1) {
+        const entry = messages[m].tools?.find((t) => t.id === callId);
+        if (entry) {
+          entry.result = item.content;
+          entry.failed = resultFailed(item.content);
+          break;
+        }
+      }
     } else if (item.kind === 'assistant_message') {
       const reasoning =
         pendingReasoning && pendingReasoning.turn === item.turn ? pendingReasoning.text : '';

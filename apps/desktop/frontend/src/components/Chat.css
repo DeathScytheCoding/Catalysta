@@ -420,9 +420,109 @@
 }
 
 .chat__link {
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--color-accent);
+  font: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.chat__link:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.chat__link__confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-raised);
+  font-size: var(--text-sm);
+}
+
+.chat__link__error {
+  color: var(--color-danger);
+  font-size: var(--text-sm);
+}
+
+.chat__hidden-notice {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-danger-soft);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+.chat__tools {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat__tool summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: baseline;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.chat__tool summary:hover {
+  background: var(--color-sunken);
+}
+
+.chat__tool__name {
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-weight: var(--weight-bold);
+}
+
+.chat__tool__target {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.chat__tool--failed .chat__tool__status {
+  color: var(--color-danger);
+  font-weight: var(--weight-bold);
+}
+
+.chat__tool__body {
+  margin: var(--space-1) 0 var(--space-2) var(--space-4);
+}
+
+.chat__tool__label {
+  margin-top: var(--space-2);
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+}
+
+.chat__tool__body pre {
+  max-height: 20rem;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .chat__link__url,

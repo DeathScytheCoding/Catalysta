@@ -3,8 +3,9 @@
 //! Each run gets a [`RunMetrics`] row. The summary groups rows by workload and
 //! arm and reports W1 success with a Wilson 95% interval and W2's mean share
 //! of requirements passed. M5 (compactions) and M8 (recalls and re-reads of
-//! elided files) are measured since Sprint 6; M6 (folds) and M7 (retention
-//! probes) need folding and probing (Sprint 7) and are reported as absent.
+//! elided files) are measured since Sprint 6, M6 (folds) since Sprint 7;
+//! M7 (retention probes) comes from the probe pass (`catalysta-exp probe`,
+//! S7-07): [`read_metrics`] fills it from `probes/NAME.json` when present.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -50,6 +51,33 @@ pub struct RunMetrics {
     pub m5_fallbacks: u32,
     #[serde(default)]
     pub m5_first_pass_valid: u32,
+    /// M6: folds committed, fold attempts, those that used the fallback
+    /// digest, those whose every summary passed validation on the first
+    /// reply (AC-EX-6), and the compression of committed folds (original
+    /// tokens over summary tokens; `None` without folds).
+    #[serde(default)]
+    pub m6_folds: u32,
+    #[serde(default)]
+    pub m6_attempts: u32,
+    #[serde(default)]
+    pub m6_fallbacks: u32,
+    #[serde(default)]
+    pub m6_first_pass_valid: u32,
+    #[serde(default)]
+    pub m6_compression: Option<f64>,
+    /// M7: retention at the end of the run (correct probes over all probes;
+    /// `AC-EX-4` uses these) and its counts by needle kind, plus the mid-run
+    /// checkpoint's share (reported). `None` until the run is probed.
+    #[serde(default)]
+    pub m7_retention: Option<f64>,
+    #[serde(default)]
+    pub m7_mid_retention: Option<f64>,
+    #[serde(default)]
+    pub m7_user_constraint: Option<(u32, u32)>,
+    #[serde(default)]
+    pub m7_decision: Option<(u32, u32)>,
+    #[serde(default)]
+    pub m7_incidental: Option<(u32, u32)>,
     /// M8: `context_recall` calls and re-reads of files whose earlier read
     /// was elided.
     #[serde(default)]
@@ -141,6 +169,17 @@ impl RunMetrics {
             m5_compactions: report.compactions,
             m5_fallbacks: report.compaction_fallbacks,
             m5_first_pass_valid: report.compaction_first_pass_valid,
+            m6_folds: report.folds,
+            m6_attempts: report.fold_attempts,
+            m6_fallbacks: report.fold_fallbacks,
+            m6_first_pass_valid: report.fold_first_pass_valid,
+            m6_compression: (report.fold_summary_tokens > 0)
+                .then(|| report.fold_original_tokens as f64 / report.fold_summary_tokens as f64),
+            m7_retention: None,
+            m7_mid_retention: None,
+            m7_user_constraint: None,
+            m7_decision: None,
+            m7_incidental: None,
             m8_recalls: report.recalls,
             m8_rereads: report.rereads_of_elided,
             m9_steps: report.steps,
@@ -235,11 +274,13 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
          m5_compactions,m6_folds,m7_retention,m8_recalls,m8_rereads,m9_steps,m9_wall_clock_secs,\
          m9_malformed_rate,m9_failed_rate,m10_unrecoverable,m11_first_runnable_step,\
          m12_early_share,m13_declared_done,m13_hit_cap,m13_longest_quiet_steps,m13_stalled,\
-         hidden_material_flags\n",
+         hidden_material_flags,m5_fallbacks,m5_first_pass_valid,m6_attempts,m6_fallbacks,\
+         m6_first_pass_valid,m6_compression,m7_mid_retention,m7_user_constraint,m7_decision,\
+         m7_incidental\n",
     );
     for r in rows {
         csv.push_str(&format!(
-            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},{},,,{},{},{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},{},{},{},{},{},{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
             r.run_index,
             r.subject,
             r.repeat,
@@ -253,6 +294,8 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
             r.m4_median_utilization,
             r.m4_p95_utilization,
             r.m5_compactions,
+            r.m6_folds,
+            opt(r.m7_retention.map(|v| format!("{v:.4}"))),
             r.m8_recalls,
             r.m8_rereads,
             r.m9_steps,
@@ -267,13 +310,27 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
             r.m13_longest_quiet_steps,
             r.m13_stalled,
             r.hidden_material_flags,
+            r.m5_fallbacks,
+            r.m5_first_pass_valid,
+            r.m6_attempts,
+            r.m6_fallbacks,
+            r.m6_first_pass_valid,
+            opt(r.m6_compression.map(|c| format!("{c:.2}"))),
+            opt(r.m7_mid_retention.map(|v| format!("{v:.4}"))),
+            opt(r.m7_user_constraint.map(|(a, b)| format!("{a}/{b}"))),
+            opt(r.m7_decision.map(|(a, b)| format!("{a}/{b}"))),
+            opt(r.m7_incidental.map(|(a, b)| format!("{a}/{b}"))),
         ));
     }
     std::fs::write(out_dir.join("metrics.csv"), csv).context("writing metrics.csv")?;
     let summary = serde_json::json!({
         "groups": summarize(rows),
-        "notAvailableYet": ["M6", "M7"],
-        "note": "M6 and M7 need folding and retention probes (Sprint 7). Report failed and aborted runs; intervals are Wilson 95%."
+        "notAvailableYet": if rows.iter().any(|r| r.m7_retention.is_some()) {
+            serde_json::json!([])
+        } else {
+            serde_json::json!(["M7"])
+        },
+        "note": "M7 comes from the retention probe pass (catalysta-exp probe). Report failed and aborted runs; intervals are Wilson 95%."
     });
     std::fs::write(
         out_dir.join("summary.json"),
@@ -282,7 +339,23 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
     .context("writing summary.json")
 }
 
-/// Read every run's metrics back from `out_dir/runs/*.json`.
+/// Fill M7 from a run's probe record.
+pub fn apply_probe(row: &mut RunMetrics, probe: &crate::probe::ProbeRecord) {
+    let share = |c: &crate::probe::Checkpoint| {
+        let (right, total) = c.tally(&probe.needles, None);
+        f64::from(right) / f64::from(total.max(1))
+    };
+    if let Some(end) = probe.checkpoint("end") {
+        row.m7_retention = Some(share(end));
+        row.m7_user_constraint = Some(end.tally(&probe.needles, Some("user_constraint")));
+        row.m7_decision = Some(end.tally(&probe.needles, Some("decision")));
+        row.m7_incidental = Some(end.tally(&probe.needles, Some("incidental")));
+    }
+    row.m7_mid_retention = probe.checkpoint("mid").map(share);
+}
+
+/// Read every run's metrics back from `out_dir/runs/*.json`, with M7 from
+/// `out_dir/probes/*.json` where a run was probed.
 pub fn read_metrics(out_dir: &Path) -> Result<Vec<RunMetrics>> {
     let mut rows = Vec::new();
     for entry in std::fs::read_dir(out_dir.join("runs"))? {
@@ -293,7 +366,17 @@ pub fn read_metrics(out_dir: &Path) -> Result<Vec<RunMetrics>> {
         let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)
             .with_context(|| format!("parsing {}", path.display()))?;
         if let Some(metrics) = value.get("metrics") {
-            rows.push(serde_json::from_value(metrics.clone())?);
+            let mut row: RunMetrics = serde_json::from_value(metrics.clone())?;
+            let probe_path = out_dir
+                .join("probes")
+                .join(path.file_name().expect("a file"));
+            if probe_path.exists() {
+                let probe: crate::probe::ProbeRecord =
+                    serde_json::from_str(&std::fs::read_to_string(&probe_path)?)
+                        .with_context(|| format!("parsing {}", probe_path.display()))?;
+                apply_probe(&mut row, &probe);
+            }
+            rows.push(row);
         }
     }
     rows.sort_by_key(|r: &RunMetrics| r.run_index);

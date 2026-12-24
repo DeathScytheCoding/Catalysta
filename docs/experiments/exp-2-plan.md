@@ -1,6 +1,6 @@
 # EXP-2 — Compaction reliability and Compact-Bench
 
-**Status:** Approved direction (D-063), draft execution protocol; no artifacts fetched, adapters built or runs scored. Requires authorized sprint and EXP-1 outcome, not an amendment to EXP-1. Do not change D-061, EXP-1 arms/subjects/prompts/caps/thresholds or results; use separate policies, configs and output roots. PB-071–073, RX-1/2/7.
+**Status:** Approved direction (D-069), draft execution protocol; no artifacts fetched, adapters built or runs scored. Requires authorized sprint and EXP-1 outcome, not an amendment to EXP-1. Do not change D-061, EXP-1 arms/subjects/prompts/caps/thresholds or results; use separate policies, configs and output roots. PB-074–076, RX-1/2/7.
 
 ## Questions
 
@@ -41,7 +41,7 @@ For S2/T2/H2, use common input and output budgets, same task agent and tool sche
 3. **Task preservation pilot:** choose a fixed small set of repairs (start with upstream documented example `pylint-dev__pylint-6903` and 2–3 varied cases). Use Linux/WSL2 or Docker test environments with no host credentials, bounded disk/RAM, isolated task oracles/scoring outside agent access and a local model endpoint reachable only as necessary. Run clean full-history references and matched compacted continuations; validate changes using official repository tests. Do not substitute Catalysta-specific test logic for the official oracle while labeling results official. Record transport/backend compatibility and model, and separate standalone upstream runs from Catalysta-native adapters.
 4. **Expand when validated:** pre-register a larger fixed subset or full suite and repeat within compute budget. Keep tasks fixed across arms and include failures/aborts. Native adapter may use a Rust fixture importer and an external Python evaluator orchestrated via `catalysta-exp`; never add benchmark-only auto-approval to desktop/product code. Store adapter metadata and results in new paths (e.g. `experiments/exp-2/`, `docs/experiments/exp-2-results.md`), not EXP-1.
 
-## Secondary external suite: CompAct-Bench (D-064, PB-080)
+## Secondary external suite: CompAct-Bench (D-070, PB-083)
 
 [CompAct-Bench](https://compaction-eval.github.io/CompAct-Bench/) is distinct from Compact-Bench. Its published design covers coding, information-seeking and workspace trajectories, compaction at defined cut points and a fixed 10% retention ratio. After Compact-Bench pilot, verify the public runnable code/data, licenses and evaluator, then pin a small preregistered available coding subset. Do not presume internal CompanyBench material is accessible. Restore matched snapshots; keep cut point, retention ratio, executor, tool budgets and oracle identical when comparing compaction strategies. If a native Catalysta adapter changes the protocol, label its results separately from upstream, and report unavailable cases and coverage. If upstream artifacts cannot be used, record the blocker and ask PO before substituting a different benchmark. Use the same safety and paired-result rules below; report separately from Compact-Bench.
 

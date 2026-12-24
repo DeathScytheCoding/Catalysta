@@ -5,8 +5,10 @@
 //! (subject, repeat) is a *block*, and the analysis is paired within blocks.
 
 use catalysta_core::context::compaction::CompactionSettings;
+use catalysta_core::context::folding::FoldSettings;
 use catalysta_core::context::policy::{ContextPolicy, SlidingWindowSettings};
 use catalysta_core::context::pressure::LadderSettings;
+use catalysta_core::context::segmentation::SegmentationSettings;
 use catalysta_core::context::truncation::TruncationSettings;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -201,7 +203,7 @@ pub const LARGE_WINDOW: u32 = 131_072;
 /// The small window W of every other arm (§6.10).
 pub const SMALL_WINDOW: u32 = 32_768;
 
-/// The arm with id `id` (§6.10 Arms). Arm C waits for folding (Sprint 7).
+/// The arm with id `id` (§6.10 Arms).
 ///
 /// | Arm | Window | Context handling |
 /// |---|---|---|
@@ -209,6 +211,7 @@ pub const SMALL_WINDOW: u32 = 32_768;
 /// | A | 32k | + last-resort compaction |
 /// | D | 32k | + sliding window (oldest steps dropped, no summary) |
 /// | B | 32k | + Tier-1 truncation, release and recall, the ladder, compaction |
+/// | C | 32k | B + segmentation and eager folding, with the ladder's fold actions (D-064(5)) |
 pub fn arm(id: &str) -> Result<Arm> {
     let (window, policy) = match id {
         "R" => (LARGE_WINDOW, ContextPolicy::none()),
@@ -234,9 +237,16 @@ pub fn arm(id: &str) -> Result<Arm> {
                 compaction: Some(CompactionSettings::default()),
                 context_tools: true,
                 sliding_window: None,
+                segmentation: None,
+                folding: None,
             },
         ),
-        "C" => bail!("arm C needs folding (Sprint 7)"),
+        "C" => {
+            let mut policy = arm("B")?.policy;
+            policy.segmentation = Some(SegmentationSettings::default());
+            policy.folding = Some(FoldSettings::default());
+            (SMALL_WINDOW, policy)
+        }
         other => bail!("unknown arm {other}"),
     };
     Ok(Arm {
@@ -345,12 +355,12 @@ mod tests {
         let mut no_commit = plan_json();
         no_commit["subjects"][0]["commit"] = serde_json::Value::Null;
         assert!(parse(no_commit).is_err());
-        let mut later_arm = plan_json();
-        later_arm["arms"] = serde_json::json!(["R", "C"]);
-        assert!(parse(later_arm)
+        let mut unknown_arm = plan_json();
+        unknown_arm["arms"] = serde_json::json!(["R", "E"]);
+        assert!(parse(unknown_arm)
             .unwrap_err()
             .to_string()
-            .contains("folding"));
+            .contains("unknown arm"));
         let mut duplicate = plan_json();
         duplicate["subjects"][1]["id"] = serde_json::json!("w1-a");
         assert!(parse(duplicate).is_err());
@@ -359,5 +369,28 @@ mod tests {
     #[test]
     fn arm_r_runs_at_128k() {
         assert_eq!(arm("R").unwrap().window, 131_072);
+    }
+
+    #[test]
+    fn arm_c_is_b_plus_segmentation_and_folding() {
+        // D-064(5): the same tool set and machinery as B, plus folding.
+        let b = arm("B").unwrap();
+        let c = arm("C").unwrap();
+        assert_eq!(c.window, b.window);
+        assert_eq!(
+            ContextPolicy {
+                segmentation: None,
+                folding: None,
+                ..c.policy
+            },
+            b.policy
+        );
+        assert_eq!(c.policy.segmentation, Some(SegmentationSettings::default()));
+        assert_eq!(c.policy.folding, Some(FoldSettings::default()));
+        // No other arm folds.
+        for id in ["R", "A", "B", "D"] {
+            let p = arm(id).unwrap().policy;
+            assert!(p.segmentation.is_none() && p.folding.is_none(), "{id}");
+        }
     }
 }
