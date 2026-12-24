@@ -61,7 +61,6 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-003 | Formatter and linter setup | Sprint 08 |
 | B-004 | Code formatting | Sprint 08 |
 | B-005 | README layout | Sprint 08 |
 | B-006 | Changelog | Sprint 08 |
@@ -72,7 +71,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-002 | Project documents | `docs/project-documents` |
+| B-003 | Formatter and linter setup | `build/formatter-and-linter-setup` |
 
 ## Blocked / needs decision
 
@@ -91,6 +90,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | --- | --- | --- |
 | B-007 | Version tag names | Nothing left: the tags were checked on GitHub on 2026-12-24 |
 | B-001 | Dev standards setup | Left for the PO: delete the ignored leftovers on your machine (`Projects/`, `envcheck/`, `tmp/rustup.txt`) and run `git config core.hooksPath .githooks` there |
+| B-002 | Project documents | Nothing left, unless the PO prefers a different answer on the D-071 / D-074 renumbering |
 
 ## Done
 

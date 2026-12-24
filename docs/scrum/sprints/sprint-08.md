@@ -36,7 +36,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
 | B-001 | Dev standards setup | chore | 3 | `chore/dev-standards-setup` | FIXED sections compared with the template by script: 10 of 10 identical; no `{{` left; the hook rejected `bad message` and a `Co-Authored-By` line and accepted `chore: project setup` with a bullet body. `Projects/` and `tmp/rustup.txt` were never tracked, so they remain on the PO's machine |
-| B-002 | Project documents | docs | 8 | `docs/project-documents` | |
+| B-002 | Project documents | docs | 8 | `docs/project-documents` | Script checks: 97 items, each once in the backlog and once on the board; every old backlog text, estimate and priority found in `BACKLOG.md`; no `D-`, `PD-`, `OD-` or `K-` ID lost or repeated; every relative link resolves (`README.md` with B-005). Code changes are comments only. The two-commit history (moves, then conversion) was on the task branch |
 | B-003 | Formatter and linter setup | build | 3 | `build/formatter-and-linter-setup` | |
 | B-004 | Code formatting | style | 1 | `style/code-formatting` | |
 | B-005 | README layout | docs | 2 | `docs/readme-layout` | |
@@ -82,16 +82,16 @@ No test setup item: the workspace already has 461 Rust tests and 55 frontend tes
 
 ### B-002 Project documents
 
-- [ ] Two commits on the task branch: first every move with `git mv` and nothing changed inside, then the conversion
-- [ ] Moves: `docs/MASTER-SPEC.md` → `docs/SPEC.md`; `docs/DECISIONS.md` and `docs/KNOWN_ISSUES.md` stay; `docs/DYNAMIC-SCRUM.md` → `docs/scrum/BACKLOG.md` (the part holding most of it), then split; `plans/sprint-1.md` … `plans/sprint-7.md` → `docs/scrum/sprints/sprint-01.md` … `sprint-07.md`; the other files as S08-Q4
-- [ ] `BACKLOG.md` in the template layout: every PB item kept with its ID, estimate, priority and acceptance criteria word for word; titles of items not done rewritten as noun phrases with the old title in Notes; spec references kept
-- [ ] `KANBAN.md`: every backlog item exactly once, placed as S08-Q2; this sprint's B-001 to B-006 in **Sprint planned** until each moves
-- [ ] `sprints/sprint-01.md` … `sprint-07.md` moved and renamed only; Sprints 1, 2 and 3, which also have sections in `DYNAMIC-SCRUM.md` §6, §7 and §7a, get those sections appended unchanged; `SPRINT_TEMPLATE.md` copied unchanged; `IDEAS.md` from the template
-- [ ] `SPEC.md` keeps its structure and every ID; a "How to use this document" section added
-- [ ] `DECISIONS.md` and `KNOWN_ISSUES.md` in the template layout with every entry and ID kept; new entries continue at D-073 and K-044
-- [ ] `docs/LESSONS.md` from `PROJECT_CONTEXT.md`'s landmines, pitfalls and dead ends; build commands and layout to `AGENTS.md`; "Resume here" to `HANDOFF.md`; anything left to `docs/archive/`; then `PROJECT_CONTEXT.md` removed
-- [ ] Every link to a moved file updated, in docs and in code comments (for example `docs/MASTER-SPEC.md §3.6` in `Cargo.toml`)
-- [ ] `plans/` removed once empty
+- [x] Two commits on the task branch: first every move with `git mv` and nothing changed inside, then the conversion
+- [x] Moves: `docs/MASTER-SPEC.md` → `docs/SPEC.md`; `docs/DECISIONS.md` and `docs/KNOWN_ISSUES.md` stay; `docs/DYNAMIC-SCRUM.md` → `docs/scrum/BACKLOG.md` (the part holding most of it), then split; `plans/sprint-1.md` … `plans/sprint-7.md` → `docs/scrum/sprints/sprint-01.md` … `sprint-07.md`; the other files as S08-Q4
+- [x] `BACKLOG.md` in the template layout: every PB item kept with its ID, estimate, priority and acceptance criteria word for word; titles of items not done rewritten as noun phrases with the old title in Notes; spec references kept
+- [x] `KANBAN.md`: every backlog item exactly once, placed as S08-Q2; this sprint's B-001 to B-006 in **Sprint planned** until each moves
+- [x] `sprints/sprint-01.md` … `sprint-07.md` moved and renamed only; Sprints 1, 2 and 3, which also have sections in `DYNAMIC-SCRUM.md` §6, §7 and §7a, get those sections appended unchanged; `SPRINT_TEMPLATE.md` copied unchanged; `IDEAS.md` from the template
+- [x] `SPEC.md` keeps its structure and every ID; a "How to use this document" section added
+- [x] `DECISIONS.md` and `KNOWN_ISSUES.md` in the template layout with every entry and ID kept; new entries continue at D-073 and K-044
+- [x] `docs/LESSONS.md` from `PROJECT_CONTEXT.md`'s landmines, pitfalls and dead ends; build commands and layout to `AGENTS.md`; "Resume here" to `HANDOFF.md`; anything left to `docs/archive/`; then `PROJECT_CONTEXT.md` removed
+- [x] Every link to a moved file updated, in docs and in code comments (for example `docs/MASTER-SPEC.md §3.6` in `Cargo.toml`)
+- [x] `plans/` removed once empty
 
 ### B-003 Formatter and linter setup
 
