@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Ready to merge |
+| Status | Merged |
 | Branch | `sprint/08-standards-migration`, cut from `main` at `34602fe` (the Sprint 7 merge, tagged `v0.7.0`) |
 | Planned | 2026-12-23 |
 | Approved | 2026-12-24 (D-073), S08-Q1 to S08-Q6 as recommended |
@@ -216,7 +216,7 @@ Carried into the next sprint's plan.
 
 | Action | Owner | Due | Status |
 | --- | --- | --- | --- |
-| Before freezing the EXP-1 re-run, check that every threshold is reachable and every probe can discriminate (from Sprint 7) | Agent | EXP-1 re-run | Open |
+| Before freezing the EXP-1 re-run, check that every threshold is reachable and every probe can discriminate (from Sprint 7) | Agent | EXP-1 re-run | Carried into Sprint 09 (B-013, B-014) |
 | Decide when to update the dependencies in K-044 and K-045 | User | Next sprint plan | Open |
 
 ### Added to LESSONS.md

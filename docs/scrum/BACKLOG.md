@@ -139,6 +139,14 @@ An item may move from Proposed to Ready only when:
 | B-005 | README layout | docs | P1 | 2 | none (process) |
 | B-006 | Changelog | docs | P1 | 2 | none (process) |
 | B-007 | Version tag names | chore | P1 | 1 | none (process) |
+| B-008 | Plan loss during compaction | fix | P1 | 5 | CX-4c; CX-7; CX-13; D-071 |
+| B-009 | Repeated compaction under pressure | fix | P1 | 3 | CX-7; AC-CX-2; D-071 |
+| B-010 | Fold summary length rejections | fix | P1 | 3 | CX-4c; AC-EX-6; D-071 |
+| B-011 | Large-file write guidance | feat | P1 | 2 | TL-2; D-058; D-080 |
+| B-012 | Early-requirement regression review | docs | P1 | 2 | AC-EX-3; D-071 |
+| B-013 | Experiment threshold check | feat | P1 | 3 | §6.10; AC-EX-2; AC-EX-5; D-071 |
+| B-014 | Retention needles in files | feat | P1 | 5 | §6.10; M7; AC-EX-4; D-071 |
+| B-015 | Remediation smoke runs | test | P1 | 2 | §6.10; D-071 |
 
 ## Items
 
@@ -1142,3 +1150,99 @@ An item may move from Proposed to Ready only when:
 - **Description:** The tags `v0.3.0` to `v0.7.0` replaced by `0.3.0` to `0.7.0` on the same commits.
 - **Acceptance criteria:** in [sprints/sprint-08.md](sprints/sprint-08.md), section "B-007 Version tag names"
 - **Notes:** 2026-12-24: created during Sprint 08.
+
+### B-008 Plan loss during compaction
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 5
+- **Requirements:** CX-4c; CX-7; CX-13; D-071
+- **From idea:** K-041
+- **Depends on:** none
+- **Description:** Compaction keeps the model's plan and unfinished work: file contents no longer make the summarizer request too large, a missing file name no longer discards a summary, and every summary carries a work-in-progress section from the ledger.
+- **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-008 Plan loss during compaction"
+- **Notes:** 2026-12-24: created with the Sprint 09 plan.
+
+### B-009 Repeated compaction under pressure
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** CX-7; AC-CX-2; D-071
+- **From idea:** K-041
+- **Depends on:** B-008
+- **Description:** A compaction aims for 70% of the input budget, so the next one is not due a step later.
+- **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-009 Repeated compaction under pressure"
+- **Notes:** 2026-12-24: created with the Sprint 09 plan.
+
+### B-010 Fold summary length rejections
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** CX-4c; AC-EX-6; D-071
+- **From idea:** K-040
+- **Depends on:** none
+- **Description:** The summarizer is asked for less than the cap, and a small overshoot is trimmed instead of rejected. `AC-EX-6` keeps counting first replies strictly.
+- **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-010 Fold summary length rejections"
+- **Notes:** 2026-12-24: created with the Sprint 09 plan.
+
+### B-011 Large-file write guidance
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** TL-2; D-058; D-080
+- **From idea:** K-042
+- **Depends on:** none
+- **Description:** The re-run's system prompt explains append mode, and the run metrics count its use and cut-off writes.
+- **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-011 Large-file write guidance"
+- **Notes:** 2026-12-24: created with the Sprint 09 plan.
+
+### B-012 Early-requirement regression review
+
+- **Type:** docs
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** AC-EX-3; D-071
+- **From idea:** D-071, focus item 4
+- **Depends on:** run folders from the user's machine
+- **Description:** The runs that lost early requirements are traced, and the causes are added to the results file.
+- **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-012 Early-requirement regression review"
+- **Notes:** 2026-12-24: created with the Sprint 09 plan.
+
+### B-013 Experiment threshold check
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** §6.10; AC-EX-2; AC-EX-5; D-071
+- **From idea:** the Sprint 7 retro action
+- **Depends on:** none
+- **Description:** A command that reports thresholds a plan cannot reach, and the re-run's design document.
+- **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-013 Experiment threshold check"
+- **Notes:** 2026-12-24: created with the Sprint 09 plan.
+
+### B-014 Retention needles in files
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 5
+- **Requirements:** §6.10; M7; AC-EX-4; D-071
+- **From idea:** the Sprint 7 retro action; K-047
+- **Depends on:** none
+- **Description:** Needles are planted in content that context management can remove, and scored only when the run read them.
+- **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-014 Retention needles in files"
+- **Notes:** 2026-12-24: created with the Sprint 09 plan.
+
+### B-015 Remediation smoke runs
+
+- **Type:** test
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** §6.10; D-071
+- **From idea:** D-071
+- **Depends on:** B-008 to B-011; the user's go-ahead and model server
+- **Description:** Four unscored live runs that check the fixes before the re-run is prepared.
+- **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-015 Remediation smoke runs"
+- **Notes:** 2026-12-24: created with the Sprint 09 plan.

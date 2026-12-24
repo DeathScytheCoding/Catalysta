@@ -61,7 +61,14 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-008 | Plan loss during compaction | Sprint 09, 5 points, waiting for the plan's approval |
+| B-009 | Repeated compaction under pressure | Sprint 09, 3 points, waiting for the plan's approval |
+| B-010 | Fold summary length rejections | Sprint 09, 3 points, waiting for the plan's approval |
+| B-011 | Large-file write guidance | Sprint 09, 2 points, waiting for the plan's approval |
+| B-012 | Early-requirement regression review | Sprint 09, 2 points, waiting for the plan's approval |
+| B-013 | Experiment threshold check | Sprint 09, 3 points, waiting for the plan's approval |
+| B-014 | Retention needles in files | Sprint 09, 5 points, waiting for the plan's approval |
+| B-015 | Remediation smoke runs | Sprint 09, 2 points, waiting for the plan's approval |
 
 ## In progress
 
@@ -87,7 +94,6 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | ID | Backlog item | Verification needed |
 | --- | --- | --- |
 | B-001 | Dev standards setup | Left for the PO: delete the ignored leftovers on your machine (`Projects/`, `envcheck/`, `tmp/rustup.txt`) and run `git config core.hooksPath .githooks` there |
-| B-003 | Formatter and linter setup | The Windows-only Rust tests run in the pull request's CI |
 | B-005 | README layout | Look at the rendered README on the sprint branch on GitHub, the architecture diagram included |
 | B-002 | Project documents | Confirm the renumbering of the 2026-12-21 decision from D-071 to D-074 |
 
@@ -97,6 +103,7 @@ Passed verification. Newest first.
 
 | ID | Backlog item | Sprint / evidence |
 | --- | --- | --- |
+| B-003 | Formatter and linter setup | Sprint 08; the Windows CI job passed on pull request 13 |
 | B-007 | Version tag names | Sprint 08 |
 | B-006 | Changelog | Sprint 08 |
 | B-004 | Code formatting | Sprint 08 |

@@ -5,9 +5,10 @@ backlog IDs it became. Processed ideas stay here as a record.
 
 ## New
 
-- Sprint 7 retro action: before freezing an experiment, check that every threshold is reachable and every probe can discriminate (for the EXP-1 re-run, D-071)
 - Update the dependencies that `cargo audit` and `npm audit` flag, `serde_json` first (K-044, K-045)
 
 ## Processed
 
 <!-- Example: - Users should be able to sign in → B-001, B-002 -->
+
+- Sprint 7 retro action: before freezing an experiment, check that every threshold is reachable and every probe can discriminate (for the EXP-1 re-run, D-071) → B-013, B-014
