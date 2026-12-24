@@ -61,8 +61,6 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-013 | Experiment threshold check | Sprint 09, 3 points |
-| B-014 | Retention needles in files | Sprint 09, 5 points |
 | B-015 | Remediation smoke runs | Sprint 09, 2 points |
 
 ## In progress
@@ -71,7 +69,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-012 | Early-requirement regression review | Sprint 09 |
+| B-014 | Retention needles in files | Sprint 09 |
 
 ## Blocked / needs decision
 
@@ -79,7 +77,7 @@ Cannot continue until the user answers or something outside the project changes.
 
 | ID | Backlog item | Blocker or decision |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-012 | Early-requirement regression review | Needs four EXP-1 run folders and `runner.log` from the user's machine (list in the sprint file, "Needed from you") |
 
 ## Verify
 
@@ -95,6 +93,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-009 | Repeated compaction under pressure | Compactions per 100 steps in the live smoke runs (B-015) |
 | B-010 | Fold summary length rejections | First-reply validity in the live smoke runs (B-015) |
 | B-011 | Large-file write guidance | Windows CI; use of append in the live smoke runs (B-015) |
+| B-013 | Experiment threshold check | Read the re-run's design |
 
 ## Done
 

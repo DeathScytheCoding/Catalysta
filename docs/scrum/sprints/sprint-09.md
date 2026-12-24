@@ -59,7 +59,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-010 | Fold summary length rejections | fix | 3 | `fix/fold-summary-length-rejections` | Tests for the size asked for, the 25% limit, the trimming order and a trimmed fold with no second request; both context soaks pass; Arm A's recorded requests renewed after the test ran on Linux with its Windows guard lifted, Arms B and D unchanged |
 | B-011 | Large-file write guidance | feat | 2 | `feat/large-file-write-guidance` | `exp-1-rerun/system.md` differs from EXP-1's in one line; a test counts one append and one cut-off write |
 | B-012 | Early-requirement regression review | docs | 2 | `docs/early-requirement-regression-review` | |
-| B-013 | Experiment threshold check | feat | 3 | `feat/experiment-threshold-check` | |
+| B-013 | Experiment threshold check | feat | 3 | `feat/experiment-threshold-check` | `catalysta-exp thresholds` on EXP-1's scores reports `AC-EX-2` (111 of 102) and `AC-EX-5` (108 of 102) on W2 and exits with an error; four tests; the design is in `exp-1-rerun-plan.md` |
 | B-014 | Retention needles in files | feat | 5 | `feat/retention-needles-in-files` | |
 | B-015 | Remediation smoke runs | test | 2 | `test/remediation-smoke-runs` | |
 
