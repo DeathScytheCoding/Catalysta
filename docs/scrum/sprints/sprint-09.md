@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Planned |
-| Branch | `sprint/09-exp-1-remediation`, to be cut from `main` when the plan is approved. The plan itself is on `claude/project-thread-7wlw8v`, cut from `main` at `b891f0d`, because the cloud session that wrote it may push only there |
+| Status | In progress |
+| Branch | `sprint/09-exp-1-remediation`, cut from `main` at `b891f0d` |
 | Planned | 2026-12-24 |
-| Approved | not yet |
+| Approved | 2026-12-24 (D-081), S09-Q1 to S09-Q10 as recommended |
 | Review passed | not yet |
 | Version | 0.7.0 → 0.8.0 |
 | Points | planned 25 (capacity 26: Sprints 6 to 8 completed 35, 24 and 20); completed: filled in at the review |
@@ -170,6 +170,7 @@ One row per working session. Keep entries short and factual.
 | Date | Done since last checkpoint | Next | Blockers / decisions needed | Goal confidence |
 | --- | --- | --- | --- | --- |
 | 2026-12-24 | Sprint planned | Waiting for approval | Plan approval, S09-Q1 to S09-Q10 | Not assessed |
+| 2026-12-24 | Plan approved (D-081) | B-008 | none | High |
 
 ## Review
 

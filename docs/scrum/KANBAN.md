@@ -61,14 +61,13 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-008 | Plan loss during compaction | Sprint 09, 5 points, waiting for the plan's approval |
-| B-009 | Repeated compaction under pressure | Sprint 09, 3 points, waiting for the plan's approval |
-| B-010 | Fold summary length rejections | Sprint 09, 3 points, waiting for the plan's approval |
-| B-011 | Large-file write guidance | Sprint 09, 2 points, waiting for the plan's approval |
-| B-012 | Early-requirement regression review | Sprint 09, 2 points, waiting for the plan's approval |
-| B-013 | Experiment threshold check | Sprint 09, 3 points, waiting for the plan's approval |
-| B-014 | Retention needles in files | Sprint 09, 5 points, waiting for the plan's approval |
-| B-015 | Remediation smoke runs | Sprint 09, 2 points, waiting for the plan's approval |
+| B-009 | Repeated compaction under pressure | Sprint 09, 3 points |
+| B-010 | Fold summary length rejections | Sprint 09, 3 points |
+| B-011 | Large-file write guidance | Sprint 09, 2 points |
+| B-012 | Early-requirement regression review | Sprint 09, 2 points |
+| B-013 | Experiment threshold check | Sprint 09, 3 points |
+| B-014 | Retention needles in files | Sprint 09, 5 points |
+| B-015 | Remediation smoke runs | Sprint 09, 2 points |
 
 ## In progress
 
@@ -76,7 +75,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-008 | Plan loss during compaction | Sprint 09, 5 points |
 
 ## Blocked / needs decision
 
