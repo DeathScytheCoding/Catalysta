@@ -87,9 +87,17 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | ID | Backlog item | Verification needed |
 | --- | --- | --- |
 | B-001 | Dev standards setup | Left for the PO: delete the ignored leftovers on your machine (`Projects/`, `envcheck/`, `tmp/rustup.txt`) and run `git config core.hooksPath .githooks` there |
-| B-003 | Formatter and linter setup | The Windows-only Rust tests run in the pull request's CI |
 | B-005 | README layout | Look at the rendered README on the sprint branch on GitHub, the architecture diagram included |
 | B-002 | Project documents | Confirm the renumbering of the 2026-12-21 decision from D-071 to D-074 |
+| B-008 | Plan loss during compaction | Windows CI; effect in the live smoke runs (B-015) |
+| B-009 | Repeated compaction under pressure | Compactions per 100 steps in the live smoke runs (B-015) |
+| B-010 | Fold summary length rejections | First-reply validity in the live smoke runs (B-015) |
+| B-011 | Large-file write guidance | Windows CI; use of append in the live smoke runs (B-015) |
+| B-012 | Early-requirement regression review | Read results §4.5 |
+| B-013 | Experiment threshold check | Read the re-run's design |
+| B-014 | Retention needles in files | Windows CI |
+| B-016 | Decisions lost from reasoning | Windows CI and the context soaks in CI; effect in the live smoke runs (B-015) |
+| B-015 | Remediation smoke runs | Live runs on the user's machine, after a go-ahead: `run-smoke.ps1 -Build`, then `-DryRun`, then without a switch (`experiments/exp-1-rerun/README.md`); then the comparison with EXP-1 |
 
 ## Done
 
@@ -97,6 +105,7 @@ Passed verification. Newest first.
 
 | ID | Backlog item | Sprint / evidence |
 | --- | --- | --- |
+| B-003 | Formatter and linter setup | Sprint 08; the Windows CI job passed on pull request 13 |
 | B-007 | Version tag names | Sprint 08 |
 | B-006 | Changelog | Sprint 08 |
 | B-004 | Code formatting | Sprint 08 |

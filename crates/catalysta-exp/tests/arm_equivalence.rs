@@ -1,5 +1,5 @@
 //! Arms A, B, and D send the requests they sent on the frozen runner's commit
-//! (S7-06, D-064(8), R-045), except where D-065 changed compaction and D-080 `write_file` (below).
+//! (S7-06, D-064(8), R-045), except where D-065 and D-081 changed compaction and D-080 `write_file` (below).
 //!
 //! Folding was built into the pipeline the other arms share, so before the
 //! scored runner is rebuilt for Arm C this test shows that A, B, and D are
@@ -36,6 +36,14 @@
 //! re-recorded from the D-080 tree; against full recordings of the tree before
 //! it, every message is identical and the options differ only in
 //! `write_file`'s tool definition.
+//!
+//! **Since D-081** compaction asks for 75% of its cap and carries a
+//! work-in-progress section. Arm A's golden was re-recorded: requests 0 to 12
+//! are unchanged; request 13, its compaction, differs in the size it states,
+//! and later ones in the summary's added section. B and D are unchanged.
+//!
+//! **Since D-082** its prompt also asks for what the reasoning decided, which
+//! changes request 13 only; the scripted session has no reasoning.
 #![cfg(windows)]
 
 use std::path::PathBuf;
@@ -323,7 +331,7 @@ fn golden(arm_id: &str) -> PathBuf {
 }
 
 #[test]
-fn arms_a_b_and_d_send_what_the_frozen_runner_sent_except_d065_and_d080() {
+fn arms_a_b_and_d_send_what_the_frozen_runner_sent_except_recorded_changes() {
     for arm_id in ["A", "B", "D"] {
         if let Ok(dir) = std::env::var("ARM_EQUIVALENCE_FROM_FULL") {
             let path = PathBuf::from(dir).join(format!("arm-equivalence-{arm_id}.json"));

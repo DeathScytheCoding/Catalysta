@@ -96,6 +96,13 @@ Problems that come up again, and the way around them.
 - **The two tests in `tests/context_soak.rs`** wait for each other behind a lock and take about 17 minutes on Linux. Run each by name in its own
   process to run them side by side (about 9 minutes).
 
+- **`cfg(windows)` tests that also run on Linux (Sprint 9):** `arm_equivalence.rs`, `catalysta-exp`'s `tests/probe.rs` and `agent_soak.rs`
+  pass on Linux when the `#![cfg(windows)]` line is lifted for a local run (put it back before committing), and Arm A's recorded requests can be
+  renewed there: the old ones matched on Linux first. `dry_run.rs` needs PowerShell for its suites.
+- **A pipeline test whose scripted provider reports usage** teaches the calibration a wrong token factor, so estimates drift during a long scripted
+  session. Leave `usage_reported` false unless calibration is what is tested.
+- **`cargo audit` older than 0.22** stops at advisories scored with CVSS 4.0. Use 0.22 or later.
+
 ## Dead ends (don't retry)
 
 Approaches that were tried and failed, with the reason, so they are not tried again.

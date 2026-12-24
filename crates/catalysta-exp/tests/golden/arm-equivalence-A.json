@@ -1,5 +1,5 @@
 {
-  "recordedOn": "D-080 tree; differs from the previous golden only in write_file's tool definition (append mode)",
+  "recordedOn": "D-082 tree; from request 13 on it differs from the D-080 golden in compaction: its prompt, and the work-in-progress section",
   "requests": [
     "30de5e97093f9abb",
     "b7944b1076d81a53",
@@ -14,16 +14,16 @@
     "9295a9c2fd654168",
     "901a32b2575ec7a5",
     "87cb49aa1ca83306",
-    "f32ab7e00cd647ac",
-    "9fb17e79c9bfdb84",
-    "22afe813b392c6ca",
-    "6f28f46c178b5739",
-    "53cf9a771a8312c7",
-    "03e54fe41042b9f7",
-    "33ff4b810c044342",
-    "ed9560da9ec27341",
-    "b337fda207f873ce",
-    "34cde4ac000d6465",
-    "e6207cc0ecc9bf7f"
+    "cb829f2e3e1da141",
+    "1b400243010f3f7d",
+    "7504d49cb8bbc8cb",
+    "cdfd8d38c6afe3b2",
+    "03c720bf68d0a388",
+    "d0976086c3f93374",
+    "c7a29169b767f711",
+    "152466ed32092306",
+    "f76b0b77ed4fe77d",
+    "465c43e901abd092",
+    "5d2651487ab7f280"
   ]
 }

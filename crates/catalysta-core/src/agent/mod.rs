@@ -202,6 +202,9 @@ pub struct RunReport {
     pub compactions: u32,
     pub compaction_fallbacks: u32,
     pub compaction_first_pass_valid: u32,
+    /// Compactions whose summary was slightly over its cap and trimmed; not
+    /// counted as valid on the first reply (K-040).
+    pub compactions_trimmed: u32,
     /// Folds committed (EXP-1 M6), fold attempts in all, those that used the
     /// deterministic digest, and those whose every chunk passed validation
     /// on the first reply (AC-EX-6).
@@ -209,11 +212,18 @@ pub struct RunReport {
     pub fold_attempts: u32,
     pub fold_fallbacks: u32,
     pub fold_first_pass_valid: u32,
+    /// Fold summaries slightly over their cap and trimmed; those folds are
+    /// not counted as valid on the first reply (K-040).
+    pub fold_summaries_trimmed: u32,
     /// Original and summary tokens of committed folds (M6's compression).
     pub fold_original_tokens: u64,
     pub fold_summary_tokens: u64,
     /// `read_file` calls on a path whose earlier read was truncated (M8).
     pub rereads_of_elided: u32,
+    /// Successful `write_file` calls in append mode, and `write_file` calls
+    /// cut off at the output limit (K-042).
+    pub append_writes: u32,
+    pub cut_off_writes: u32,
     /// Whether the run ended because the server rejected a request as longer
     /// than its context window (`ProviderError::ContextOverflow`, EXP-1 M2).
     pub server_overflow: bool,
@@ -265,13 +275,17 @@ pub fn run_loop(
         compactions: 0,
         compaction_fallbacks: 0,
         compaction_first_pass_valid: 0,
+        compactions_trimmed: 0,
         folds: 0,
         fold_attempts: 0,
         fold_fallbacks: 0,
         fold_first_pass_valid: 0,
+        fold_summaries_trimmed: 0,
         fold_original_tokens: 0,
         fold_summary_tokens: 0,
         rereads_of_elided: 0,
+        append_writes: 0,
+        cut_off_writes: 0,
     };
     let finish = |mut report: RunReport, stop: StopReason| {
         report.stop = stop;
@@ -444,6 +458,7 @@ pub fn run_loop(
             report.compactions += 1;
             report.compaction_fallbacks += u32::from(c.fallback);
             report.compaction_first_pass_valid += u32::from(c.first_pass_valid);
+            report.compactions_trimmed += u32::from(c.trimmed);
             report.summarizer_overflows += u32::from(c.summarizer_overflow);
             // Summarizer tokens count toward the run's total (M3).
             report.prompt_tokens += c.prompt_tokens;
@@ -453,6 +468,7 @@ pub fn run_loop(
             report.fold_attempts += 1;
             report.fold_fallbacks += u32::from(f.fallback);
             report.fold_first_pass_valid += u32::from(f.first_pass_valid);
+            report.fold_summaries_trimmed += f.trimmed;
             report.summarizer_overflows += u32::from(f.summarizer_overflow);
             if f.committed {
                 report.folds += 1;
@@ -580,10 +596,15 @@ pub fn run_loop(
             // instead of guessing (K-036).
             let result =
                 if response.cut_off && result.error_kind == Some(ErrorKind::InvalidArguments) {
+                    report.cut_off_writes += u32::from(name == "write_file");
                     ToolResult::error(ErrorKind::InvalidArguments, cut_off_message(deps))
                 } else {
                     result
                 };
+            let appends = call.arguments.get("mode").and_then(|v| v.as_str()) == Some("append");
+            if name == "write_file" && appends && result.error_kind.is_none() {
+                report.append_writes += 1;
+            }
             if context_tool && name == context_tools::RECALL && result.error_kind.is_none() {
                 report.recalls += 1;
                 holds.push((call.id.clone(), step + hold_steps));
@@ -948,7 +969,7 @@ mod tests {
             blobs: &ledger,
             executions: &ledger,
             registry: &registry,
-            policy: &ReadOnlyPolicy,
+            policy: &AllowAll,
             workspace: &workspace,
         };
         let config = RunConfig {
@@ -1059,24 +1080,27 @@ mod tests {
         r
     }
 
-    /// Run a two-step loop whose first reply is a read call with raw,
-    /// unparseable arguments, cut off or not; return the call's result text.
-    fn malformed_call_result(cut_off: bool) -> String {
+    #[derive(Debug)]
+    struct AllowAll;
+    impl ToolPolicy for AllowAll {
+        fn decide(&self, _spec: &ToolSpec, _call: &ToolCall) -> Decision {
+            Decision::Allow
+        }
+    }
+
+    /// Run a loop that sends `replies` in turn and then finishes; return the
+    /// first call's result text and the run's report.
+    fn run_calls(replies: Vec<crate::conversation::NormalizedResponse>) -> (String, RunReport) {
         use crate::context::LedgerStore;
         let provider = Reactive(Box::new(move |messages| {
             let steps = messages
                 .iter()
                 .filter(|m| m.role == crate::conversation::models::Role::Assistant)
                 .count();
-            if steps == 0 {
-                let mut r = call_reply(
-                    "read_file",
-                    serde_json::Value::String(r#"{"path": "a.txt", "start_li"#.into()),
-                );
-                r.cut_off = cut_off;
-                return r;
-            }
-            crate::conversation::NormalizedResponse::text("done")
+            replies
+                .get(steps)
+                .cloned()
+                .unwrap_or_else(|| crate::conversation::NormalizedResponse::text("done"))
         }));
         let dir = std::env::temp_dir().join(crate::context::new_id("agent-cutoff"));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1101,7 +1125,7 @@ mod tests {
             blobs: &ledger,
             executions: &ledger,
             registry: &registry,
-            policy: &ReadOnlyPolicy,
+            policy: &AllowAll,
             workspace: &workspace,
         };
         let config = RunConfig {
@@ -1120,14 +1144,41 @@ mod tests {
         let report = run_loop(&deps, &config, &CancellationHandle::new(), &mut |_| {});
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(report.stop, StopReason::Completed, "{:?}", report.stop);
-        assert_eq!(report.malformed_tool_calls, 1, "still counted as malformed");
-        ledger
+        let result = ledger
             .items(&conversation.id)
             .unwrap()
             .into_iter()
             .find(|i| i.kind == ItemKind::ToolResult)
             .expect("the call was answered")
-            .content
+            .content;
+        (result, report)
+    }
+
+    /// The result text of a read call with unparseable arguments, cut off or
+    /// not.
+    fn malformed_call_result(cut_off: bool) -> String {
+        let raw = serde_json::Value::String(r#"{"path": "a.txt", "start_li"#.into());
+        let mut reply = call_reply("read_file", raw);
+        reply.cut_off = cut_off;
+        let (result, report) = run_calls(vec![reply]);
+        assert_eq!(report.malformed_tool_calls, 1, "still counted as malformed");
+        assert_eq!(report.cut_off_writes, 0, "not a write");
+        result
+    }
+
+    #[test]
+    fn appends_and_cut_off_writes_are_counted() {
+        let write = |mode: &str| {
+            let arguments = json!({"path": "big.py", "content": "x = 1\n", "mode": mode});
+            call_reply("write_file", arguments)
+        };
+        let raw = serde_json::Value::String(r#"{"path": "big.py", "content": "x ="#.into());
+        let mut cut = call_reply("write_file", raw);
+        cut.cut_off = true;
+        // The second append names no version, so it is refused.
+        let replies = vec![cut, write("append"), write("append"), write("replace")];
+        let (_, report) = run_calls(replies);
+        assert_eq!((report.append_writes, report.cut_off_writes), (1, 1));
     }
 
     #[test]

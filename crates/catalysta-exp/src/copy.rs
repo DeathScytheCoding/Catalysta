@@ -151,6 +151,27 @@ fn init_snapshot(dir: &Path, message: &str) -> Result<String> {
     run(head, "read the snapshot commit")
 }
 
+/// Copy every file under `from` to the same place under `to`; returns how
+/// many there were.
+fn copy_files(from: &Path, to: &Path) -> Result<usize> {
+    let mut files = 0;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            files += copy_files(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), &target)?;
+            files += 1;
+        } else {
+            bail!("{} is neither a file nor a folder", entry.path().display());
+        }
+    }
+    Ok(files)
+}
+
 /// The full commit id of `commit` in `repo`.
 pub fn resolve_commit(repo: &Path, commit: &str) -> Result<String> {
     let mut command = git(repo);
@@ -207,6 +228,22 @@ impl WorkingCopies {
     pub fn create_empty(&self, name: &str) -> Result<DisposableCopy> {
         let mut copy = self.fresh(name)?;
         copy.snapshot = Some(init_snapshot(copy.path(), "empty repository")?);
+        Ok(copy)
+    }
+
+    /// A repository that starts with the files of `folder` (W2 with notes).
+    ///
+    /// # Errors
+    /// When `folder` holds no files, or anything but files and folders (a
+    /// link could lead out of the copy).
+    pub fn create_from(&self, name: &str, folder: &Path) -> Result<DisposableCopy> {
+        let mut copy = self.fresh(name)?;
+        let files = copy_files(folder, copy.path())
+            .with_context(|| format!("copying the starting folder {}", folder.display()))?;
+        if files == 0 {
+            bail!("the starting folder {} holds no files", folder.display());
+        }
+        copy.snapshot = Some(init_snapshot(copy.path(), "starting files")?);
         Ok(copy)
     }
 
@@ -449,5 +486,27 @@ pub(crate) mod tests {
             std::fs::read_to_string(copy.marker()).unwrap(),
             copy.token()
         );
+    }
+
+    #[test]
+    fn a_starting_folder_must_hold_files_and_no_links() {
+        let root = temp("start");
+        let folder = root.join("start");
+        std::fs::create_dir_all(folder.join("docs")).unwrap();
+        let copies = WorkingCopies::new(root.join("copies")).unwrap();
+        assert!(copies.create_from("empty", &folder).is_err());
+        std::fs::write(folder.join("docs/notes.md"), "notes").unwrap();
+        let copy = copies.create_from("app", &folder).unwrap();
+        let copied = std::fs::read_to_string(copy.path().join("docs/notes.md")).unwrap();
+        assert_eq!(copied, "notes");
+        assert!(
+            copy.snapshot_commit().is_some(),
+            "committed, so git shows changes"
+        );
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/hostname", folder.join("link")).unwrap();
+            assert!(copies.create_from("linked", &folder).is_err());
+        }
     }
 }

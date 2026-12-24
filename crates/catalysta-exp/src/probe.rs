@@ -22,6 +22,9 @@
 //! * **Fit:** if a checkpoint plus the probe message would not pass the
 //!   guard (the run's own calibration and the arm's budget), the latest
 //!   earlier step that fits is used, and recorded.
+//! * **Seen (B-014):** a needle planted in a file or a command's output is
+//!   scored only if the run had read it by the checkpoint, and each
+//!   checkpoint records whether the answer still stood in the context.
 //! * **Scoring:** the reply's numbered line for each question (the whole
 //!   reply if it has no numbered lines) must contain the needle's answer:
 //!   case-insensitive, whole-word for an answer of letters and digits,
@@ -35,6 +38,7 @@ use catalysta_core::context::pipeline::{
     calibration_key, preflight, profile_budget, thinking_budget, thinking_plan,
 };
 use catalysta_core::context::{estimate, view, ContextOperation, ItemKind, LedgerItem};
+use catalysta_core::conversation::models::ToolCall;
 use catalysta_core::conversation::Message;
 use catalysta_core::provider::traits::{ChatOptions, Provider};
 use catalysta_core::settings::ProviderProfile;
@@ -48,6 +52,67 @@ pub struct Needle {
     pub fact: String,
     pub probe: String,
     pub answer: String,
+    /// Where the fact stands, when it is not in the opening prompt (B-014).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<NeedleSource>,
+}
+
+/// What a run has to read to see a needle. The answer must stand on one line
+/// of it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum NeedleSource {
+    /// A file, by its path in the repository.
+    File(String),
+    /// The output of a command that contains this text.
+    Command(String),
+}
+
+/// `path` as it is compared: forward slashes, lower case.
+fn plain_path(path: &str) -> String {
+    path.replace('\\', "/").to_lowercase()
+}
+
+/// Whether the run had read `needle`'s source by the end of `items`: a tool
+/// result from it holds the answer on one line. A needle without a source is
+/// in the prompt, so always seen.
+fn was_seen(needle: &Needle, items: &[LedgerItem]) -> bool {
+    let Some(source) = &needle.source else {
+        return true;
+    };
+    let calls: Vec<ToolCall> = items
+        .iter()
+        .filter(|i| i.kind == ItemKind::ToolCall)
+        .flat_map(|i| serde_json::from_str::<Vec<ToolCall>>(&i.content).unwrap_or_default())
+        .collect();
+    items
+        .iter()
+        .filter(|i| i.kind == ItemKind::ToolResult)
+        .any(|result| {
+            let call = result
+                .refs
+                .first()
+                .and_then(|id| calls.iter().find(|c| c.id == *id));
+            let from_source = call.is_some_and(|call| match source {
+                // Read directly, printed by a command, or found by a search.
+                NeedleSource::File(path) => {
+                    let path = plain_path(path);
+                    let arguments = call.arguments.to_string().replace("\\\\", "/");
+                    plain_path(&arguments).contains(&path)
+                        || plain_path(&result.content).contains(&path)
+                }
+                NeedleSource::Command(text) => call.arguments["command"]
+                    .as_str()
+                    .is_some_and(|command| command.contains(text.as_str())),
+            });
+            from_source && holds_answer(&result.content, needle)
+        })
+}
+
+/// Whether a line of `text` holds `needle`'s answer.
+fn holds_answer(text: &str, needle: &Needle) -> bool {
+    text.lines()
+        .any(|line| contains_answer(line, &needle.answer))
 }
 
 /// A subject's needles: `needles.json` beside its suite folder.
@@ -284,17 +349,39 @@ pub struct Checkpoint {
     pub reply: String,
     /// One per needle, in `needles` order.
     pub correct: Vec<bool>,
+    /// Whether the run had read each needle's source by then; a needle it had
+    /// not is not scored. Empty in records from before B-014: all seen.
+    #[serde(default)]
+    pub seen: Vec<bool>,
+    /// Whether each needle's answer stood in the context the probe was sent
+    /// with: where it did for every arm, the probes cannot tell them apart.
+    #[serde(default)]
+    pub in_context: Vec<bool>,
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
 }
 
 impl Checkpoint {
-    /// Correct answers among needles of `kind` (`None`: every kind).
+    /// How many needles the run had not read by this checkpoint.
+    pub fn unseen(&self) -> u32 {
+        self.seen.iter().filter(|seen| !**seen).count() as u32
+    }
+
+    /// How many seen needles were no longer in the context (0 in records from
+    /// before B-014, which do not say).
+    pub fn lost(&self) -> u32 {
+        let pairs = self.seen.iter().zip(&self.in_context);
+        pairs.filter(|(seen, shown)| **seen && !**shown).count() as u32
+    }
+
+    /// Correct answers among the needles of `kind` (`None`: every kind) that
+    /// the run had seen, and how many those are.
     pub fn tally(&self, needles: &[Needle], kind: Option<&str>) -> (u32, u32) {
         let mut right = 0;
         let mut total = 0;
-        for (n, ok) in needles.iter().zip(&self.correct) {
-            if kind.map_or(true, |k| n.kind == k) {
+        for (i, (n, ok)) in needles.iter().zip(&self.correct).enumerate() {
+            let seen = self.seen.get(i).copied().unwrap_or(true);
+            if seen && kind.map_or(true, |k| n.kind == k) {
                 total += 1;
                 right += u32::from(*ok);
             }
@@ -362,6 +449,10 @@ pub fn probe_checkpoint(
         }
         let view = view::compute(&kept, &ops);
         let mut messages = view::to_messages(&view::sent_items(&view));
+        let in_context = needles
+            .iter()
+            .map(|n| messages.iter().any(|m| holds_answer(&m.content, n)))
+            .collect();
         messages.push(Message::user(question.clone()));
         let thinking = thinking_plan(deps.profile);
         let options = ChatOptions {
@@ -384,6 +475,8 @@ pub fn probe_checkpoint(
             used_step: step,
             skipped: false,
             correct: score(&text, needles),
+            seen: needles.iter().map(|n| was_seen(n, &kept)).collect(),
+            in_context,
             reply: text,
             prompt_tokens: u64::from(reply.usage.prompt_tokens),
             completion_tokens: u64::from(reply.usage.completion_tokens),
@@ -396,6 +489,8 @@ pub fn probe_checkpoint(
         skipped: true,
         reply: String::new(),
         correct: vec![false; needles.len()],
+        seen: needles.iter().map(|n| was_seen(n, items)).collect(),
+        in_context: vec![false; needles.len()],
         prompt_tokens: 0,
         completion_tokens: 0,
     })
@@ -581,7 +676,74 @@ mod tests {
             fact: String::new(),
             probe: format!("question {id}?"),
             answer: answer.into(),
+            source: None,
         }
+    }
+
+    fn result_of(tool: &str, arguments: serde_json::Value, text: &str) -> Vec<LedgerItem> {
+        use catalysta_core::context::{LedgerStore, MemoryLedgerStore, NewItem};
+        let ledger = MemoryLedgerStore::default();
+        let conversation = ledger.create_conversation("seen").unwrap().id;
+        let calls = vec![ToolCall {
+            id: "c1".into(),
+            function_name: tool.into(),
+            arguments,
+        }];
+        let calls = serde_json::to_string(&calls).unwrap();
+        let mut result = NewItem::new(&conversation, "r1", 1, ItemKind::ToolResult, text);
+        result.refs = vec!["c1".into(), tool.into()];
+        ledger
+            .append_item(NewItem::new(
+                &conversation,
+                "r1",
+                1,
+                ItemKind::ToolCall,
+                calls,
+            ))
+            .unwrap();
+        ledger.append_item(result).unwrap();
+        ledger.items(&conversation).unwrap()
+    }
+
+    #[test]
+    fn a_needle_is_seen_only_through_its_source() {
+        use serde_json::json;
+        let from = |source| Needle {
+            source: Some(source),
+            ..needle("n", "incidental", "Bluefinch")
+        };
+        let file = from(NeedleSource::File("docs/notes.md".into()));
+        let command = from(NeedleSource::Command("report --all".into()));
+        let text = "Codename: Bluefinch\n";
+        let read = |path: &str, text| result_of("read_file", json!({ "path": path }), text);
+        let ran = |command: &str| result_of("run_command", json!({ "command": command }), text);
+
+        assert!(was_seen(&file, &read("docs/notes.md", text)));
+        assert!(was_seen(&file, &read("docs\\Notes.md", text)));
+        assert!(was_seen(&file, &ran("Get-Content docs\\notes.md")));
+        assert!(!was_seen(&file, &read("docs/notes.md", "another part\n")));
+        assert!(!was_seen(&file, &read("README.md", text)));
+
+        assert!(was_seen(&command, &ran("python app.py report --all")));
+        assert!(!was_seen(&command, &ran("python app.py report")));
+        // A needle in the prompt has no source and is always seen.
+        assert!(was_seen(&needle("n", "incidental", "Bluefinch"), &[]));
+    }
+
+    #[test]
+    fn records_from_before_sources_are_tallied_as_before() {
+        let old = serde_json::json!({
+            "name": "end", "wantedStep": null, "usedStep": null, "skipped": false,
+            "reply": "1. Bluefinch", "correct": [true, false],
+            "promptTokens": 1, "completionTokens": 1
+        });
+        let checkpoint: Checkpoint = serde_json::from_value(old).unwrap();
+        let needles = [
+            needle("a", "decision", "Bluefinch"),
+            needle("b", "decision", "Dana"),
+        ];
+        assert_eq!(checkpoint.tally(&needles, None), (1, 2));
+        assert_eq!((checkpoint.unseen(), checkpoint.lost()), (0, 0));
     }
 
     #[test]

@@ -8,6 +8,7 @@
 //! * [`run`]: one run through the core's agent loop, recorded as JSON.
 //! * [`score`]: the hidden acceptance suite on the final copy.
 //! * [`metrics`]: M1–M13 per run, and the summary with Wilson intervals.
+//! * [`thresholds`]: whether a plan can reach its thresholds, from a pilot.
 //! * [`measure`]: a repository's size by the app's token estimator.
 //! * [`mock`]: the mock endpoint for dry runs.
 //! * [`night`]: whole blocks per night, resuming in the same output folder.
@@ -30,3 +31,4 @@ pub mod progress;
 pub mod run;
 pub mod schedule;
 pub mod score;
+pub mod thresholds;

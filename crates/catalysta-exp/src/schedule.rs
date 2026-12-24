@@ -64,6 +64,7 @@ mod tests {
             repo: None,
             commit: None,
             exclude: vec![],
+            start: None,
             task_file: PathBuf::from("t.md"),
             suite: None,
             dry_run_script: None,

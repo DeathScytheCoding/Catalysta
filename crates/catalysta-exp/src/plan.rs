@@ -94,6 +94,10 @@ pub struct Subject {
     /// Paths left out of the working copy (`experiments` is always left out).
     #[serde(default)]
     pub exclude: Vec<String>,
+    /// W2: a folder whose files the app's repository starts with, instead of
+    /// starting empty: notes that hold needles (B-014).
+    #[serde(default)]
+    pub start: Option<PathBuf>,
     /// The prompt the agent gets.
     pub task_file: PathBuf,
     #[serde(default)]
@@ -286,6 +290,13 @@ impl Plan {
         }
         if self.subjects.iter().any(|s| s.repeats == Some(0)) {
             bail!("a subject's repeats must be at least 1");
+        }
+        if let Some(subject) = self
+            .subjects
+            .iter()
+            .find(|s| s.workload == Workload::W1 && s.start.is_some())
+        {
+            bail!("{}: only an app (w2) has a starting folder", subject.id);
         }
         if self.arms.is_empty() {
             bail!("the plan names no arms");

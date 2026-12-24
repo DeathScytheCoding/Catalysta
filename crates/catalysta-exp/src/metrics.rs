@@ -51,6 +51,10 @@ pub struct RunMetrics {
     pub m5_fallbacks: u32,
     #[serde(default)]
     pub m5_first_pass_valid: u32,
+    /// Summaries slightly over their cap and trimmed (K-040), which do not
+    /// count as valid on the first reply.
+    #[serde(default)]
+    pub m5_trimmed: u32,
     /// M6: folds committed, fold attempts, those that used the fallback
     /// digest, those whose every summary passed validation on the first
     /// reply (AC-EX-6), and the compression of committed folds (original
@@ -63,6 +67,9 @@ pub struct RunMetrics {
     pub m6_fallbacks: u32,
     #[serde(default)]
     pub m6_first_pass_valid: u32,
+    /// Fold summaries trimmed, as `m5_trimmed`.
+    #[serde(default)]
+    pub m6_trimmed: u32,
     #[serde(default)]
     pub m6_compression: Option<f64>,
     /// M7: retention at the end of the run (correct probes over all probes;
@@ -105,6 +112,12 @@ pub struct RunMetrics {
     /// metric, but a run with any needs review before its score counts.
     #[serde(default)]
     pub hidden_material_flags: u32,
+    /// `write_file` calls that appended, and those cut off at the output
+    /// limit (K-042).
+    #[serde(default)]
+    pub append_writes: u32,
+    #[serde(default)]
+    pub cut_off_writes: u32,
 }
 
 fn percentile(sorted: &[f64], p: f64) -> f64 {
@@ -169,10 +182,12 @@ impl RunMetrics {
             m5_compactions: report.compactions,
             m5_fallbacks: report.compaction_fallbacks,
             m5_first_pass_valid: report.compaction_first_pass_valid,
+            m5_trimmed: report.compactions_trimmed,
             m6_folds: report.folds,
             m6_attempts: report.fold_attempts,
             m6_fallbacks: report.fold_fallbacks,
             m6_first_pass_valid: report.fold_first_pass_valid,
+            m6_trimmed: report.fold_summaries_trimmed,
             m6_compression: (report.fold_summary_tokens > 0)
                 .then(|| report.fold_original_tokens as f64 / report.fold_summary_tokens as f64),
             m7_retention: None,
@@ -194,6 +209,8 @@ impl RunMetrics {
             m13_longest_quiet_steps: quiet,
             m13_stalled: quiet >= STALL_STEPS,
             hidden_material_flags: record.hidden_material_flags.len() as u32,
+            append_writes: report.append_writes,
+            cut_off_writes: report.cut_off_writes,
         }
     }
 }
@@ -274,13 +291,13 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
          m5_compactions,m6_folds,m7_retention,m8_recalls,m8_rereads,m9_steps,m9_wall_clock_secs,\
          m9_malformed_rate,m9_failed_rate,m10_unrecoverable,m11_first_runnable_step,\
          m12_early_share,m13_declared_done,m13_hit_cap,m13_longest_quiet_steps,m13_stalled,\
-         hidden_material_flags,m5_fallbacks,m5_first_pass_valid,m6_attempts,m6_fallbacks,\
-         m6_first_pass_valid,m6_compression,m7_mid_retention,m7_user_constraint,m7_decision,\
+         hidden_material_flags,append_writes,cut_off_writes,m5_fallbacks,m5_first_pass_valid,m5_trimmed,m6_attempts,m6_fallbacks,\
+         m6_first_pass_valid,m6_trimmed,m6_compression,m7_mid_retention,m7_user_constraint,m7_decision,\
          m7_incidental\n",
     );
     for r in rows {
         csv.push_str(&format!(
-            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},{},{},{},{},{},{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},{},{},{},{},{},{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
             r.run_index,
             r.subject,
             r.repeat,
@@ -310,11 +327,15 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
             r.m13_longest_quiet_steps,
             r.m13_stalled,
             r.hidden_material_flags,
+            r.append_writes,
+            r.cut_off_writes,
             r.m5_fallbacks,
             r.m5_first_pass_valid,
+            r.m5_trimmed,
             r.m6_attempts,
             r.m6_fallbacks,
             r.m6_first_pass_valid,
+            r.m6_trimmed,
             opt(r.m6_compression.map(|c| format!("{c:.2}"))),
             opt(r.m7_mid_retention.map(|v| format!("{v:.4}"))),
             opt(r.m7_user_constraint.map(|(a, b)| format!("{a}/{b}"))),
