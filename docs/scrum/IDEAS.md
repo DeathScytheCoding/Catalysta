@@ -7,6 +7,7 @@ backlog IDs it became. Processed ideas stay here as a record.
 
 - Update the dependencies that `cargo audit` and `npm audit` flag, `serde_json` first (K-044, K-045)
 - Run the experiment tests that need no Windows (`arm_equivalence.rs`, `probe.rs`, `agent_soak.rs`) on Linux too, by lifting their `cfg(windows)`
+- Add a web search feature (after the MVP, no date set) that prevents search smuggling, where the model guesses an answer and then searches for pages that agree; it should research the question and keep the answer open until there is enough information for a reasonable estimate. Start from [the research note](../research/2026-12-24-search-smuggling.md)
 
 ## Processed
 
