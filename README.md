@@ -93,7 +93,7 @@ Intentionally postponed. The designs are kept in the project documents and can b
 
 - Windows 10 or 11 with WebView2 (Windows-first; other platforms are not supported yet)
 - Rust `1.100.1` with the MSVC toolchain (pinned in `rust-toolchain.toml`) and the Visual Studio C++ build tools
-- Node.js 20 or newer
+- Node.js 20.19 or newer
 - An OpenAI-compatible model endpoint, local or remote
 
 ## Installation
