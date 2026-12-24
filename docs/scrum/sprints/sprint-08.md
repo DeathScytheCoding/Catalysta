@@ -37,8 +37,8 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | --- | --- | --- | --- | --- | --- |
 | B-001 | Dev standards setup | chore | 3 | `chore/dev-standards-setup` | FIXED sections compared with the template by script: 10 of 10 identical; no `{{` left; the hook rejected `bad message` and a `Co-Authored-By` line and accepted `chore: project setup` with a bullet body. `Projects/` and `tmp/rustup.txt` were never tracked, so they remain on the PO's machine |
 | B-002 | Project documents | docs | 8 | `docs/project-documents` | Script checks: 97 items, each once in the backlog and once on the board; every old backlog text, estimate and priority found in `BACKLOG.md`; no `D-`, `PD-`, `OD-` or `K-` ID lost or repeated; every relative link resolves (`README.md` with B-005). Code changes are comments only. The two-commit history (moves, then conversion) was on the task branch |
-| B-003 | Formatter and linter setup | build | 3 | `build/formatter-and-linter-setup` | |
-| B-004 | Code formatting | style | 1 | `style/code-formatting` | |
+| B-003 | Formatter and linter setup | build | 3 | `build/formatter-and-linter-setup` | `rustfmt.toml`, `rust-toolchain.toml`, the workspace lints and the `SAFETY` comments already matched the Rust note; the workspace version was the missing part. On Linux: fmt, clippy, `npm run lint`, `npm run typecheck` and `npm run format:check` clean; 443 Rust tests (both context soaks included) and 55 frontend tests pass |
+| B-004 | Code formatting | style | 1 | `style/code-formatting` | 2026-12-24: `cargo fmt --all` and `npm run format` changed no file, so there is no `style: code formatting` commit; the test results are B-003's |
 | B-005 | README layout | docs | 2 | `docs/readme-layout` | |
 | B-006 | Changelog | docs | 2 | `docs/changelog` | |
 | B-007 | Version tag names | chore | 1 | none (tags only; the documents change with B-001, B-002 and B-006) | 2026-12-24: the PO pushed the new tags and deleted the old ones; `git ls-remote --tags origin` lists `0.1.0` to `0.7.0`, each on the listed commit, and no `v` tag |
@@ -95,16 +95,16 @@ No test setup item: the workspace already has 461 Rust tests and 55 frontend tes
 
 ### B-003 Formatter and linter setup
 
-- [ ] `rustfmt.toml` and `rust-toolchain.toml` checked against the Rust note (both already match: stable options, `1.100.1` pinned)
-- [ ] Workspace `Cargo.toml`: `[workspace.package] version`, `[workspace.lints.rust] unsafe_code = "warn"`, `[workspace.lints.clippy] all = "warn"`; every member uses `version.workspace = true`, `edition.workspace = true` and `[lints] workspace = true`
-- [ ] `unsafe_code` allowed on `tools/command.rs` only, with a comment, and a `// SAFETY:` comment on each `unsafe` block (S08-Q6)
-- [ ] Frontend keeps Prettier (project exception) and its existing ESLint config; nothing removed
-- [ ] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `npm run lint`, `npm run format:check` and both test suites pass
+- [x] `rustfmt.toml` and `rust-toolchain.toml` checked against the Rust note (both already match: stable options, `1.100.1` pinned)
+- [x] Workspace `Cargo.toml`: `[workspace.package] version`, `[workspace.lints.rust] unsafe_code = "warn"`, `[workspace.lints.clippy] all = "warn"`; every member uses `version.workspace = true`, `edition.workspace = true` and `[lints] workspace = true`
+- [x] `unsafe_code` allowed on `tools/command.rs` only, with a comment, and a `// SAFETY:` comment on each `unsafe` block (S08-Q6)
+- [x] Frontend keeps Prettier (project exception) and its existing ESLint config; nothing removed
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `npm run lint`, `npm run format:check` and both test suites pass
 
 ### B-004 Code formatting
 
-- [ ] `cargo fmt --all` and `npm run format` run over the whole codebase; the commit holds formatting changes only (or none, which is recorded)
-- [ ] Full test suites pass after it
+- [x] `cargo fmt --all` and `npm run format` run over the whole codebase; the commit holds formatting changes only (or none, which is recorded)
+- [x] Full test suites pass after it
 
 ### B-005 README layout
 
