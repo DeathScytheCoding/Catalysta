@@ -8,6 +8,11 @@ EXP-1's own frozen files stay in [`../exp-1/`](../exp-1/) and are not changed.
 | `system.md` | The system prompt, the same for every arm. It differs from EXP-1's in one line, which names `write_file`'s append mode (K-042) |
 | `exp-1-scores.json` | EXP-1's 60 scores, from the results file, as input for `catalysta-exp thresholds` |
 | `smoke.json`, `run-smoke.ps1` | The four unscored smoke runs that check the Sprint 09 fixes live (B-015): Arms A and C on t3-guard-breakdown and ledgerly |
+| `launcher.ps1` | Shared by the scripts below: checks the build's hashes, the model server and leftover copies, and resumes a folder |
+| `build.ps1` | Makes the one build for everything after the smoke runs, into `Catalysta-pilot\bin-rerun` |
+| `build-check.json`, `run-build-check.ps1` | Arm C once each on four used-up EXP-1 subjects, before the pilot |
+| `run-pilot.ps1` | The pilot in two stages: Arm R on every candidate, then Arms A and D on those it solved |
+| `run-scored-night.ps1` | One scored night. Refuses to start unless every file in `frozen.sha256`, written at the freeze, is unchanged |
 
 The design is in [`docs/experiments/exp-1-rerun-plan.md`](../../docs/experiments/exp-1-rerun-plan.md).
 

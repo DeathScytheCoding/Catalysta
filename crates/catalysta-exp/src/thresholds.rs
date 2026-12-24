@@ -71,12 +71,20 @@ pub struct Threshold {
     pub needed: Option<u32>,
     /// The most that can be scored.
     pub most: u32,
+    /// `AC-EX-2`: what Arm R would score. Arm C is not asked to beat the
+    /// large window it is compared with (D-090).
+    pub reference: Option<u32>,
 }
 
 impl Threshold {
+    /// The most the count may be: every check, or Arm R's score if lower.
+    fn limit(&self) -> u32 {
+        self.reference.map_or(self.most, |r| r.min(self.most))
+    }
+
     /// Whether the count can be reached; unknown counts as no.
     pub fn reachable(&self) -> bool {
-        self.needed.is_some_and(|needed| needed <= self.most)
+        self.needed.is_some_and(|needed| needed <= self.limit())
     }
 }
 
@@ -184,6 +192,7 @@ pub fn check(plan: &Plan, scores: &[PilotScore]) -> Check {
                 .zip(baseline)
                 .map(|(r, base)| ceil(0.8, count(r)).max(count(base) + margin(0.15))),
             most,
+            reference: score("R").map(count),
         });
         let folding = if workload == Workload::W1 { 0.05 } else { 0.10 };
         thresholds.push(Threshold {
@@ -191,6 +200,7 @@ pub fn check(plan: &Plan, scores: &[PilotScore]) -> Check {
             what: format!("{name}: {b_name} {} + {}", shown(b), margin(folding)),
             needed: b.map(|b| count(b) + margin(folding)),
             most,
+            reference: None,
         });
         if workload == Workload::W2 {
             let early = subjects
@@ -205,6 +215,7 @@ pub fn check(plan: &Plan, scores: &[PilotScore]) -> Check {
                 what: "W2: 90% of early requirements".into(),
                 needed: Some(ceil(0.9, early)),
                 most: early,
+                reference: None,
             });
         }
         for subject in &subjects {
@@ -281,12 +292,14 @@ fn retention(plan: &Plan) -> Vec<Threshold> {
             what: format!("user constraints: all but {USER_CONSTRAINT_SLIPS}"),
             needed: Some(constraints.saturating_sub(USER_CONSTRAINT_SLIPS)),
             most: constraints,
+            reference: None,
         },
         Threshold {
             id: "AC-EX-4".into(),
             what: "decisions: 90%".into(),
             needed: Some(ceil(0.9, decisions)),
             most: decisions,
+            reference: None,
         },
     ]
 }
@@ -294,16 +307,17 @@ fn retention(plan: &Plan) -> Vec<Threshold> {
 /// The check as Markdown.
 pub fn markdown(check: &Check) -> String {
     let mut out = String::from(
-        "| Criterion | Needs | Count needed | Most possible | Reachable |\n\
-         | --- | --- | ---: | ---: | --- |\n",
+        "| Criterion | Needs | Count needed | Most possible | Arm R's score | Reachable |\n\
+         | --- | --- | ---: | ---: | ---: | --- |\n",
     );
     for t in &check.thresholds {
         out.push_str(&format!(
-            "| `{}` | {} | {} | {} | {} |\n",
+            "| `{}` | {} | {} | {} | {} | {} |\n",
             t.id,
             t.what,
             t.needed.map_or("unknown".into(), |n| n.to_string()),
             t.most,
+            t.reference.map_or("–".into(), |n| n.to_string()),
             if t.reachable() { "yes" } else { "**no**" }
         ));
     }
@@ -348,13 +362,17 @@ mod tests {
     }
 
     #[test]
-    fn exp_1_could_not_reach_two_w2_thresholds() {
+    fn exp_1_could_not_reach_three_thresholds() {
         let (plan, scores) = exp_1();
         let check = check(&plan, &scores);
         assert_eq!(
             unreachable(&check),
-            [("AC-EX-2", 111, 102), ("AC-EX-5", 108, 102)],
-            "the results file and K-047 give the same counts"
+            [
+                ("AC-EX-2", 8, 8),
+                ("AC-EX-2", 111, 102),
+                ("AC-EX-5", 108, 102)
+            ],
+            "the results file and K-047 give the W2 counts; W1's 8 is above Arm R's 6"
         );
         assert!(!check.ok());
         // Neither app left room above Arm A.
@@ -375,6 +393,54 @@ mod tests {
         }
         let check = check(&plan, &scores);
         assert!(check.ok(), "{}", markdown(&check));
+    }
+
+    /// EXP-1's plan with every arm at `share` of a subject's checks.
+    fn at_shares(reference: f64, baseline: f64) -> (Plan, Vec<PilotScore>) {
+        let (plan, mut scores) = exp_1();
+        for score in &mut scores {
+            // A hundred checks per run, so shares are not rounded away.
+            score.total = 100;
+            score.passed = match score.arm.as_str() {
+                "R" => (reference * 100.0).round() as u32,
+                _ => (baseline * 100.0).round() as u32,
+            };
+        }
+        (plan, scores)
+    }
+
+    fn above_reference(check: &Check) -> Vec<u32> {
+        check
+            .thresholds
+            .iter()
+            .filter(|t| t.id == "AC-EX-2" && !t.reachable())
+            .map(|t| t.most)
+            .collect()
+    }
+
+    #[test]
+    fn a_task_bar_above_the_reference_arm_fails() {
+        // 8 runs: the baseline's 4 + 2 is within Arm R's 6, not within its 5.
+        let (plan, scores) = at_shares(0.75, 0.50);
+        assert!(!above_reference(&check(&plan, &scores)).contains(&8));
+        let (plan, scores) = at_shares(0.60, 0.50);
+        assert!(above_reference(&check(&plan, &scores)).contains(&8));
+    }
+
+    #[test]
+    fn an_app_bar_above_the_reference_arm_fails() {
+        // 102 checks: both apps are admitted at 85% and 75%, but C would need
+        // 93 where Arm R scores 87.
+        let (plan, scores) = at_shares(0.85, 0.75);
+        let checked = check(&plan, &scores);
+        assert!(above_reference(&checked).contains(&102));
+        assert!(checked
+            .admissions
+            .iter()
+            .filter(|a| a.subject.starts_with("w2"))
+            .all(|a| a.problems.is_empty()));
+        let (plan, scores) = at_shares(0.95, 0.75);
+        assert!(!above_reference(&check(&plan, &scores)).contains(&102));
     }
 
     #[test]
