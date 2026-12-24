@@ -7,11 +7,11 @@ History lives in the sprint file's checkpoints; this file only says where things
 
 ## Active task
 
-Sprint 09, the EXP-1 remediation sprint ([sprint-09.md](docs/scrum/sprints/sprint-09.md)). The plan is approved (D-081) and B-008 is in progress.
+Sprint 09, the EXP-1 remediation sprint ([sprint-09.md](docs/scrum/sprints/sprint-09.md)). Seven of eight items are done and the review passed. B-012 is blocked, and B-015 waits for its live runs.
 
 ## Current state
 
-- Sprint 08 is merged (pull request 13), and so are pull requests 12 (`write_file` append mode) and 14 (K-043). None of them made a release; the version is 0.7.0.
+- Sprint 08 is merged (pull request 13), and so are pull requests 12 (`write_file` append mode) and 14 (K-043). The version is now 0.8.0; after the merge, tag `0.8.0` on the merge commit (no `v`).
 - Everything is on `sprint/09-exp-1-remediation`, cut from `main` at `b891f0d`.
 - EXP-1's gate is ITERATE (D-071): one remediation sprint, then one re-run. Project memory waits for that.
 
@@ -26,12 +26,14 @@ Sprint 09, the EXP-1 remediation sprint ([sprint-09.md](docs/scrum/sprints/sprin
 
 ## Next steps
 
-1. Work through B-008 to B-015 in order.
-2. After Sprint 09: write the re-run's subjects, pilot, freeze and run. The refactor sprint (D-052) still needs an order.
+1. When the run folders arrive, do B-012 (criteria in the sprint file), on this branch if it is not merged yet.
+2. When the smoke runs are done, compare them with EXP-1 (table in `experiments/exp-1-rerun/README.md`) and recommend whether to go on.
+3. Then plan the re-run sprint from `docs/experiments/exp-1-rerun-plan.md`: subjects, pilot, threshold check, freeze, runs. The refactor sprint (D-052) still needs an order.
 
 ## Waiting on the user
 
-- Four EXP-1 run folders and `runner.log` for B-012, and later a go-ahead for B-015's smoke runs.
+- Merge the Sprint 09 pull request.
+- Four EXP-1 run folders and `runner.log` for B-012, and a go-ahead for B-015's smoke runs.
 - Confirm that the 2026-12-21 decision may be D-074 instead of a second D-071.
 - Decide when to update the dependencies in K-044 and K-045.
 

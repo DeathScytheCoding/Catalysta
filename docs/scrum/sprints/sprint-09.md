@@ -2,13 +2,13 @@
 
 | Field | Value |
 | --- | --- |
-| Status | In progress |
+| Status | In review |
 | Branch | `sprint/09-exp-1-remediation`, cut from `main` at `b891f0d` |
 | Planned | 2026-12-24 |
 | Approved | 2026-12-24 (D-081), S09-Q1 to S09-Q10 as recommended |
-| Review passed | not yet |
+| Review passed | 2026-12-24 |
 | Version | 0.7.0 → 0.8.0 |
-| Points | planned 25 (capacity 26: Sprints 6 to 8 completed 35, 24 and 20); completed: filled in at the review |
+| Points | planned 25 (capacity 26: Sprints 6 to 8 completed 35, 24 and 20); completed: 23 (B-012 is blocked) |
 | Sprint goal | At a 32k window, compaction keeps the plan and the work in progress and leaves room to work, fold summaries are no longer rejected for small overshoots, and the EXP-1 re-run has a design in which every threshold can be reached and every probe can tell the arms apart |
 | Traceability | D-071 (ITERATE and its confirmed focus); spec §6.10; `CX-4c`, `CX-7`, `CX-13`; `AC-EX-2` to `AC-EX-6`; K-040, K-041, K-042, K-047 |
 | Carried in | Retro action from Sprints 7 and 8: check that every threshold is reachable and every probe can discriminate before freezing (B-013, B-014). From Sprint 8: the user decides when to update the dependencies in K-044 and K-045 (still open, not in this sprint) |
@@ -67,31 +67,31 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 ### B-008 Plan loss during compaction
 
-- [ ] Tool-call arguments in the summarizer's transcript are capped with the item, for compaction and for folds; a test with three 300-line `write_file` calls fits a 32k budget's summarizer request, and fails without the fix
-- [ ] A compaction digest that leaves out a changed file is accepted with the file added from the ledger; other validation failures are still rejected
-- [ ] Every compaction summary, model-written or fallback, has a "Work in progress" section taken from the ledger: files written since the last summary, the last command and its result, and the latest non-empty assistant text
-- [ ] The section survives being absorbed by a later compaction, where it is replaced by the newer one, and is the last thing trimming removes
-- [ ] A scripted version of ledgerly r0 (one file being rebuilt from two drafts, then compacted through the fallback) names the drafts and the target file in the next request
-- [ ] `CX-4c` and `CX-7` in the spec describe the new behaviour
+- [x] Tool-call arguments in the summarizer's transcript are capped with the item, for compaction and for folds; a test with three 300-line `write_file` calls fits a 32k budget's summarizer request, and fails without the fix
+- [x] A compaction digest that leaves out a changed file is accepted with the file added from the ledger; other validation failures are still rejected
+- [x] Every compaction summary, model-written or fallback, has a "Work in progress" section taken from the ledger: files written since the last summary, the last command and its result, and the latest non-empty assistant text
+- [x] The section survives being absorbed by a later compaction, where it is replaced by the newer one, and is the last thing trimming removes
+- [x] A scripted version of ledgerly r0 (one file being rebuilt from two drafts, then compacted through the fallback) names the drafts and the target file in the next request
+- [x] `CX-4c` and `CX-7` in the spec describe the new behaviour
 
 ### B-009 Repeated compaction under pressure
 
-- [ ] After a committed compaction the request is at or below 70% of the input budget whenever keeping two recent steps allows it; the target is a setting
-- [ ] When the target cannot be reached, a result that fits is still committed; nothing over budget is ever sent
-- [ ] A scripted session with large steps that compacts on nearly every step today has at least three steps between compactions
-- [ ] The context soaks still pass with zero overflows
+- [x] After a committed compaction the request is at or below 70% of the input budget whenever keeping two recent steps allows it; the target is a setting
+- [x] When the target cannot be reached, a result that fits is still committed; nothing over budget is ever sent
+- [x] A scripted session with large steps that compacts on nearly every step today has at least three steps between compactions
+- [x] The context soaks still pass with zero overflows
 
 ### B-010 Fold summary length rejections
 
-- [ ] The fold and compaction prompts ask for 75% of the cap; validation still uses the real cap
-- [ ] A reply at most 25% over the cap and otherwise valid is trimmed and used without a second request; a longer one gets the one retry
-- [ ] Trimming removes commands and files read before key findings and decisions, and never changed files or unresolved errors while anything else is left
-- [ ] A trimmed summary is not counted as valid on the first reply (`AC-EX-6`); trims are counted separately in the run report
+- [x] The fold and compaction prompts ask for 75% of the cap; validation still uses the real cap
+- [x] A reply at most 25% over the cap and otherwise valid is trimmed and used without a second request; a longer one gets the one retry
+- [x] Trimming removes commands and files read before key findings and decisions, and never changed files or unresolved errors while anything else is left
+- [x] A trimmed summary is not counted as valid on the first reply (`AC-EX-6`); trims are counted separately in the run report
 
 ### B-011 Large-file write guidance
 
-- [ ] `experiments/exp-1-rerun/system.md` tells the model to write a large file in blocks with `mode: "append"`; EXP-1's frozen `system.md` is unchanged
-- [ ] The run metrics count append writes and writes cut off at the output limit
+- [x] `experiments/exp-1-rerun/system.md` tells the model to write a large file in blocks with `mode: "append"`; EXP-1's frozen `system.md` is unchanged
+- [x] The run metrics count append writes and writes cut off at the output limit
 
 ### B-012 Early-requirement regression review
 
@@ -102,22 +102,22 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 ### B-013 Experiment threshold check
 
-- [ ] `catalysta-exp` has a command that takes a plan and pilot scores and lists, for each `AC-EX-*` count, the number needed and the most that can be scored
-- [ ] It exits with an error when a threshold cannot be reached; run on EXP-1's numbers it reports `AC-EX-2` and `AC-EX-5` on W2
-- [ ] It applies S09-Q7's admission rule to each subject
-- [ ] `docs/experiments/exp-1-rerun-plan.md` holds the re-run's design: arms, repeats, caps, admission rule, needle rule, nights and what each outcome leads to
+- [x] `catalysta-exp` has a command that takes a plan and pilot scores and lists, for each `AC-EX-*` count, the number needed and the most that can be scored
+- [x] It exits with an error when a threshold cannot be reached; run on EXP-1's numbers it reports `AC-EX-2` and `AC-EX-5` on W2
+- [x] It applies S09-Q7's admission rule to each subject
+- [x] `docs/experiments/exp-1-rerun-plan.md` holds the re-run's design: arms, repeats, caps, admission rule, needle rule, nights and what each outcome leads to
 
 ### B-014 Retention needles in files
 
-- [ ] A plan can give an app a starting folder, copied into the empty repository before the run
-- [ ] A needle can name the file or command that holds it, and is scored only if the run's ledger shows that it was read before the checkpoint; the rest are reported as not seen
-- [ ] The analysis reports retention over the needles seen, per arm, and existing EXP-1 records give the same result as before
-- [ ] On a scripted session, a needle in a file is absent from the context of an arm that dropped it and present in Arm R's
-- [ ] Spec §6.10 says where needles are planted and that an app may start from a repository with notes
+- [x] A plan can give an app a starting folder, copied into the empty repository before the run
+- [x] A needle can name the file or command that holds it, and is scored only if the run's ledger shows that it was read before the checkpoint; the rest are reported as not seen
+- [x] The analysis reports retention over the needles seen, per arm, and existing EXP-1 records give the same result as before
+- [x] On a scripted session, a needle in a file is absent from the context of an arm that dropped it and present in Arm R's
+- [x] Spec §6.10 says where needles are planted and that an app may start from a repository with notes
 
 ### B-015 Remediation smoke runs
 
-- [ ] A plan and a launcher for the four runs, tested on the mock, with the exact command for the user
+- [x] A plan and a launcher for the four runs, tested on the mock, with the exact command for the user
 - [ ] The results next to the same blocks in EXP-1: compactions per 100 steps (then: ledgerly r0 A 27.3, C 21.5; t3 r0 A 21.1, C 10.9), fallbacks and their reasons, first-reply validity, appends and cut-off writes
 - [ ] Zero over-limit requests
 - [ ] Four runs cannot prove an improvement, so the report says what they show and recommends whether to go on to the re-run
@@ -171,55 +171,69 @@ One row per working session. Keep entries short and factual.
 | --- | --- | --- | --- | --- |
 | 2026-12-24 | Sprint planned | Waiting for approval | Plan approval, S09-Q1 to S09-Q10 | Not assessed |
 | 2026-12-24 | Plan approved (D-081) | B-008 | none | High |
+| 2026-12-24 | B-008 to B-011 and B-013 to B-015 done, review and retro written | Pull request, then the run folders (B-012) and the smoke runs (B-015) | Four run folders; go-ahead for the smoke runs | High for the fixes, not yet measured live |
 
 ## Review
 
-- **Date:** YYYY-MM-DD
-- **Outcome:** Accepted / Accepted with items left to verify / Not accepted
+- **Date:** 2026-12-24
+- **Outcome:** Accepted with items left to verify
 
 | Check | Result | Notes |
 | --- | --- | --- |
-| Acceptance criteria, every item | | |
-| Test suite | | |
-| Formatter | | |
-| Linter | | |
-| Full diff read (style, debug code, secrets) | | |
-| Security audit | | |
-| Branch and commit rules | | |
-| README and docs up to date | | |
-| KANBAN.md matches reality | | |
-| Checks that could not run here | | listed as known issues |
+| Acceptance criteria, every item | Pass, except the open boxes | B-012 is blocked on the run folders. B-015's live results wait for the smoke runs. EXP-1's stored probe records are on the user's machine, so "the same result as before" was checked on a record in the old format |
+| Test suite | Pass on Linux | 340 core unit tests, 12 agent loop, 36 provider contract, 56 + 1 experiment, 19 mock and 1 desktop test, and 55 frontend tests. Both context soaks ran after B-008, B-009 and B-010 with zero overflows; later commits change no context code |
+| Windows-only tests | Mostly run on Linux | `arm_equivalence.rs`, `probe.rs` and `agent_soak.rs` pass with their Windows guard lifted for the run. `dry_run.rs` needs PowerShell; CI runs it |
+| Formatter | Pass | `cargo fmt --all --check`, `npm run format:check` |
+| Linter | Pass | clippy with `-D warnings`, `npm run lint`, `npm run typecheck` |
+| Full diff read (style, debug code, secrets) | Pass | |
+| Security audit | Findings unchanged | `cargo audit`: the 4 of K-044. `npm audit`: the 13 of K-045, development tools only. No dependency changed |
+| Branch and commit rules | Pass | The plan commit was first pushed on `claude/project-thread-7wlw8v` |
+| README and docs up to date | Pass | The README needed no change |
+| KANBAN.md matches reality | Pass | 105 items, each once |
+| Checks that could not run here | Listed | The app was not started (K-046), and nothing ran against the real model |
+
+**Effect on EXP-1's record:** none. Compaction, fold prompts and `write_file` now differ from the frozen runner, so new runs must not be mixed with the stored ones.
+Arms B and D send the same requests as before in the recorded session. Arm A's differ from its compaction on, only in the size asked for and the new section.
+
+**Soak at 8k (K-039):** 2.65 compactions per 100 steps with folding, 3.31 in Sprint 7. The target of 1 is still missed.
 
 ### Problems found and fixed
 
-- none
+- the first version of the compaction test taught the calibration a wrong token factor, so it measured nothing; the scripted provider no longer reports usage
+- `AC-EX-4` compared counts of right answers, which would have been unfair once arms see different numbers of needles; it now compares over the needles seen
 
 ### Left for the user to verify
 
-- none
+- B-013: read [the re-run's design](../../experiments/exp-1-rerun-plan.md)
+- B-015: give the go-ahead and run the three commands in [`experiments/exp-1-rerun/README.md`](../../../experiments/exp-1-rerun/README.md)
+- B-008, B-011, B-014: the pull request's Windows CI job is green
+- B-009, B-010: judged from the smoke runs
 
 ### Carried over
 
-- none
+- B-012, blocked until the four run folders and `runner.log` arrive. It can still be done on this branch before the merge
 
 ## Retrospective
 
 ### What worked
 
-- 
+- Reading the code before planning: three of the four causes of K-041 were found there, not in the traces
+- Lifting the Windows guard to compare recorded requests on Linux, which showed exactly which arm changed and where
 
 ### What did not work
 
-- 
+- The test for repeated compaction took many attempts, because its budget and calibration were guessed instead of printed first
+- The plan asked for "three steps between compactions" without saying for which step sizes. With results of 11% of the budget each, it now compacts on every third step; larger steps will compact more often
 
 ### Improvement actions
 
-Carried into the next sprint's plan.
-
 | Action | Owner | Due | Status |
 | --- | --- | --- | --- |
-| none | | | |
+| State the workload in any criterion that names a rate | Agent | Next sprint plan | Open |
+| Decide when to update the dependencies in K-044 and K-045 (from Sprint 08) | User | Next sprint plan | Open |
 
 ### Added to LESSONS.md
 
-- none
+- which `cfg(windows)` tests also run on Linux
+- scripted providers that report usage skew the calibration
+- `cargo audit` needs 0.22 or later

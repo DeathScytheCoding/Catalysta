@@ -6,6 +6,7 @@ backlog IDs it became. Processed ideas stay here as a record.
 ## New
 
 - Update the dependencies that `cargo audit` and `npm audit` flag, `serde_json` first (K-044, K-045)
+- Run the experiment tests that need no Windows (`arm_equivalence.rs`, `probe.rs`, `agent_soak.rs`) on Linux too, by lifting their `cfg(windows)`
 
 ## Processed
 

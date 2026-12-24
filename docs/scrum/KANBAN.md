@@ -89,7 +89,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-001 | Dev standards setup | Left for the PO: delete the ignored leftovers on your machine (`Projects/`, `envcheck/`, `tmp/rustup.txt`) and run `git config core.hooksPath .githooks` there |
 | B-005 | README layout | Look at the rendered README on the sprint branch on GitHub, the architecture diagram included |
 | B-002 | Project documents | Confirm the renumbering of the 2026-12-21 decision from D-071 to D-074 |
-| B-008 | Plan loss during compaction | Windows CI; Arm A's recorded requests may need renewing (`arm_equivalence.rs`) |
+| B-008 | Plan loss during compaction | Windows CI; effect in the live smoke runs (B-015) |
 | B-009 | Repeated compaction under pressure | Compactions per 100 steps in the live smoke runs (B-015) |
 | B-010 | Fold summary length rejections | First-reply validity in the live smoke runs (B-015) |
 | B-011 | Large-file write guidance | Windows CI; use of append in the live smoke runs (B-015) |
