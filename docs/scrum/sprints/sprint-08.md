@@ -35,7 +35,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
-| B-001 | Dev standards setup | chore | 3 | `chore/dev-standards-setup` | filled in when the item reaches Verify |
+| B-001 | Dev standards setup | chore | 3 | `chore/dev-standards-setup` | FIXED sections compared with the template by script: 10 of 10 identical; no `{{` left; the hook rejected `bad message` and a `Co-Authored-By` line and accepted `chore: project setup` with a bullet body. `Projects/` and `tmp/rustup.txt` were never tracked, so they remain on the PO's machine |
 | B-002 | Project documents | docs | 8 | `docs/project-documents` | |
 | B-003 | Formatter and linter setup | build | 3 | `build/formatter-and-linter-setup` | |
 | B-004 | Code formatting | style | 1 | `style/code-formatting` | |
@@ -71,14 +71,14 @@ No test setup item: the workspace already has 461 Rust tests and 55 frontend tes
 
 ### B-001 Dev standards setup
 
-- [ ] `AGENTS.md` built from the template: every FIXED section copied exactly with its markers, every FILL section filled, the Rust and the JavaScript and TypeScript language rules pasted, `{{STANDARDS_VERSION}}` set to 1.3.1, no `{{` left
-- [ ] Commands table filled with commands that run in this project: `cargo fetch` and `npm install` (in `apps/desktop/frontend`), `run_app.bat`, `cargo test --workspace` and `npm test`, `cargo fmt --all` and `npm run format`, the Rust lint pair and `npm run lint && npm run typecheck`, `cargo audit` and `npm audit --audit-level=moderate`
-- [ ] Project notes keep: the EXP-1 rules (no scored run without the PO's go-ahead; project memory gated by the re-run, D-071), a Decisions Log entry for any weakened threshold, LF endings, the HANDOFF location (S08-Q1), the Prettier exception (single quotes, 2-space indent), the commit scopes in use (`context`, `exp`, `core`, `desktop`, `sprint-N` docs), and the K-019 rule (build the workspace before tests)
-- [ ] `CLAUDE.md` removed once `AGENTS.md` holds everything in it
-- [ ] `style-guide.md` folded into `AGENTS.md` (dev-standards wins where they conflict; what is project-specific goes in Project notes) and removed
-- [ ] `.editorconfig` (template plus the language notes' lines), `.gitattributes` merged with the template (the existing LF rule kept), `.github/pull_request_template.md`, `.githooks/commit-msg` (executable), `.gitignore` additions (`.env`, `.env.*`, `!.env.example`)
-- [ ] `git config core.hooksPath .githooks`; the hook rejects `bad message` and accepts `chore: project setup` with a bullet body
-- [ ] Stray files removed: `out.txt`, `out2.txt`, `out3.txt`, the empty `Projects/` folder, `build_test.bat`, `cargo_env.bat` (and `envcheck/`, `tmp/` if S08-Q5 is approved); `run_app.bat` kept
+- [x] `AGENTS.md` built from the template: every FIXED section copied exactly with its markers, every FILL section filled, the Rust and the JavaScript and TypeScript language rules pasted, `{{STANDARDS_VERSION}}` set to 1.3.1, no `{{` left
+- [x] Commands table filled with commands that run in this project: `cargo fetch` and `npm install` (in `apps/desktop/frontend`), `run_app.bat`, `cargo test --workspace` and `npm test`, `cargo fmt --all` and `npm run format`, the Rust lint pair and `npm run lint && npm run typecheck`, `cargo audit` and `npm audit --audit-level=moderate`
+- [x] Project notes keep: the EXP-1 rules (no scored run without the PO's go-ahead; project memory gated by the re-run, D-071), a Decisions Log entry for any weakened threshold, LF endings, the HANDOFF location (S08-Q1), the Prettier exception (single quotes, 2-space indent), the commit scopes in use (`context`, `exp`, `core`, `desktop`, `sprint-N` docs), and the K-019 rule (build the workspace before tests)
+- [x] `CLAUDE.md` removed once `AGENTS.md` holds everything in it
+- [x] `style-guide.md` folded into `AGENTS.md` (dev-standards wins where they conflict; what is project-specific goes in Project notes) and removed
+- [x] `.editorconfig` (template plus the language notes' lines), `.gitattributes` merged with the template (the existing LF rule kept), `.github/pull_request_template.md`, `.githooks/commit-msg` (executable), `.gitignore` additions (`.env`, `.env.*`, `!.env.example`)
+- [x] `git config core.hooksPath .githooks`; the hook rejects `bad message` and accepts `chore: project setup` with a bullet body
+- [x] Stray files removed: `out.txt`, `out2.txt`, `out3.txt`, the empty `Projects/` folder, `build_test.bat`, `cargo_env.bat` (and `envcheck/`, `tmp/` if S08-Q5 is approved); `run_app.bat` kept
 
 ### B-002 Project documents
 
