@@ -227,7 +227,7 @@ Catalysta is currently in early development. The roadmap follows the rescoped MV
     * [ ]	Multi-agent orchestration and subagents
     * [ ]	Remote mobile supervision
 
-See docs/MASTER-SPEC.md (authoritative), docs/DYNAMIC-SCRUM.md, and docs/DECISIONS.md for the specification, detailed development tasks, and sprint progress.
+See docs/SPEC.md (authoritative), docs/scrum/, and docs/DECISIONS.md for the specification, detailed development tasks, and sprint progress.
 
 ⸻
 

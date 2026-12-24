@@ -343,3 +343,35 @@ It should build on this sprint's streaming transport and request queue to delive
 - Zero-overflow guarantee before the first real chat request is sent.
 
 **The preflight guard must be implemented before the first real chat request is sent.** Do not create a temporary chat implementation that bypasses it. This sprint's queue is designed so the guard drops in cleanly next sprint without a rework.
+
+---
+
+_The section below was in `docs/DYNAMIC-SCRUM.md` until 2026-12-24 (Sprint 08, B-002). It is unchanged except for links._
+
+## 7a. Sprint 3 — Streaming chat and request queue (summary)
+
+Added 2026-12-09; the detailed plan is [`plans/sprint-3.md`](sprint-03.md) and the session record is in `PROJECT_CONTEXT.md`.
+
+| Field | Value |
+|---|---|
+| Sprint | 3 (Phase 1) |
+| State | **Reopened 2026-12-09 for close-out.** Implemented and verified 2026-12-01 (82 Rust tests; frontend green), committed on `feature/sprint-3` (`0e76406`), but never merged: no pull request exists for it, and PR 3 targets `feature/sprint-3`, not `main`. Re-run 2026-12-09 (msvc, rustc 1.100.1, with the uncommitted SSE change in the tree): **93 Rust tests pass**; `cargo fmt --check` **fails** (`request_queue/mod.rs`, `provider/openai.rs`); `clippy -D warnings` **fails** (one `question_mark` lint in the uncommitted `streaming/mod.rs` change). Frontend gates not re-run |
+| Selected PBIs | PB-010, PB-013, PB-014 (34 points) |
+| Delivered | SSE streaming transport with cancellation, error mapping, and retries; serialized request queue with priority and cancellation; Tauri streaming/cancel/resume boundary; basic chat UI with context meter |
+| Known gaps found later | Resume restores assistant turns only; the frontend owns the history (K-015). Streamed usage is not requested (K-016). The live LM Studio smoke test (AC-PR-2) is not recorded, and an uncommitted SSE-parser fix suggests a live server sent lines the mock never sends (K-017) |
+
+### 7a.1 Sprint 3 close-out (before Sprint 4)
+
+| ID | Task | Evidence of done | Status |
+|---|---|---|---|
+| S3-12 | Finish the uncommitted SSE parser fix: resolve the clippy `question_mark` lint, demote the per-stream `warn!` in `openai.rs` to `debug!`, and commit it | Its 3 new tests pass (they did on 2026-12-09); clippy clean | Done 2026-12-09 |
+| S3-13 | Make `cargo fmt --check` pass and pin the toolchain to an exact version in `rust-toolchain.toml` so formatting and lints cannot drift (K-018) | `fmt --check` clean on the pinned version | Done 2026-12-09 (pinned `1.100.1`) |
+| S3-14 | Mock SSE fidelity: emit comment/keep-alive lines and `event:`/`id:`/`retry:` fields (K-017) | A provider-contract test streams them through the mock | Done 2026-12-09 |
+| S3-15 | Persist user messages so resume restores the whole conversation (minimal K-015 fix; core-owned history stays in PB-011) | A resume test restores user and assistant turns in order | Done 2026-12-09 |
+| S3-16 | Run and record the live smoke test AC-PR-2 (chat, tool-call round trip, cancel) on Tiel Coder 35B-A3B via Polystrata, and on LM Studio if available | Results recorded in `docs/` | Done 2026-12-10: the PO reported running the live smoke test; detailed results were not given for the record |
+| S3-17 | Re-run every gate (Rust fmt/clippy/test; frontend typecheck/lint/format/test/build) and record the results | All green, recorded | Done 2026-12-09: Rust fmt/clippy clean; 97 Rust tests pass; frontend typecheck/lint/format/test (13)/build green |
+| S3-19 | Sprint review fix: parse streamed `tool_calls` (single, parallel, partial JSON); the mock gains `--tool-calls` | Unit tests and a provider-contract test against the mock | Done 2026-12-10 |
+| S3-20 | Sprint review fix: chats take their own turn in the queue (`wait_for_turn`), FIFO within a priority, and stay cancellable | Queue tests with five concurrent waiters and a cancel-while-waiting case | Done 2026-12-10 |
+| S3-21 | Sprint review fix: retry waits are cancellable; `Retry-After` capped at 30 s; cancel test tightened from 2 s to < 1 s; the mock gains `--retry-after` | Contract tests for cancel during a `Retry-After` wait and for an over-cap `Retry-After` | Done 2026-12-10 |
+| S3-22 | Remove the unused `tokio-util` workspace dependency | No manifest warning | Done 2026-12-10 |
+| S3-18 | Open a pull request from `feature/sprint-3` to `main` (PR 3 was already merged into `feature/sprint-3`, so it needs no retarget) | Sprint 3 on `main` | Done 2026-12-10: PR 4 merged to `main` |

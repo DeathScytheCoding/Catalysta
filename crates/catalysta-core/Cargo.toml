@@ -34,7 +34,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 
 # The mock endpoint is test support only: it is a dev-dependency, never a
 # production dependency, so the core stays isolated from mock implementation
-# details (see plans/sprint-2.md "Mock isolation"). It lets the integration
+# details (see docs/scrum/sprints/sprint-02.md "Mock isolation"). It lets the integration
 # tests reach the sibling binary via `CARGO_BIN_EXE_catalysta-mock`.
 [dev-dependencies]
 catalysta-mock = { path = "../catalysta-mock" }

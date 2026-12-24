@@ -7,7 +7,7 @@
 //!
 //! Provider-specific request/response JSON is parsed here and translated into
 //! normalized [`crate::conversation`] types at this boundary. See
-//! `docs/MASTER-SPEC.md` §4.3 (PR-1) and `docs/DECISIONS.md`.
+//! `docs/SPEC.md` §4.3 (PR-1) and `docs/DECISIONS.md`.
 //!
 //! The core is fully synchronous (the event store, logging, and settings are
 //! all sync). To talk HTTP without introducing an async trait boundary — which

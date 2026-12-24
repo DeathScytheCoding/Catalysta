@@ -5,7 +5,7 @@
 //! the rest of Catalysta can reason about failures without knowing about a
 //! specific provider's wire format.
 //!
-//! See `docs/MASTER-SPEC.md` §4.3 (PR-1) and `docs/DECISIONS.md`.
+//! See `docs/SPEC.md` §4.3 (PR-1) and `docs/DECISIONS.md`.
 
 use serde::{Deserialize, Serialize};
 

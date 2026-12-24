@@ -13,7 +13,7 @@
 //!   storage details out of the core.
 //! * [`logging`] — structured logging with secret-redaction conventions.
 //!
-//! The architecture is specified in [`docs/MASTER-SPEC.md`](../../docs/MASTER-SPEC.md)
+//! The architecture is specified in [`docs/SPEC.md`](../../docs/SPEC.md)
 //! (§3, ARCH-1–5). Keep business logic here; the Tauri adapter only translates.
 
 pub mod agent;

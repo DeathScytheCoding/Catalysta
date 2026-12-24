@@ -5,7 +5,7 @@
 // camelCase on the wire because Tauri 2 converts the core's snake_case
 // structs (see `crates/catalysta-core/src/settings/models.rs`).
 //
-// See `docs/MASTER-SPEC.md` §3 for the pure-view-layer architecture.
+// See `docs/SPEC.md` §3 for the pure-view-layer architecture.
 
 import { invoke } from '@tauri-apps/api/core';
 

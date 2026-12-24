@@ -1,6 +1,6 @@
 # EXP-1 subjects
 
-The subjects for the EXP-1 validation experiment (`docs/MASTER-SPEC.md` §6.10, PB-055). The runner is `catalysta-exp` (PB-043).
+The subjects for the EXP-1 validation experiment (`docs/SPEC.md` §6.10, PB-055). The runner is `catalysta-exp` (PB-043).
 
 **Status: candidates, not frozen.** The Arm R pilot (PB-054, Sprint 6) keeps only W1 tasks Arm R solves in ≥ 50% of pilot runs, checks that W2 apps exceed 3× W, measures cost per run, and then freezes the subjects: the commit, prompts, suites, and the run count are recorded in a freeze manifest before the first scored run. Until then anything here may change. After the freeze, changing a threshold needs a Decisions Log entry (spec §6.10 Evidence rule).
 
@@ -54,7 +54,7 @@ Each task is a self-contained change to Catalysta at the pinned commit that need
 
 Whether each task needs more than 1.5× W of context, and whether Arm R solves it, is measured by the pilot, not assumed. Each task's reference solution is kept as `reference.patch` beside its suite in the hidden folder; every oracle was checked to fail on the pinned commit and pass with its reference.
 
-**Contamination check (recorded 2026-12-11).** The repository is private and these tasks were written on 2026-12-11, after the training data of the reference model could have been collected, so the model cannot have seen their solutions. The spec, plans, and decision log in the copy describe the product but not these tasks. Decided 2026-12-12 (D-046(9)): `plans/` and `docs/KNOWN_ISSUES.md` are left out of W1 copies because they name this repository's path and, in `plans/sprint-5.md`, the tasks themselves; the rest of `docs/` stays in, as it would in a real project. `run_command` is not confined to the copy, and the copy names this repository's path, so the runner flags any tool call that mentions this repository, the plan or output directory, `experiments/exp-1`, or `.exp-suite` (`hiddenMaterialFlags` in each run record, K-028); review a flagged run before using its score.
+**Contamination check (recorded 2026-12-11).** The repository is private and these tasks were written on 2026-12-11, after the training data of the reference model could have been collected, so the model cannot have seen their solutions. The spec, plans, and decision log in the copy describe the product but not these tasks. Decided 2026-12-12 (D-046(9)): `plans/` and `docs/KNOWN_ISSUES.md` are left out of W1 copies because they name this repository's path and, in `docs/scrum/sprints/sprint-05.md`, the tasks themselves; the rest of `docs/` stays in, as it would in a real project. `run_command` is not confined to the copy, and the copy names this repository's path, so the runner flags any tool call that mentions this repository, the plan or output directory, `experiments/exp-1`, or `.exp-suite` (`hiddenMaterialFlags` in each run record, K-028); review a flagged run before using its score.
 
 ## W2 apps
 

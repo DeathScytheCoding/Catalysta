@@ -45,6 +45,7 @@ Run the Rust commands from the repository root and the `npm` commands from `apps
 | `apps/desktop/src-tauri/` | The Tauri adapter: translates commands and events, holds no business logic |
 | `apps/desktop/frontend/` | The React frontend: a pure view |
 | `docs/` | Specification, decisions, known issues, lessons, and `docs/scrum/` (backlog, board, sprints) |
+| `docs/archive/` | Dated records that are no longer updated: old scrum document, project context (with a file-by-file map of the code as of Sprint 7), Sprint 1 item plans |
 | `docs/design/`, `docs/research/`, `docs/experiments/`, `docs/system prompts/` | Design concepts, research notes, experiment protocols and results, the bundled prompt set |
 | `experiments/exp-1/` | EXP-1's plans, subjects, freeze record and launchers |
 <!-- END FILL: project -->
@@ -523,6 +524,9 @@ Assume other people will download and run this project.
 **Version names have no `v`.** This project's tags are plain semantic versions: `0.7.0`, not `v0.7.0` (D-075). Wherever this file
 writes `vX.Y.Z` (tags, GitHub releases, release commits, PR titles), leave out the `v`. In the release tagging check, a changelog version
 `X.Y.Z` is tagged when the tag `X.Y.Z` exists. Never create a tag that starts with `v`.
+
+**Old file names.** Older entries and archived files use the names from before Sprint 08; [docs/archive/README.md](docs/archive/README.md) maps them.
+[docs/archive/project-context.md](docs/archive/project-context.md) and [docs/archive/dynamic-scrum.md](docs/archive/dynamic-scrum.md) hold what was left of the two old overview documents.
 
 **EXP-1.**
 
