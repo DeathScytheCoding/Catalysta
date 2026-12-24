@@ -41,7 +41,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-004 | Code formatting | style | 1 | `style/code-formatting` | |
 | B-005 | README layout | docs | 2 | `docs/readme-layout` | |
 | B-006 | Changelog | docs | 2 | `docs/changelog` | |
-| B-007 | Version tag names | chore | 1 | none (tags only; the documents change with B-001, B-002 and B-006) | |
+| B-007 | Version tag names | chore | 1 | none (tags only; the documents change with B-001, B-002 and B-006) | 2026-12-24: the PO pushed the new tags and deleted the old ones; `git ls-remote --tags origin` lists `0.1.0` to `0.7.0`, each on the listed commit, and no `v` tag |
 
 _2026-12-24: B-007 added at the PO's request (D-075). Version tags have no `v`: wherever this plan, written before that decision, names a tag `v0.N.0`, read `0.N.0`._
 

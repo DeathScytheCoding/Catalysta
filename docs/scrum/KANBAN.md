@@ -48,7 +48,7 @@ Cannot continue until the user answers or something outside the project changes.
 
 | ID | Backlog item | Blocker or decision |
 | --- | --- | --- |
-| B-007 | Version tag names | The cloud session cannot push tags (GitHub answers 403); the PO runs the tag commands given in chat |
+| — | Nothing here | |
 
 ## Verify
 
@@ -57,7 +57,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 
 | ID | Backlog item | Verification needed |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-007 | Version tag names | Nothing left: the tags were checked on GitHub on 2026-12-24 |
 
 ## Done
 
