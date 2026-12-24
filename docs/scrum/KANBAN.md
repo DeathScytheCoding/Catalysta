@@ -61,7 +61,6 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-011 | Large-file write guidance | Sprint 09, 2 points |
 | B-012 | Early-requirement regression review | Sprint 09, 2 points |
 | B-013 | Experiment threshold check | Sprint 09, 3 points |
 | B-014 | Retention needles in files | Sprint 09, 5 points |
@@ -73,7 +72,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-010 | Fold summary length rejections | Sprint 09 |
+| B-011 | Large-file write guidance | Sprint 09 |
 
 ## Blocked / needs decision
 
@@ -95,6 +94,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-002 | Project documents | Confirm the renumbering of the 2026-12-21 decision from D-071 to D-074 |
 | B-008 | Plan loss during compaction | Windows CI; Arm A's recorded requests may need renewing (`arm_equivalence.rs`) |
 | B-009 | Repeated compaction under pressure | Compactions per 100 steps in the live smoke runs (B-015) |
+| B-010 | Fold summary length rejections | First-reply validity in the live smoke runs (B-015) |
 
 ## Done
 
