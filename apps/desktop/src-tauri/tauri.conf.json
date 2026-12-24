@@ -1,7 +1,7 @@
 {
   "$schema": "https://schemas.tauri.dev/config/2",
   "productName": "catalysta",
-  "version": "0.1.0",
+  "version": "0.7.0",
   "identifier": "com.catalysta.app",
   "build": {
     "beforeDevCommand": "npm --prefix ./frontend run dev",
