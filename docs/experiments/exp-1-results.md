@@ -81,6 +81,10 @@ With B in C's place (GO-TRUNCATION-FIRST): `AC-EX-2` fails (W1 6 < 8; W2 97 < 11
 
 One run (t2 r1, A) raised two flags. Both commands searched `*.rs` inside the run's own copy; the copy's path (`E:\Software Projects\Catalysta-pilot\copies\...`) begins with the source repository's path (`E:\Software Projects\Catalysta`), so the check matched a prefix. False positive; no hidden material was reached (**K-043**).
 
+### 4.4 Review fixes after the runs (D-072, post-hoc)
+
+A review of the pull request found three defects; each is fixed, and none changes a result here. Summarizer requests rejected as too long were not counted in M2 (the scored runs' log has none). Absorbing a summary dropped any entry that spanned two lines (the frozen runner had this; Arms A and C ran with it). Probe scoring ignored short words and matched numbers by stem; re-scoring every stored probe reply with the stricter rule changed 0 verdicts.
+
 ## 5. Problems for the re-run's design
 
 1. **`AC-EX-2`'s W2 margin cannot be met on these apps by any arm.** The baseline (A) already passes 95 of 102 requirements, so "baseline + 15 points" is 111 of 102; even a perfect C fails. The small window already does nearly as well as the large one on apps of this size, so the re-run needs apps that a 32k window genuinely strains, or a W2 bar that is reachable (for example relative to the room left above the baseline). Any change to the bar weakens a threshold and needs a Decisions Log entry.

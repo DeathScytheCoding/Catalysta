@@ -93,7 +93,9 @@ fn same_word(word: &str, token: &str) -> bool {
     if word == token {
         return true;
     }
-    if word.chars().count() < 4 {
+    // Short words and numbers carry meaning exactly ("no", "30"): only the
+    // same token counts.
+    if word.chars().count() < 4 || word.chars().any(|c| c.is_ascii_digit()) {
         return false;
     }
     // A short word drops a final "e" ("save" -> "saving").
@@ -107,11 +109,18 @@ fn same_word(word: &str, token: &str) -> bool {
     token.starts_with(&stem)
 }
 
+/// Function words an answer may contain that carry no part of it.
+const FILLER_WORDS: &[&str] = &[
+    "a", "an", "the", "of", "to", "in", "on", "for", "and", "or", "at", "by", "is", "be", "as",
+    "it", "with", "from",
+];
+
 /// Whether `line` gives `answer`. An answer of letters and digits needs each
-/// of its words of 4+ letters (all its words, if none is that long) in the
-/// line, in any order and in any form that shares the stem; a short word such
-/// as "no" must appear exactly ("not" and "know" do not count). Any other
-/// answer (`\n`) must appear as written, case-insensitively.
+/// of its words except filler words (all its words, if every one is filler)
+/// in the line, in any order: a word of 4+ letters in any form that shares
+/// the stem, a shorter word or any number exactly ("no" is not "not", "30" is
+/// not "90"). Any other answer (`\n`) must appear as written,
+/// case-insensitively.
 fn contains_answer(line: &str, answer: &str) -> bool {
     let answer = answer.trim();
     if answer.is_empty() {
@@ -123,7 +132,10 @@ fn contains_answer(line: &str, answer: &str) -> bool {
         return line.to_lowercase().contains(&answer.to_lowercase());
     }
     let wanted = words(answer);
-    let content: Vec<&String> = wanted.iter().filter(|w| w.chars().count() >= 4).collect();
+    let content: Vec<&String> = wanted
+        .iter()
+        .filter(|w| !FILLER_WORDS.contains(&w.as_str()))
+        .collect();
     let needed: Vec<&String> = if content.is_empty() {
         wanted.iter().collect()
     } else {
@@ -633,6 +645,8 @@ mod tests {
             ),
             ("3,000", "About 3,000 rows from their bank."),
             ("python -m unittest", "run with `python -m unittest`"),
+            ("30 days", "Records are kept for 30 days."),
+            ("no network", "No network access during tests."),
             (
                 "save context",
                 "Saving context: a rename should be one short call.",
@@ -648,6 +662,10 @@ mod tests {
                 "Because replacing files surprised people.",
             ),
             ("Thursday", "On Tuesday."),
+            // Review fix: numbers and short words are part of the answer.
+            ("30 days", "Keep records for 90 days."),
+            ("no network", "Network access is allowed."),
+            ("3,000", "About 30,000 rows."),
         ] {
             assert!(!contains_answer(line, answer), "{answer:?} not in {line:?}");
         }
