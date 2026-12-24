@@ -1469,7 +1469,7 @@ fn compact_now(
         }
     }
     report.fallback = digest.is_none() && !fresh.is_empty();
-    let mut digest = compaction::fit(
+    let digest = compaction::fit(
         compaction::absorb(
             items,
             &replaced,
@@ -1495,20 +1495,33 @@ fn compact_now(
     };
     let mut summary = build(&digest);
     // Still over the target with the shortest tail: trim the summary, if that
-    // is enough to reach it, but never below a third of its cap.
-    if let Some(tokens) = trial_estimate(
-        ctx,
-        items,
-        operations,
-        &replaced,
-        &summary.content,
-        summary.token_estimate,
-    ) {
-        let size = estimate::text_tokens(&compaction::render(&digest, "", 0));
-        let room = size.saturating_sub(tokens.saturating_sub(target));
-        if tokens > target && room >= cap / 3 {
-            digest = compaction::fit(digest, room);
-            summary = build(&digest);
+    // is enough to reach it, but never below a third of its cap. The excess is
+    // in calibrated tokens and the summary's size in raw ones, so the request
+    // is estimated again after each cut.
+    let estimate_with = |summary: &NewItem| {
+        trial_estimate(
+            ctx,
+            items,
+            operations,
+            &replaced,
+            &summary.content,
+            summary.token_estimate,
+        )
+    };
+    let mut room = estimate::text_tokens(&compaction::render(&digest, "", 0));
+    let mut tokens = estimate_with(&summary);
+    while let Some(excess) = tokens
+        .and_then(|t| t.checked_sub(target))
+        .filter(|e| *e > 0)
+    {
+        if room <= cap / 3 {
+            break;
+        }
+        room = room.saturating_sub(excess).max(cap / 3);
+        let trimmed = build(&compaction::fit(digest.clone(), room));
+        tokens = estimate_with(&trimmed);
+        if tokens.is_some_and(|t| t <= target) {
+            summary = trimmed;
         }
     }
     report.summary_tokens = summary.token_estimate;
@@ -1520,15 +1533,7 @@ fn compact_now(
     );
 
     // Commit only a compaction that makes the request fit (`CX-7`, `CX-11`).
-    let fits = trial_estimate(
-        ctx,
-        items,
-        operations,
-        &replaced,
-        &summary.content,
-        summary.token_estimate,
-    )
-    .is_some();
+    let fits = estimate_with(&summary).is_some();
 
     // The summarizer's usage is recorded whatever happens next (M3).
     if report.attempts > 0 {
@@ -3604,8 +3609,15 @@ mod tests {
     }
 
     /// The steps at which a session of large tool results is compacted, and
-    /// the share of the budget the request sent right after each takes.
-    fn compacted_steps(target_percent: u32) -> (Vec<usize>, Vec<f64>) {
+    /// the share of the budget the request sent right after each takes: a
+    /// prompt of `prompt` tokens, then results of `result` tokens, with
+    /// `factor` server tokens to one of ours.
+    fn compacted_steps(
+        target_percent: u32,
+        prompt: u32,
+        result: u32,
+        factor: f64,
+    ) -> (Vec<usize>, Vec<f64>) {
         const STEPS: usize = 16;
         let ledger = MemoryLedgerStore::default();
         let conv = ledger.create_conversation("large steps").unwrap().id;
@@ -3624,14 +3636,14 @@ mod tests {
         };
         let line = "fn body() { let x = 1; }\n";
         let text = |tokens: u32| {
-            let mut text = String::new();
+            let mut text = line.repeat(tokens as usize / 12);
             while estimate::text_tokens(&text) < tokens {
-                text.push_str(&line.repeat(50));
+                text.push_str(&line.repeat(20));
             }
             text
         };
-        add("r0", ItemKind::UserMessage, &text(6_500), &[]);
-        let result = text(3_250);
+        add("r0", ItemKind::UserMessage, &text(prompt), &[]);
+        let result = text(result);
         add("r0", ItemKind::ToolCall, &call(0), &["c0"]);
         // A digest near its cap, as in ledgerly r0.
         let decisions: Vec<String> = (0..280)
@@ -3648,6 +3660,16 @@ mod tests {
         let mut profile = profile(Some(32_768));
         profile.model.uncalibrated_margin_percent = 0;
         let budget = profile_budget(&profile).unwrap().input_budget;
+        ledger
+            .save_calibration(
+                &calibration_key(&profile),
+                &Calibration {
+                    factor,
+                    samples: 1,
+                    ..Calibration::default()
+                },
+            )
+            .unwrap();
         let settings = CompactionSettings {
             target_percent,
             ..CompactionSettings::default()
@@ -3701,12 +3723,26 @@ mod tests {
         let gaps =
             |steps: &[usize]| -> Vec<usize> { steps.windows(2).map(|w| w[1] - w[0]).collect() };
         // Without a target, as before K-041's fix, every step compacts.
-        let (before, _) = compacted_steps(100);
-        let (after, shares) = compacted_steps(CompactionSettings::default().target_percent);
+        let (before, _) = compacted_steps(100, 6_500, 3_250, 1.0);
+        let target = CompactionSettings::default().target_percent;
+        let (after, shares) = compacted_steps(target, 6_500, 3_250, 1.0);
         assert!(gaps(&before).iter().all(|g| *g == 1), "{before:?}");
         assert!(after.len() > 2, "{after:?}");
         assert!(gaps(&after).iter().all(|g| *g >= 3), "{after:?}");
         assert!(shares.iter().all(|s| *s <= 0.70), "{shares:?}");
+    }
+
+    #[test]
+    fn trimming_reaches_the_target_when_the_server_counts_fewer_tokens() {
+        // The excess is in the server's tokens, half as many as ours, so the
+        // summary has to lose twice that many of ours.
+        let target = CompactionSettings::default().target_percent;
+        let (steps, shares) = compacted_steps(target, 29_000, 3_500, 0.5);
+        assert!(!steps.is_empty());
+        assert!(
+            shares.iter().all(|s| (0.65..=0.70).contains(s)),
+            "trimmed to just under the target: {shares:?}"
+        );
     }
 
     #[test]

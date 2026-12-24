@@ -300,14 +300,14 @@ pub fn analyze(runs: &[Run]) -> Analysis {
     let ret_c = sum_probe(&all_c, |r| r.retention);
     let ret_b = sum_probe(&base_all, |r| r.retention);
     let ac4 = match (uc, dec, ret_c, ret_b) {
-        (Some(uc), Some(dec), Some(rc), Some(rb)) if uc.1 > 0 && dec.1 > 0 => {
+        (Some(uc), Some(dec), Some(rc), Some(rb)) if uc.1 > 0 && dec.1 > 0 && rb.1 > 0 => {
             let need_dec = ceil(0.9, dec.1);
             let slack = ceil(0.05, rc.1);
             // D-068: at most two wrong (54 of 56 in the frozen design).
             let need_uc = uc.1.saturating_sub(USER_CONSTRAINT_SLIPS);
             // The baseline's score over as many probes as C's: runs may have
             // seen different numbers of needles (B-014).
-            let level = ceil(f64::from(rb.0) / f64::from(rb.1.max(1)), rc.1);
+            let level = ceil(f64::from(rb.0) / f64::from(rb.1), rc.1);
             let retained = rc.0 + slack >= level;
             let ok = uc.0 >= need_uc && dec.0 >= need_dec && retained;
             Criterion {
@@ -717,6 +717,12 @@ mod tests {
             run.decision = Some((0, 0));
         }
         assert_eq!(verdict(&runs).verdict, Verdict::NotMeasurable, "none seen");
+        // A baseline that saw no needle is nothing to compare with.
+        let mut blind = design(&scores);
+        for run in blind.iter_mut().filter(|r| r.arm == "A") {
+            run.retention = Some((0, 0));
+        }
+        assert_eq!(verdict(&blind).verdict, Verdict::NotMeasurable);
         let table = analyze(&runs).table;
         let row = table.iter().find(|row| row.arm == "C").unwrap();
         assert_eq!(row.needles_unseen, 60);
