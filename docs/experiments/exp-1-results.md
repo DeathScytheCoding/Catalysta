@@ -1,6 +1,6 @@
 # EXP-1 results: context management at a 32k window
 
-**Status:** all 60 scored runs and their retention probes are complete (2026-12-23). The decision rule gives **ITERATE**; the gate decision is proposed as D-071 in [`DECISIONS.md`](../DECISIONS.md) and **awaits the Product Owner's confirmation**. This file is the record that spec §6.10's evidence rule requires.
+**Status:** all 60 scored runs and their retention probes are complete (2026-12-23). The decision rule gives **ITERATE**; the Product Owner confirmed the gate decision on 2026-12-23 (D-071 in [`DECISIONS.md`](../DECISIONS.md)). This file is the record that spec §6.10's evidence rule requires.
 
 ## 1. What was run
 

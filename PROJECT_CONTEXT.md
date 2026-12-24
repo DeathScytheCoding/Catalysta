@@ -355,12 +355,11 @@ so fields match the frontend. Without it, IPC throws `missing field <snake_case>
 ## Resume Here
 
 **Sprint 7: EXP-1 is complete (2026-12-23).** All 60 scored runs and their retention probes are done; results in
-[`docs/experiments/exp-1-results.md`](docs/experiments/exp-1-results.md) (run data in `Catalysta-pilot\out-scored`). The decision
-rule gives **ITERATE**, proposed as D-071 with a remediation focus (K-040 to K-042) and the re-run's design problems. Nothing is
-pushed. Next: the PO confirms D-071; then the PO reviews the Sprint Review in [`plans/sprint-7.md`](plans/sprint-7.md) and approves
-the push and pull request.
+[`docs/experiments/exp-1-results.md`](docs/experiments/exp-1-results.md) (run data in `Catalysta-pilot\out-scored`). The gate is
+**ITERATE**, confirmed by the PO (D-071) with a remediation focus (K-040 to K-042, early-requirement regressions). Sprint 7 is
+approved and its pull request is open; it closes when that merges. Next after the merge: Sprint 08 (dev-standards migration).
 
-**Open for the PO:** confirm D-071 (ITERATE), its remediation focus and the re-run design problems; the order of the remediation sprint
+**Open for the PO:** the re-run design problems in D-071; the order of the remediation sprint
 and the refactor sprint after Sprint 08 (the dev-standards migration, authorized to start once Sprint 7 merges); K-039 and K-033.
 
 **EXP-1 endpoint (from the PO):** `http://127.0.0.1:8080` (PolyStrata), model `qwen4-35b-a3b-ud-q3_k_xl` at reasoning
