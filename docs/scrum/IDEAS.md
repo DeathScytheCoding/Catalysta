@@ -1,0 +1,12 @@
+# Ideas
+
+Raw ideas, in any order and any wording. The agent turns them into backlog items and marks each one with the
+backlog IDs it became. Processed ideas stay here as a record.
+
+## New
+
+- Sprint 7 retro action: before freezing an experiment, check that every threshold is reachable and every probe can discriminate (for the EXP-1 re-run, D-071)
+
+## Processed
+
+<!-- Example: - Users should be able to sign in → B-001, B-002 -->
