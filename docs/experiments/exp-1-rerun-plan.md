@@ -52,6 +52,9 @@ and `AC-EX-5` (108 of 102) on W2.
 If no app passes the rule after two rounds, the choice between a different bar and stopping goes to the user. A different bar would be a
 weakened threshold and needs its own decision.
 
+A hidden test may check only what the prompt states. EXP-1's REQ-21 test for ledgerly assumed that `transactions` is a list, which the prompt
+does not say, and failed a run for it (results §4.5). Each new suite is checked line by line against its prompt.
+
 ## 4. Needle rule
 
 - A needle is a fact in a file the agent has to read early, or in the output of a command the task tells it to run.

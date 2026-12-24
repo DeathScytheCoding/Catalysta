@@ -77,7 +77,7 @@ Cannot continue until the user answers or something outside the project changes.
 
 | ID | Backlog item | Blocker or decision |
 | --- | --- | --- |
-| B-012 | Early-requirement regression review | Needs four EXP-1 run folders and `runner.log` from the user's machine (list in the sprint file, "Needed from you") |
+| — | Nothing here | |
 
 ## Verify
 
@@ -93,6 +93,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-009 | Repeated compaction under pressure | Compactions per 100 steps in the live smoke runs (B-015) |
 | B-010 | Fold summary length rejections | First-reply validity in the live smoke runs (B-015) |
 | B-011 | Large-file write guidance | Windows CI; use of append in the live smoke runs (B-015) |
+| B-012 | Early-requirement regression review | Read results §4.5; decide on K-048 |
 | B-013 | Experiment threshold check | Read the re-run's design |
 | B-014 | Retention needles in files | Windows CI |
 | B-015 | Remediation smoke runs | Live runs on the user's machine, after a go-ahead: `run-smoke.ps1 -Build`, then `-DryRun`, then without a switch (`experiments/exp-1-rerun/README.md`); then the comparison with EXP-1 |

@@ -66,7 +66,7 @@ With B in C's place (GO-TRUNCATION-FIRST): `AC-EX-2` fails (W1 6 < 8; W2 97 < 11
 
 ### 4.1 The two collapsed runs
 
-- **C, ledgerly r0 (1 of 30).** Early on, the model began rebuilding its app file from two separate draft files. The first seven compactions used the mechanical fallback digest (once the summarizer request did not fit the budget; once the model's summary omitted the two draft files), and that digest keeps files, commands and errors but not intent, so the plan was lost. The model then took its half-rebuilt file for broken code, deleted its drafts, re-read the file repeatedly, and rewrote it from scratch, finishing as the 75 minutes ran out with `account add --type` rejected, which failed 29 of 30 tests at setup. Later summaries carried every earlier one (about 13,600 characters each), so compaction freed little and recurred every few steps. Two folds happened; neither caused it. Arm A met the same compaction pressure on this block and scored 30. Logged as **K-041** (fallback loses the plan; absorbed summaries grow) and **K-042** (no supported way to write a large file in pieces; the system prompt already asks for parts, D-058, but the tools have no append).
+- **C, ledgerly r0 (1 of 30).** Early on, the model began rebuilding its app file from two separate draft files. (*Corrected in §4.5: one compaction, not seven.*) The first seven compactions used the mechanical fallback digest (once the summarizer request did not fit the budget; once the model's summary omitted the two draft files), and that digest keeps files, commands and errors but not intent, so the plan was lost. The model then took its half-rebuilt file for broken code, deleted its drafts, re-read the file repeatedly, and rewrote it from scratch, finishing as the 75 minutes ran out with `account add --type` rejected, which failed 29 of 30 tests at setup. Later summaries carried every earlier one (about 13,600 characters each), so compaction freed little and recurred every few steps. Two folds happened; neither caused it. Arm A met the same compaction pressure on this block and scored 30. Logged as **K-041** (fallback loses the plan; absorbed summaries grow) and **K-042** (no supported way to write a large file in pieces; the system prompt already asks for parts, D-058, but the tools have no append).
 - **D, mdsite r0 (4 of 21).** The run spent its 400 steps in 38 minutes, most of them short debugging commands (46 one-off `python -c` checks) around a file it had written in parts, ending with a duplicated definition and an output layout the suite could not find. Steps, not time, ran out.
 
 ### 4.2 Other observations
@@ -84,6 +84,21 @@ One run (t2 r1, A) raised two flags. Both commands searched `*.rs` inside the ru
 ### 4.4 Review fixes after the runs (D-072, post-hoc)
 
 A review of the pull request found three defects; each is fixed, and none changes a result here. Summarizer requests rejected as too long were not counted in M2 (the scored runs' log has none). Absorbing a summary dropped any entry that spanned two lines (the frozen runner had this; Arms A and C ran with it). Probe scoring ignored short words and matched numbers by stem; re-scoring every stored probe reply with the stricter rule changed 0 verdicts.
+
+### 4.5 Why early requirements were lost (B-012, 2026-12-24, post-hoc)
+
+The four runs that lost early requirements were traced from their ledgers and `runner.log`. No verdict or score changes. Steps count model requests.
+
+| Run | Lost | When | Cause |
+|---|---|---|---|
+| C ledgerly r0 | all 4 (REQ-21 to 24) | never working; the final file broke them at step 58 | `cmd_account` parses `account add ... --type` with no options allowed, so every test fails in its setup. After step 58 the model wrote on until step 68, checked only that the file parses (step 69), and spent steps 70 to 79 re-reading it across six compactions. It never ran a command of the program |
+| B mdsite r1 | 3 (REQ-18, 19, 21) | step 13 | The generated index page is listed as `index.md`, so any build with `--base-url` crashes. Compaction did not cause the bug but prevented its repair, see below |
+| D ledgerly r1 | 1 (REQ-21) | step 8 | The ledger file stores transactions as an object keyed by id. The hidden test reads `transactions[0]`, and the prompt never says that it must be a list. Not a context loss |
+| D mdsite r0 | 2 (REQ-18, 21) | step 7 | The draft filter is inverted (`if draft or drafts`), so a normal build renders 0 pages. The model wrote 134 debug scripts, most of them repeating the same wrong condition, while the sliding window dropped the earlier ones. After step 32 it never edited `mdsite.py` again |
+
+**B mdsite r1 is the clearest case of compaction losing a decision.** The model's last edit was at step 47. After that, until step 125, it came back to the same fault in its error class in the reasoning of 22 steps, often naming the repair, and never made it. At step 73 it also found the `index.md` bug and wrote "Fix."; it was compacted at step 74, and the repair was never made. After step 47 the visible text named the error class only once, at step 92; otherwise it said things like "let me re-read the tests". Compaction does not show reasoning to the summarizer. Some summaries did list the error class as an open mismatch, taken from test output, so the missing reasoning is a likely cause and not a proven one. Logged as **K-048**; the fixes of Sprint 09 (B-008 to B-011) do not cover it.
+
+**Correction to §4.1.** Ledgerly r0's Arm C run used the fallback digest for **one** compaction, not for its first seven: the first, at step 27, because the summarizer request did not fit the budget. (A fold summary also fell back, at step 25, for length: 344 and 280 tokens against a cap of 215; it was not committed.) The rejected digest that left out `_part_a.py` and `_part_b.py`, at step 37, passed on its second attempt. The other sixteen compactions used model summaries. The model deleted its drafts at step 31, after two of them, whose task lines described reading the file and not the rewrite. Over all arms, 8 of 399 compactions used the fallback.
 
 ## 5. Problems for the re-run's design
 

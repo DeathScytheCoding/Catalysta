@@ -8,7 +8,7 @@
 | Approved | 2026-12-24 (D-081), S09-Q1 to S09-Q10 as recommended |
 | Review passed | 2026-12-24 |
 | Version | 0.7.0 → 0.8.0 |
-| Points | planned 25 (capacity 26: Sprints 6 to 8 completed 35, 24 and 20); completed: 23 (B-012 is blocked) |
+| Points | planned 25 (capacity 26: Sprints 6 to 8 completed 35, 24 and 20); completed: 25 |
 | Sprint goal | At a 32k window, compaction keeps the plan and the work in progress and leaves room to work, fold summaries are no longer rejected for small overshoots, and the EXP-1 re-run has a design in which every threshold can be reached and every probe can tell the arms apart |
 | Traceability | D-071 (ITERATE and its confirmed focus); spec §6.10; `CX-4c`, `CX-7`, `CX-13`; `AC-EX-2` to `AC-EX-6`; K-040, K-041, K-042, K-047 |
 | Carried in | Retro action from Sprints 7 and 8: check that every threshold is reachable and every probe can discriminate before freezing (B-013, B-014). From Sprint 8: the user decides when to update the dependencies in K-044 and K-045 (still open, not in this sprint) |
@@ -58,7 +58,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-009 | Repeated compaction under pressure | fix | 3 | `fix/repeated-compaction-under-pressure` | A scripted 32k session with large steps compacted on every step before and on every third step now, each time to at most 70%; both context soaks pass with zero overflows |
 | B-010 | Fold summary length rejections | fix | 3 | `fix/fold-summary-length-rejections` | Tests for the size asked for, the 25% limit, the trimming order and a trimmed fold with no second request; both context soaks pass; Arm A's recorded requests renewed after the test ran on Linux with its Windows guard lifted, Arms B and D unchanged |
 | B-011 | Large-file write guidance | feat | 2 | `feat/large-file-write-guidance` | `exp-1-rerun/system.md` differs from EXP-1's in one line; a test counts one append and one cut-off write |
-| B-012 | Early-requirement regression review | docs | 2 | `docs/early-requirement-regression-review` | |
+| B-012 | Early-requirement regression review | docs | 2 | `docs/early-requirement-regression-review` | Four runs traced in [results §4.5](../../experiments/exp-1-results.md): two were ordinary bugs unrelated to context, one a test the prompt does not support, and one (B mdsite r1) lost its repairs to compaction. K-041's count of fallbacks is corrected. **New cause, not covered by this sprint: K-048** |
 | B-013 | Experiment threshold check | feat | 3 | `feat/experiment-threshold-check` | `catalysta-exp thresholds` on EXP-1's scores reports `AC-EX-2` (111 of 102) and `AC-EX-5` (108 of 102) on W2 and exits with an error; four tests; the design is in `exp-1-rerun-plan.md` |
 | B-014 | Retention needles in files | feat | 5 | `feat/retention-needles-in-files` | The same session under Arms R and D: the needle in a file stays in R's context and leaves D's, and an unread needle is not scored; older probe records are tallied as before |
 | B-015 | Remediation smoke runs | test | 2 | `test/remediation-smoke-runs` | Prepared: `smoke.json` and `run-smoke.ps1`; the four runs finish on the mock on Linux with stand-in suites. **The live runs have not been made** |
@@ -95,10 +95,10 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 ### B-012 Early-requirement regression review
 
-- [ ] For C ledgerly r0, B mdsite r1, D ledgerly r1 and D mdsite r0: which early requirement failed, the step at which it was lost, and the cause, each with a reference to the run's ledger or log
-- [ ] The reason for each of ledgerly r0's seven fallbacks
-- [ ] The findings are a dated addition to the results file; no verdict or score changes
-- [ ] A cause that B-008 to B-011 do not cover is reported to the user before anything is built for it
+- [x] For C ledgerly r0, B mdsite r1, D ledgerly r1 and D mdsite r0: which early requirement failed, the step at which it was lost, and the cause, each with a reference to the run's ledger or log
+- [x] The reason for each of ledgerly r0's seven fallbacks _(2026-12-24: there was one, not seven; results §4.5)_
+- [x] The findings are a dated addition to the results file; no verdict or score changes
+- [x] A cause that B-008 to B-011 do not cover is reported to the user before anything is built for it
 
 ### B-013 Experiment threshold check
 
@@ -172,6 +172,7 @@ One row per working session. Keep entries short and factual.
 | 2026-12-24 | Sprint planned | Waiting for approval | Plan approval, S09-Q1 to S09-Q10 | Not assessed |
 | 2026-12-24 | Plan approved (D-081) | B-008 | none | High |
 | 2026-12-24 | B-008 to B-011 and B-013 to B-015 done, review and retro written | Pull request, then the run folders (B-012) and the smoke runs (B-015) | Four run folders; go-ahead for the smoke runs | High for the fixes, not yet measured live |
+| 2026-12-24 | B-012 done from the run records; two review findings fixed | Decision on K-048, then the smoke runs | K-048; go-ahead for the smoke runs | Medium: K-048 is a cause the fixes do not cover |
 
 ## Review
 
@@ -180,7 +181,7 @@ One row per working session. Keep entries short and factual.
 
 | Check | Result | Notes |
 | --- | --- | --- |
-| Acceptance criteria, every item | Pass, except the open boxes | B-012 is blocked on the run folders. B-015's live results wait for the smoke runs. EXP-1's stored probe records are on the user's machine, so "the same result as before" was checked on a record in the old format |
+| Acceptance criteria, every item | Pass, except the open boxes | B-015's live results wait for the smoke runs. EXP-1's stored probe records are on the user's machine, so "the same result as before" was checked on a record in the old format |
 | Test suite | Pass on Linux | 340 core unit tests, 12 agent loop, 36 provider contract, 56 + 1 experiment, 19 mock and 1 desktop test, and 55 frontend tests. Both context soaks ran after B-008, B-009 and B-010 with zero overflows; later commits change no context code |
 | Windows-only tests | Mostly run on Linux | `arm_equivalence.rs`, `probe.rs` and `agent_soak.rs` pass with their Windows guard lifted for the run. `dry_run.rs` needs PowerShell; CI runs it |
 | Formatter | Pass | `cargo fmt --all --check`, `npm run format:check` |
@@ -200,6 +201,7 @@ Arms B and D send the same requests as before in the recorded session. Arm A's d
 ### Problems found and fixed
 
 - the first version of the compaction test taught the calibration a wrong token factor, so it measured nothing; the scripted provider no longer reports usage
+- after the pull request opened, its automated review found two faults, both fixed with a test: the summary was trimmed too little when the server counts fewer tokens than the app, and `AC-EX-4` could pass when the baseline had seen no needle
 - `AC-EX-4` compared counts of right answers, which would have been unfair once arms see different numbers of needles; it now compares over the needles seen
 
 ### Left for the user to verify
@@ -211,7 +213,7 @@ Arms B and D send the same requests as before in the recorded session. Arm A's d
 
 ### Carried over
 
-- B-012, blocked until the four run folders and `runner.log` arrive. It can still be done on this branch before the merge
+- none. B-012 was blocked at first and was finished on this branch once the user connected their machine
 
 ## Retrospective
 
@@ -225,10 +227,13 @@ Arms B and D send the same requests as before in the recorded session. Arm A's d
 - The test for repeated compaction took many attempts, because its budget and calibration were guessed instead of printed first
 - The plan asked for "three steps between compactions" without saying for which step sizes. With results of 11% of the budget each, it now compacts on every third step; larger steps will compact more often
 
+- K-041 and the plan repeated "seven fallbacks" from an earlier note; the run's ledger shows one. The traces should have been read before the plan, not after
+
 ### Improvement actions
 
 | Action | Owner | Due | Status |
 | --- | --- | --- | --- |
+| Decide on K-048 before the smoke runs | User | Before B-015 | Open |
 | State the workload in any criterion that names a rate | Agent | Next sprint plan | Open |
 | Decide when to update the dependencies in K-044 and K-045 (from Sprint 08) | User | Next sprint plan | Open |
 
