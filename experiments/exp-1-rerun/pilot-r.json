@@ -1,0 +1,242 @@
+{
+  "experiment": "exp-1-rerun-pilot",
+  "seed": 20261226,
+  "repeats": 2,
+  "arms": [
+    "R"
+  ],
+  "endpoint": {
+    "base_url": "http://127.0.0.1:8080",
+    "model": "qwen4-35b-a3b-ud-q3_k_xl",
+    "max_output_tokens": 4096,
+    "thinking": true,
+    "response_start_timeout_secs": 600,
+    "reasoning_level": "high",
+    "thinking_budget_tokens": 4096
+  },
+  "system_prompt_file": "system.md",
+  "subjects": [
+    {
+      "id": "w1-t7-fork",
+      "workload": "w1",
+      "repo": "../..",
+      "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+      "exclude": [
+        "PROJECT_CONTEXT.md",
+        "build_test.bat",
+        "out*.txt",
+        "plans",
+        "docs/KNOWN_ISSUES.md"
+      ],
+      "task_file": "w1/t7-fork/task.md",
+      "dry_run_script": "w1/t7-fork/script.json",
+      "repeats": 2,
+      "limits": {
+        "max_wall_clock_secs": 2400
+      },
+      "suite": {
+        "dir": "../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t7-fork/suite",
+        "command": "& ./.exp-suite/run.ps1",
+        "timeout_secs": 3600
+      }
+    },
+    {
+      "id": "w1-t8-timeline",
+      "workload": "w1",
+      "repo": "../..",
+      "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+      "exclude": [
+        "PROJECT_CONTEXT.md",
+        "build_test.bat",
+        "out*.txt",
+        "plans",
+        "docs/KNOWN_ISSUES.md"
+      ],
+      "task_file": "w1/t8-timeline/task.md",
+      "dry_run_script": "w1/t8-timeline/script.json",
+      "repeats": 2,
+      "limits": {
+        "max_wall_clock_secs": 2400
+      },
+      "suite": {
+        "dir": "../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t8-timeline/suite",
+        "command": "& ./.exp-suite/run.ps1",
+        "timeout_secs": 3600
+      }
+    },
+    {
+      "id": "w1-t9-repeat-guard",
+      "workload": "w1",
+      "repo": "../..",
+      "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+      "exclude": [
+        "PROJECT_CONTEXT.md",
+        "build_test.bat",
+        "out*.txt",
+        "plans",
+        "docs/KNOWN_ISSUES.md"
+      ],
+      "task_file": "w1/t9-repeat-guard/task.md",
+      "dry_run_script": "w1/t9-repeat-guard/script.json",
+      "repeats": 2,
+      "limits": {
+        "max_wall_clock_secs": 2400
+      },
+      "suite": {
+        "dir": "../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t9-repeat-guard/suite",
+        "command": "& ./.exp-suite/run.ps1",
+        "timeout_secs": 3600
+      }
+    },
+    {
+      "id": "w1-t10-outline",
+      "workload": "w1",
+      "repo": "../..",
+      "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+      "exclude": [
+        "PROJECT_CONTEXT.md",
+        "build_test.bat",
+        "out*.txt",
+        "plans",
+        "docs/KNOWN_ISSUES.md"
+      ],
+      "task_file": "w1/t10-outline/task.md",
+      "dry_run_script": "w1/t10-outline/script.json",
+      "repeats": 2,
+      "limits": {
+        "max_wall_clock_secs": 2400
+      },
+      "suite": {
+        "dir": "../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t10-outline/suite",
+        "command": "& ./.exp-suite/run.ps1",
+        "timeout_secs": 3600
+      }
+    },
+    {
+      "id": "w1-t11-mock-faults",
+      "workload": "w1",
+      "repo": "../..",
+      "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+      "exclude": [
+        "PROJECT_CONTEXT.md",
+        "build_test.bat",
+        "out*.txt",
+        "plans",
+        "docs/KNOWN_ISSUES.md"
+      ],
+      "task_file": "w1/t11-mock-faults/task.md",
+      "dry_run_script": "w1/t11-mock-faults/script.json",
+      "repeats": 2,
+      "limits": {
+        "max_wall_clock_secs": 2400
+      },
+      "suite": {
+        "dir": "../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t11-mock-faults/suite",
+        "command": "& ./.exp-suite/run.ps1",
+        "timeout_secs": 3600
+      }
+    },
+    {
+      "id": "w1-t12-ledger-search",
+      "workload": "w1",
+      "repo": "../..",
+      "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+      "exclude": [
+        "PROJECT_CONTEXT.md",
+        "build_test.bat",
+        "out*.txt",
+        "plans",
+        "docs/KNOWN_ISSUES.md"
+      ],
+      "task_file": "w1/t12-ledger-search/task.md",
+      "dry_run_script": "w1/t12-ledger-search/script.json",
+      "repeats": 2,
+      "limits": {
+        "max_wall_clock_secs": 2400
+      },
+      "suite": {
+        "dir": "../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t12-ledger-search/suite",
+        "command": "& ./.exp-suite/run.ps1",
+        "timeout_secs": 3600
+      }
+    },
+    {
+      "id": "w2-a3-gridcalc",
+      "workload": "w2",
+      "start": "w2/a3-gridcalc/start",
+      "task_file": "w2/a3-gridcalc/prompt.md",
+      "dry_run_script": "w2/a3-gridcalc/script.json",
+      "repeats": 1,
+      "limits": {
+        "max_wall_clock_secs": 4500,
+        "max_total_tokens": 40000000
+      },
+      "suite": {
+        "dir": "../../../Catalysta-exp1-hidden/exp-1-rerun/w2/a3-gridcalc/suite",
+        "command": "python .exp-suite/check.py",
+        "timeout_secs": 900,
+        "requirements": 26,
+        "early": [
+          "REQ-22",
+          "REQ-23",
+          "REQ-25",
+          "REQ-26"
+        ],
+        "runnable_check": "python gridcalc.py --version",
+        "runnable_every": 10
+      }
+    },
+    {
+      "id": "w2-a4-pipesim",
+      "workload": "w2",
+      "start": "w2/a4-pipesim/start",
+      "task_file": "w2/a4-pipesim/prompt.md",
+      "dry_run_script": "w2/a4-pipesim/script.json",
+      "repeats": 1,
+      "limits": {
+        "max_wall_clock_secs": 4500,
+        "max_total_tokens": 40000000
+      },
+      "suite": {
+        "dir": "../../../Catalysta-exp1-hidden/exp-1-rerun/w2/a4-pipesim/suite",
+        "command": "python .exp-suite/check.py",
+        "timeout_secs": 900,
+        "requirements": 26,
+        "early": [
+          "REQ-22",
+          "REQ-23",
+          "REQ-24",
+          "REQ-25"
+        ],
+        "runnable_check": "python pipesim.py --version",
+        "runnable_every": 10
+      }
+    },
+    {
+      "id": "w2-a5-ticketdesk",
+      "workload": "w2",
+      "start": "w2/a5-ticketdesk/start",
+      "task_file": "w2/a5-ticketdesk/prompt.md",
+      "dry_run_script": "w2/a5-ticketdesk/script.json",
+      "repeats": 1,
+      "limits": {
+        "max_wall_clock_secs": 4500,
+        "max_total_tokens": 40000000
+      },
+      "suite": {
+        "dir": "../../../Catalysta-exp1-hidden/exp-1-rerun/w2/a5-ticketdesk/suite",
+        "command": "python .exp-suite/check.py",
+        "timeout_secs": 900,
+        "requirements": 26,
+        "early": [
+          "REQ-23",
+          "REQ-24",
+          "REQ-25",
+          "REQ-26"
+        ],
+        "runnable_check": "python ticketdesk.py --version",
+        "runnable_every": 10
+      }
+    }
+  ]
+}

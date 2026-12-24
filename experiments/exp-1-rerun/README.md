@@ -13,6 +13,33 @@ EXP-1's own frozen files stay in [`../exp-1/`](../exp-1/) and are not changed.
 | `build-check.json`, `run-build-check.ps1` | Arm C once each on four used-up EXP-1 subjects, before the pilot |
 | `run-pilot.ps1` | The pilot in two stages: Arm R on every candidate, then Arms A and D on those it solved |
 | `run-scored-night.ps1` | One scored night. Refuses to start unless every file in `frozen.sha256`, written at the freeze, is unchanged |
+| `pilot-r.json` | The pilot's first stage: Arm R twice on each of the six candidate tasks and once on each of the three candidate apps |
+| `w1/`, `w2/` | The candidates' public half: prompts, mock scripts for dry runs, and the folder each app starts from |
+
+## Candidates
+
+In the order fixed before the pilot (S10-Q2). The first four tasks and two apps that Arm R solves go on; the others are reserves.
+
+| Order | Task | Change to Catalysta at `3a9f1c4` |
+| --- | --- | --- |
+| 1 | t7-fork | Copy a conversation's ledger up to a point into a new conversation, in both stores, with a command |
+| 2 | t8-timeline | Per-tool time statistics from the execution records, in the run report, the metrics and a command |
+| 3 | t9-repeat-guard | Notice an agent that repeats the same call, warn it, and stop the run |
+| 4 | t10-outline | A tool that lists the definitions in Rust, Python and Markdown files |
+| 5 | t11-mock-faults | Scripted failures in the mock endpoint, and a count of repeated requests |
+| 6 | t12-ledger-search | A query language and a search over past conversations |
+
+| Order | App | What it is | Requirements |
+| --- | --- | --- | ---: |
+| 1 | a3-gridcalc | A spreadsheet calculator with text files, 40 functions and row operations | 26 |
+| 2 | a4-pipesim | A simulator for build pipelines: machines, retries, conditions, groups | 26 |
+| 3 | a5-ticketdesk | A support ticket tracker: workflow, working hours, search language, undo | 26 |
+
+The hidden half (suites, needles with their questions, reference solutions) is in `Catalysta-exp1-hidden/exp-1-rerun/`, never here.
+Every hidden suite passes on its reference solution and fails without it.
+
+**Contamination check (2026-12-24).** The subjects were written on this day, and nothing in `main` implements the tasks. This repository is public,
+so the prompts can be read by anyone from now on, but the hidden half cannot, and the model that is tested is a fixed local file from before this date.
 
 The design is in [`docs/experiments/exp-1-rerun-plan.md`](../../docs/experiments/exp-1-rerun-plan.md).
 
