@@ -61,13 +61,12 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-020 | Re-run launchers and checks | Sprint 10 (waiting for approval) |
-| B-021 | Re-run repository tasks | Sprint 10 (waiting for approval) |
-| B-022 | Re-run apps | Sprint 10 (waiting for approval) |
-| B-023 | Re-run build check and pilot | Sprint 10 (waiting for approval) |
-| B-024 | Re-run subject freeze | Sprint 10 (waiting for approval) |
-| B-025 | Re-run scored runs | Sprint 10 (waiting for approval) |
-| B-026 | Re-run results and gate decision | Sprint 10 (waiting for approval) |
+| B-021 | Re-run repository tasks | Sprint 10 |
+| B-022 | Re-run apps | Sprint 10 |
+| B-023 | Re-run build check and pilot | Sprint 10 |
+| B-024 | Re-run subject freeze | Sprint 10 |
+| B-025 | Re-run scored runs | Sprint 10 |
+| B-026 | Re-run results and gate decision | Sprint 10 |
 
 ## In progress
 
@@ -75,7 +74,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-020 | Re-run launchers and checks | Sprint 10 |
 
 ## Blocked / needs decision
 

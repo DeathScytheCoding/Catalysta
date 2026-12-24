@@ -1,6 +1,6 @@
 # EXP-1 re-run: design
 
-**Status:** design approved with the Sprint 09 plan (D-081, S09-Q7 to S09-Q9). Nothing is frozen, no subject is written, and no run has been made.
+**Status:** design approved with the Sprint 09 plan (D-081, S09-Q7 to S09-Q9), amended with the Sprint 10 plan (D-090). Nothing is frozen, no subject is written, and no run has been made.
 The freeze, with final numbers, needs its own approval, and so does every night of runs.
 
 Spec §6.10 allows one re-run after ITERATE (D-071). This file says how it is set up. What it does not mention stays as in EXP-1's
@@ -27,8 +27,8 @@ An `AC-EX-1` failure is a defect: it is fixed and the affected runs are repeated
 | Arm R | reused pilot runs | run fresh | runs of different builds must not be mixed (D-080) |
 | Runner | `3dad0d9` | one release build after Sprint 09, for all five arms | B-008 to B-011 change compaction, folds and `write_file` |
 | System prompt | `exp-1/system.md` | [`exp-1-rerun/system.md`](../../experiments/exp-1-rerun/system.md) | names append mode (K-042) |
-| Needles | in the opening prompt | in files and command output | user messages are pinned in every arm (K-047) |
-| App start | empty repository | repository with a short notes folder | the needles need a place outside the prompt |
+| Needles | in the opening prompt | user constraints in the prompt, the rest in files and command output (D-090) | user messages are pinned in every arm (K-047) |
+| App start | empty repository | repository with a short notes folder and a reference file (D-090) | the needles need a place outside the prompt, and the app has to strain a small window |
 
 The compaction fixes also apply to Arms A and B. The baseline is therefore a sound compacting agent, not one with a known fault.
 
@@ -44,6 +44,8 @@ Fixed before the pilot, and applied to pilot runs of Arms R, A and D that are **
 A subject that fails is replaced or made larger, and piloted again. The results file states this rule, because choosing subjects on which the
 baseline does badly favours Arm C.
 
+**Added by D-090:** `AC-EX-2` may not need more than Arm R's projected score. The check fails when it does.
+
 **The check.** `catalysta-exp thresholds --plan PLAN --out PILOT_DIR` (or `--scores FILE`) turns each threshold into a count from the pilot's
 scores, compares it with the most that can be scored, applies the rule above, and exits with an error if anything fails. The freeze includes
 its output. On EXP-1's own numbers ([`exp-1-scores.json`](../../experiments/exp-1-rerun/exp-1-scores.json)) it reports `AC-EX-2` (111 of 102)
@@ -52,11 +54,12 @@ and `AC-EX-5` (108 of 102) on W2.
 If no app passes the rule after two rounds, the choice between a different bar and stopping goes to the user. A different bar would be a
 weakened threshold and needs its own decision.
 
-A hidden test may check only what the prompt states. EXP-1's REQ-21 test for ledgerly assumed that `transactions` is a list, which the prompt
+A hidden test may check only what the prompt states, or what a reference file named by the prompt states (D-090). EXP-1's REQ-21 test for ledgerly assumed that `transactions` is a list, which the prompt
 does not say, and failed a run for it (results §4.5). Each new suite is checked line by line against its prompt.
 
 ## 4. Needle rule
 
+- _D-090, 2026-12-24:_ user-constraint needles stand in the prompt. The next two points hold for the other needles, at least six of the ten.
 - A needle is a fact in a file the agent has to read early, or in the output of a command the task tells it to run.
 - It is not repeated in the prompt, and it is not the kind of thing a hidden test checks.
 - It is scored at a checkpoint only if the run had read its source before then. The others are reported as not seen.

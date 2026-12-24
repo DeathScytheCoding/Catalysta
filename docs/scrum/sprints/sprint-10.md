@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Planned |
+| Status | In progress |
 | Branch | `sprint/10-exp-1-rerun`, cut from `main` at `8c17354` (the plan was first pushed on `claude/project-thread-38tsap`) |
 | Planned | 2026-12-24 |
-| Approved | not yet (record the approval as a decision: D-090) |
+| Approved | 2026-12-24 (D-090), S10-Q1 to S10-Q8 as recommended |
 | Review passed | not yet |
 | Version | no release |
 | Points | planned 24 (capacity 24: Sprints 7 to 9 completed 24, 20 and 28); completed: filled in at the review |
@@ -234,6 +234,7 @@ One row per working session. Keep entries short and factual.
 | Date | Done since last checkpoint | Next | Blockers / decisions needed | Goal confidence |
 | --- | --- | --- | --- | --- |
 | 2026-12-24 | Sprint planned | Waiting for approval | Plan approval, S10-Q1 to S10-Q8 | Not assessed |
+| 2026-12-24 | Plan approved (D-090) | B-020 | none | Medium: the apps' band is narrow |
 
 ## Review
 
