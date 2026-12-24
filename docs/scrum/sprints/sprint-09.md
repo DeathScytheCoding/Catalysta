@@ -55,7 +55,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
 | B-008 | Plan loss during compaction | fix | 5 | `fix/plan-loss-during-compaction` | Tests for the capped transcript, the completed file list, the carried section and the rebuilt-from-drafts session; 335 core tests and both context soaks pass on Linux |
-| B-009 | Repeated compaction under pressure | fix | 3 | `fix/repeated-compaction-under-pressure` | |
+| B-009 | Repeated compaction under pressure | fix | 3 | `fix/repeated-compaction-under-pressure` | A scripted 32k session with large steps compacted on every step before and on every third step now, each time to at most 70%; both context soaks pass with zero overflows |
 | B-010 | Fold summary length rejections | fix | 3 | `fix/fold-summary-length-rejections` | |
 | B-011 | Large-file write guidance | feat | 2 | `feat/large-file-write-guidance` | |
 | B-012 | Early-requirement regression review | docs | 2 | `docs/early-requirement-regression-review` | |
