@@ -27,11 +27,9 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 1. The smoke runs are done and judged: go on ([report](docs/experiments/exp-1-rerun-smoke.md)).
 2. After pull request 16 is merged: merge `main` into the sprint branch, run `build.ps1`, then the build check and the pilot (approved, D-091).
-3. Settle K-057 (which tests a task's oracle counts) before the pilot.
 
 ## Waiting on the user
 
-- The decision on K-057.
 - Merge of pull request 16 before the build.
 - The tag `0.8.0` on `8c17354`.
 - Confirm that the 2026-12-21 decision may be D-074 instead of a second D-071.

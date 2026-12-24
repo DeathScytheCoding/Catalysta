@@ -25,6 +25,7 @@ An `AC-EX-1` failure is a defect: it is fixed and the affected runs are repeated
 | Thresholds | `AC-EX-1` to `AC-EX-7` | the same, none weakened | S09-Q7 |
 | Repeats | 2 | 3, final number at the freeze | two repeats show only very large differences |
 | Arm R | reused pilot runs | run fresh | runs of different builds must not be mixed (D-080) |
+| Task oracle | any failing test fails the run | the hidden test and the tests that exist at the pinned commit (D-092) | §6.10 speaks of the existing suite (K-057) |
 | Runner | `3dad0d9` | one release build after Sprint 09, for all five arms | B-008 to B-011 change compaction, folds and `write_file` |
 | System prompt | `exp-1/system.md` | [`exp-1-rerun/system.md`](../../experiments/exp-1-rerun/system.md) | names append mode (K-042) |
 | Needles | in the opening prompt | user constraints in the prompt, the rest in files and command output (D-090) | user messages are pinned in every arm (K-047) |
