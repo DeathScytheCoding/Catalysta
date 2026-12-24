@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Planned |
+| Status | In progress |
 | Branch | `sprint/08-standards-migration`, cut from `main` at `34602fe` (the Sprint 7 merge, tagged `v0.7.0`) |
 | Planned | 2026-12-23 |
-| Approved | not yet (record the approval as a decision: D-073) |
+| Approved | 2026-12-24 (D-073), S08-Q1 to S08-Q6 as recommended |
 | Review passed | not yet |
 | Version | v0.7.0 → no release (the manifests are brought up to 0.7.0 to match the existing tag; see "Expected version bump") |
 | Points | planned 19 (capacity 31: Sprints 5 to 7 completed 34, 35 and 24); completed: filled in at the review |
@@ -148,6 +148,7 @@ npm run build
 | Date | Done since last checkpoint | Next | Blockers / decisions needed | Goal confidence |
 | --- | --- | --- | --- | --- |
 | 2026-12-23 | Sprint planned | Waiting for approval | Plan approval, S08-Q1 to S08-Q6 | Not assessed |
+| 2026-12-24 | Plan approved (D-073) | B-001 | none | High |
 
 ## Review
 
