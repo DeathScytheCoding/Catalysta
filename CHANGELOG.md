@@ -5,6 +5,26 @@ This project uses [semantic versioning](https://semver.org). Version tags have n
 
 This file was written on 2026-12-24 from the sprint reviews, tags and commits. No release so far was packaged for download.
 
+## [0.8.0] - 2026-12-24
+
+Sprint 9. The context fixes that the first validation experiment called for, and the preparation of its repeat.
+
+### Added
+
+- The `write_file` tool can append, so a large file can be written in blocks (pull request 12)
+- For experiments: a check that a plan can reach its thresholds, retention facts planted in files, apps that start from a folder of notes, and counts of appended, cut-off and trimmed output
+
+### Changed
+
+- Compacting a long chat leaves more room, so it happens less often: it aims for 70% of the available context instead of anything that fits
+- Summaries are asked for a little under their limit, and one that is slightly too long is trimmed instead of requested again
+
+### Fixed
+
+- Compacting no longer loses what was being worked on: every summary now names the files changed last, the last command and the latest note
+- Compacting no longer falls back to a basic summary because a large file was written, or because the summary left out one changed file
+- The experiment runner no longer flags a folder whose name merely starts like the repository's (pull request 14)
+
 ## [0.7.0] - 2026-12-23
 
 Sprint 7, pull request 11.

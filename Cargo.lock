@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "catalysta-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "catalysta-mock",
@@ -355,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "catalysta-desktop"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "catalysta-core",
@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "catalysta-exp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "catalysta-core",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "catalysta-mock"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
