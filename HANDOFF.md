@@ -1,23 +1,22 @@
 # Handoff
 
-_Last updated: 2026-12-24 · Tool: Claude Code · Branch: sprint/09-exp-1-remediation_
+_Last updated: 2026-12-24 · Tool: Claude Code · Branch: claude/project-thread-38tsap_
 
 Rewritten at the end of every working session, so the next session (in any tool) can carry on.
 History lives in the sprint file's checkpoints; this file only says where things stand now.
 
 ## Active task
 
-Sprint 09, the EXP-1 remediation sprint ([sprint-09.md](docs/scrum/sprints/sprint-09.md)). All items are done and the review passed; B-015 still waits for its live runs. B-016 was added for a cause that B-012 found (K-048).
+Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). It is **planned and waits for the user's approval**. Do not write tasks, apps or code, and start no runs, before that.
 
 ## Current state
 
-- Sprint 08 is merged (pull request 13), and so are pull requests 12 (`write_file` append mode) and 14 (K-043). The version is now 0.8.0; after the merge, tag `0.8.0` on the merge commit (no `v`).
-- Everything is on `sprint/09-exp-1-remediation`, cut from `main` at `b891f0d`.
-- EXP-1's gate is ITERATE (D-071): one remediation sprint, then one re-run. Project memory waits for that.
+- Sprint 09 is merged (pull request 15, `8c17354`, version 0.8.0). The tag `0.8.0` is not pushed yet.
+- EXP-1's gate is ITERATE (D-071). The re-run is the only one allowed. Project memory waits for it.
 
 ## In flight
 
-- nothing
+- The dependency update for K-044 and K-045, in its own thread and pull request. It may use B-017 to B-019, D-083 to D-089 and K-049 to K-054.
 
 ## Tried and rejected
 
@@ -26,17 +25,18 @@ Sprint 09, the EXP-1 remediation sprint ([sprint-09.md](docs/scrum/sprints/sprin
 
 ## Next steps
 
-1. Merge the pull request, then the smoke runs.
-2. When the smoke runs are done, compare them with EXP-1 (table in `experiments/exp-1-rerun/README.md`) and recommend whether to go on.
-3. Then plan the re-run sprint from `docs/experiments/exp-1-rerun-plan.md`: subjects, pilot, threshold check, freeze, runs. The refactor sprint (D-052) still needs an order.
+1. On approval: record D-090, cut `sprint/10-exp-1-rerun` from `main`, bring the plan over, set the status to In progress, and update §6.10 and `docs/experiments/exp-1-rerun-plan.md` for the answers to S10-Q3 to S10-Q6.
+2. B-020, B-021 and B-022, which need no model runs.
+3. When the smoke runs are done, compare them with EXP-1 (table in `experiments/exp-1-rerun/README.md`) and judge them by the table in the sprint plan.
 
 ## Waiting on the user
 
-- Merge the Sprint 09 pull request.
+- Approval of the Sprint 10 plan and answers to S10-Q1 to S10-Q8.
 - A go-ahead for B-015's smoke runs.
+- The tag `0.8.0` on `8c17354`.
 - Confirm that the 2026-12-21 decision may be D-074 instead of a second D-071.
-- Decide when to update the dependencies in K-044 and K-045.
 
 ## Useful to know
 
-- EXP-1's model endpoint, its run records and the sibling folders `Catalysta-pilot` and `Catalysta-exp1-hidden` exist only on the user's machine; cloud sessions cannot reach them. Details: "Resume Here" in [docs/archive/project-context.md](docs/archive/project-context.md).
+- EXP-1's model endpoint, its run records and the sibling folders `Catalysta-pilot` and `Catalysta-exp1-hidden` exist only on the user's machine; cloud sessions cannot reach them without folder access. Details: "Resume Here" in [docs/archive/project-context.md](docs/archive/project-context.md).
+- This repository is public. Hidden suites, needle answers and reference solutions never go into it.

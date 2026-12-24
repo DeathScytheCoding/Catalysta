@@ -148,6 +148,13 @@ An item may move from Proposed to Ready only when:
 | B-014 | Retention needles in files | feat | P1 | 5 | §6.10; M7; AC-EX-4; D-071 |
 | B-015 | Remediation smoke runs | test | P1 | 2 | §6.10; D-071 |
 | B-016 | Decisions lost from reasoning | fix | P1 | 3 | CX-7; PR-7; D-082 |
+| B-020 | Re-run launchers and checks | test | P1 | 3 | §6.10; AC-EX-2; K-055 |
+| B-021 | Re-run repository tasks | test | P1 | 5 | §6.10 (W1); D-081 |
+| B-022 | Re-run apps | test | P1 | 5 | §6.10 (W2); D-081 |
+| B-023 | Re-run build check and pilot | test | P1 | 3 | §6.10; D-081; AC-EX-6 |
+| B-024 | Re-run subject freeze | test | P1 | 2 | §6.10 (Evidence rule) |
+| B-025 | Re-run scored runs | test | P1 | 3 | §6.10; M1 to M13 |
+| B-026 | Re-run results and gate decision | docs | P1 | 3 | §6.10; AC-EX-1 to AC-EX-7 |
 
 ## Items
 
@@ -1259,3 +1266,87 @@ An item may move from Proposed to Ready only when:
 - **Description:** Compaction carries what a thinking model found and decided in its reasoning, which the summarizer never saw.
 - **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-016 Decisions lost from reasoning"
 - **Notes:** 2026-12-24: added to Sprint 09 at the user's decision, after the review.
+
+### B-020 Re-run launchers and checks
+
+- **Type:** test
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** §6.10; AC-EX-2; K-055
+- **From idea:** K-055
+- **Depends on:** none
+- **Description:** Launchers for the re-run's build, build check, pilot and nights, and a threshold check that also compares the bar with Arm R.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-020 Re-run launchers and checks"
+- **Notes:** 2026-12-24: created with the Sprint 10 plan.
+
+### B-021 Re-run repository tasks
+
+- **Type:** test
+- **Priority:** P1
+- **Estimate:** 5
+- **Requirements:** §6.10 (W1); D-081
+- **From idea:** D-071
+- **Depends on:** folder access to the hidden material on the user's PC
+- **Description:** Six new tasks on Catalysta's repository with hidden suites, reference solutions and needles; four are used and two are reserves.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-021 Re-run repository tasks"
+- **Notes:** 2026-12-24: created with the Sprint 10 plan.
+
+### B-022 Re-run apps
+
+- **Type:** test
+- **Priority:** P1
+- **Estimate:** 5
+- **Requirements:** §6.10 (W2); D-081
+- **From idea:** D-071
+- **Depends on:** folder access to the hidden material on the user's PC
+- **Description:** Three new app prompts with a starting notes folder, hidden suites, reference apps and needles; two are used and one is a reserve.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-022 Re-run apps"
+- **Notes:** 2026-12-24: created with the Sprint 10 plan.
+
+### B-023 Re-run build check and pilot
+
+- **Type:** test
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** §6.10; D-081; AC-EX-6
+- **From idea:** D-071
+- **Depends on:** B-015's live runs; B-020 to B-022; the K-044 and K-045 update merged; the user's go-ahead and model server
+- **Description:** The one build, an unscored Arm C check on used-up subjects, and the pilot that admits the new subjects.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-023 Re-run build check and pilot"
+- **Notes:** 2026-12-24: created with the Sprint 10 plan.
+
+### B-024 Re-run subject freeze
+
+- **Type:** test
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** §6.10 (Evidence rule)
+- **From idea:** D-071
+- **Depends on:** B-023
+- **Description:** The record that fixes everything before the first scored run.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-024 Re-run subject freeze"
+- **Notes:** 2026-12-24: created with the Sprint 10 plan.
+
+### B-025 Re-run scored runs
+
+- **Type:** test
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** §6.10; M1 to M13
+- **From idea:** D-071
+- **Depends on:** B-024; the user's go-ahead for each night
+- **Description:** The scored nights for five arms, and the retention probes.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-025 Re-run scored runs"
+- **Notes:** 2026-12-24: created with the Sprint 10 plan.
+
+### B-026 Re-run results and gate decision
+
+- **Type:** docs
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** §6.10; AC-EX-1 to AC-EX-7
+- **From idea:** D-071
+- **Depends on:** B-025
+- **Description:** The results file and the gate decision, which the user confirms.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-026 Re-run results and gate decision"
+- **Notes:** 2026-12-24: created with the Sprint 10 plan.

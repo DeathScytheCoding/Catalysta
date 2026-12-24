@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Ready to merge |
+| Status | Merged (2026-12-24, `8c17354`); Released once the tag `0.8.0` is pushed |
 | Branch | `sprint/09-exp-1-remediation`, cut from `main` at `b891f0d` |
 | Planned | 2026-12-24 |
 | Approved | 2026-12-24 (D-081), S09-Q1 to S09-Q10 as recommended |
@@ -246,8 +246,8 @@ Arms B and D send the same requests as before in the recorded session. Arm A's d
 | Action | Owner | Due | Status |
 | --- | --- | --- | --- |
 | Decide on K-048 before the smoke runs | User | Before B-015 | Done: added as B-016 (D-082) |
-| State the workload in any criterion that names a rate | Agent | Next sprint plan | Open |
-| Decide when to update the dependencies in K-044 and K-045 (from Sprint 08) | User | Next sprint plan | Open |
+| State the workload in any criterion that names a rate | Agent | Next sprint plan | Done 2026-12-24 in the Sprint 10 plan |
+| Decide when to update the dependencies in K-044 and K-045 (from Sprint 08) | User | Next sprint plan | Done 2026-12-24: the user chose to update them now, beside the re-run plan |
 
 ### Added to LESSONS.md
 
