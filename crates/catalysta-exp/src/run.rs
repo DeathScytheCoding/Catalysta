@@ -359,8 +359,11 @@ impl<'a> Runner<'a> {
             }
             AgentEvent::Tool(_) => {}
         });
-        // The provider's normalized error, whatever the server's wording.
-        let server_overflow_errors = u32::from(report.server_overflow);
+        // The provider's normalized error, whatever the server's wording: the
+        // request that ended the run, plus summarizer requests the server
+        // rejected while the run went on with a fallback digest.
+        let server_overflow_errors =
+            u32::from(report.server_overflow) + report.summarizer_overflows;
 
         let ledger_integrity_failures = ledger
             .items(&conversation.id)?

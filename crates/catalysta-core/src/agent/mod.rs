@@ -217,6 +217,11 @@ pub struct RunReport {
     /// Whether the run ended because the server rejected a request as longer
     /// than its context window (`ProviderError::ContextOverflow`, EXP-1 M2).
     pub server_overflow: bool,
+    /// Compaction and fold summarizer requests the server rejected as longer
+    /// than its context window. The step goes on with the deterministic
+    /// digest, but each one is a request the guard passed and the server
+    /// refused, so it counts as a server overflow (M2, AC-EX-1).
+    pub summarizer_overflows: u32,
 }
 
 impl RunReport {
@@ -254,6 +259,7 @@ pub fn run_loop(
         wall_clock: Duration::ZERO,
         final_text: String::new(),
         server_overflow: false,
+        summarizer_overflows: 0,
         empty_replies: 0,
         recalls: 0,
         compactions: 0,
@@ -438,6 +444,7 @@ pub fn run_loop(
             report.compactions += 1;
             report.compaction_fallbacks += u32::from(c.fallback);
             report.compaction_first_pass_valid += u32::from(c.first_pass_valid);
+            report.summarizer_overflows += u32::from(c.summarizer_overflow);
             // Summarizer tokens count toward the run's total (M3).
             report.prompt_tokens += c.prompt_tokens;
             report.completion_tokens += c.completion_tokens;
@@ -446,6 +453,7 @@ pub fn run_loop(
             report.fold_attempts += 1;
             report.fold_fallbacks += u32::from(f.fallback);
             report.fold_first_pass_valid += u32::from(f.first_pass_valid);
+            report.summarizer_overflows += u32::from(f.summarizer_overflow);
             if f.committed {
                 report.folds += 1;
                 report.fold_original_tokens += u64::from(f.original_tokens);

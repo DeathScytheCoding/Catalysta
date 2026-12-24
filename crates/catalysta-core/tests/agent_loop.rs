@@ -14,6 +14,7 @@ use catalysta_core::agent::{
     RunReport, StopReason, ToolPolicy,
 };
 use catalysta_core::context::branch::{self, Outcome, Status};
+use catalysta_core::context::folding::FoldSettings;
 use catalysta_core::context::pipeline::{TurnDeps, TurnEvent};
 use catalysta_core::context::policy::ContextPolicy;
 use catalysta_core::context::segmentation::{self, SegmentationSettings};
@@ -424,6 +425,55 @@ fn segmentation_opens_and_closes_an_exploration_branch_in_a_run() {
     assert!(members.iter().all(|m| !m.content.contains("edit_file")));
     // Branch operations change no item's state: nothing is folded yet.
     assert!(operations.iter().all(|o| o.kind != OperationKind::Fold));
+}
+
+#[test]
+fn a_summarizer_overflow_is_counted_in_the_run_report() {
+    // Review fix: a fold summarizer request the server rejects as too long
+    // must count as a server overflow even though the run goes on with the
+    // deterministic digest. Three large reads make an exploration branch; four
+    // more steps move it out of the recency window so it folds.
+    let read = |p: &str| serde_json::json!({"content": "", "tool_calls": [{"name": "read_file", "arguments": {"path": p}}]});
+    let list =
+        serde_json::json!({"content": "", "tool_calls": [{"name": "list_dir", "arguments": {}}]});
+    let script = serde_json::json!({"steps": [
+        read("a.txt"), read("b.txt"), read("c.txt"),
+        {"content": "", "tool_calls": [{"name": "edit_file", "arguments": {
+            "path": "calc.txt", "old_text": "a - b", "new_text": "a + b"}}]},
+        list.clone(), list.clone(), list.clone(), list,
+        {"content": "Done."}
+    ]});
+    let r = run_full(
+        script,
+        quick_limits(),
+        32_768,
+        &AllowAll,
+        |ws| {
+            for f in ["a", "b", "c"] {
+                std::fs::write(
+                    ws.join(format!("{f}.txt")),
+                    format!("{f}: the calculator keeps its state in one table.\n").repeat(120),
+                )
+                .unwrap();
+            }
+            std::fs::write(ws.join("calc.txt"), "a - b\n").unwrap();
+        },
+        CancellationHandle::new(),
+        &["--overflow-summaries"],
+        ContextPolicy {
+            segmentation: Some(SegmentationSettings::default()),
+            folding: Some(FoldSettings::default()),
+            ..ContextPolicy::none()
+        },
+        &|_| {},
+    );
+    assert_eq!(r.report.stop, StopReason::Completed, "{:?}", r.report.stop);
+    assert!(r.report.fold_attempts >= 1, "{:?}", r.report);
+    assert!(r.report.summarizer_overflows >= 1, "{:?}", r.report);
+    assert!(
+        !r.report.server_overflow,
+        "the run itself did not end on an overflow"
+    );
 }
 
 #[test]

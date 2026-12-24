@@ -103,6 +103,15 @@ impl Script {
 /// folding prompts).
 pub const SUMMARIZER_PREFIXES: &[&str] = &["You compress", "You summarize"];
 
+/// Whether `request` is a summarizer request: its system prompt starts with
+/// one of [`SUMMARIZER_PREFIXES`].
+pub fn is_summarizer(request: &serde_json::Value) -> bool {
+    request
+        .pointer("/messages/0/content")
+        .and_then(|c| c.as_str())
+        .is_some_and(|system| SUMMARIZER_PREFIXES.iter().any(|p| system.starts_with(p)))
+}
+
 /// Tools whose call changes a file, as the core's summary validation counts
 /// them.
 const FILE_CHANGE_TOOLS: &[&str] = &[
@@ -120,8 +129,7 @@ const FILE_CHANGE_TOOLS: &[&str] = &[
 /// shows a failure, so the core's mechanical validation passes.
 pub fn summary_reply(request: &serde_json::Value) -> Option<ScriptStep> {
     let messages = request.get("messages")?.as_array()?;
-    let system = messages.first()?.get("content")?.as_str()?;
-    if !SUMMARIZER_PREFIXES.iter().any(|p| system.starts_with(p)) {
+    if !is_summarizer(request) {
         return None;
     }
     let transcript: String = messages
