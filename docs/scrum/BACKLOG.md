@@ -147,6 +147,7 @@ An item may move from Proposed to Ready only when:
 | B-013 | Experiment threshold check | feat | P1 | 3 | §6.10; AC-EX-2; AC-EX-5; D-071 |
 | B-014 | Retention needles in files | feat | P1 | 5 | §6.10; M7; AC-EX-4; D-071 |
 | B-015 | Remediation smoke runs | test | P1 | 2 | §6.10; D-071 |
+| B-016 | Decisions lost from reasoning | fix | P1 | 3 | CX-7; PR-7; D-082 |
 
 ## Items
 
@@ -1246,3 +1247,15 @@ An item may move from Proposed to Ready only when:
 - **Description:** Four unscored live runs that check the fixes before the re-run is prepared.
 - **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-015 Remediation smoke runs"
 - **Notes:** 2026-12-24: created with the Sprint 09 plan.
+
+### B-016 Decisions lost from reasoning
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** CX-7; PR-7; D-082
+- **From idea:** K-048, found by B-012
+- **Depends on:** B-008
+- **Description:** Compaction carries what a thinking model found and decided in its reasoning, which the summarizer never saw.
+- **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-016 Decisions lost from reasoning"
+- **Notes:** 2026-12-24: added to Sprint 09 at the user's decision, after the review.

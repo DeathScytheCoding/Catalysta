@@ -22,6 +22,7 @@ Sprint 9. The context fixes that the first validation experiment called for, and
 ### Fixed
 
 - Compacting no longer loses what was being worked on: every summary now names the files changed last, the last command and the latest note
+- Compacting keeps repairs and decisions that a thinking model mentioned only in its reasoning
 - Compacting no longer falls back to a basic summary because a large file was written, or because the summary left out one changed file
 - The experiment runner no longer flags a folder whose name merely starts like the repository's (pull request 14)
 

@@ -28,6 +28,9 @@
 //! * **Work in progress (K-041):** every digest ends with what the agent was
 //!   in the middle of ([`work_in_progress`]), read from the ledger whether the
 //!   model or the fallback wrote the rest. Trimming removes it last.
+//! * **Reasoning (K-048):** the summarizer is shown the end of each replaced
+//!   step's reasoning, because a thinking model often says only there what it
+//!   found and decided. The reasoning itself stays out of the context.
 //! * **Validation (`CX-4c`):** the reply must be one JSON object with every
 //!   digest field; a file the replaced steps changed (from the ledger's
 //!   successful file-changing calls) that it leaves out is added; the rendered
@@ -108,6 +111,8 @@ nothing else, with exactly these keys:\n\
 - \"errors\": list of objects {\"error\": string, \"status\": \"resolved\" or \"unresolved\"}\n\
 - \"open_issues\": list of strings\n\
 - \"facts\": list of objects {\"fact\": string, \"label\": \"confirmed\" or \"assumed\"}\n\
+Where the history shows the agent's reasoning, list as open issues every fault it found and \
+every change it decided on that no later step made.\n\
 Keep every entry short. Do not invent anything that is not in the history.";
 
 /// The summarizer is asked for this share of the real cap: models write a
@@ -486,12 +491,16 @@ pub fn absorb(items: &[LedgerItem], replaced: &[String], fresh: Digest) -> Diges
     out
 }
 
+/// About how long the end of the latest reasoning is there, in tokens.
+const THOUGHT_TOKENS: u32 = 100;
+
 /// The most changed files a work-in-progress section names.
 const IN_PROGRESS_FILES: usize = 8;
 
 /// What the agent was in the middle of when `replaced` ends (K-041): the
 /// files changed (newest first, with how each was last changed), the last
-/// command and its result, and the latest assistant text. One entry per kind,
+/// command and its result, the latest assistant text, and the end of the
+/// latest reasoning. One entry per kind,
 /// `kind: text`; a kind with nothing to report is left out.
 pub fn work_in_progress(items: &[LedgerItem], replaced: &[String]) -> Vec<String> {
     let set: HashSet<&str> = replaced.iter().map(String::as_str).collect();
@@ -499,6 +508,13 @@ pub fn work_in_progress(items: &[LedgerItem], replaced: &[String]) -> Vec<String
     let mut files: Vec<(String, &str)> = Vec::new();
     let mut command = None;
     let mut note = None;
+    let steps = replied_in(items, &set);
+    let thought = items
+        .iter()
+        .rev()
+        .find(|i| i.kind == ItemKind::Reasoning && steps.contains(i.run_id.as_str()))
+        .map(|i| one_line(&tail_text(&i.content, THOUGHT_TOKENS), usize::MAX))
+        .filter(|text| !text.is_empty());
     for item in items.iter().rev().filter(|i| set.contains(i.id.as_str())) {
         if item.kind == ItemKind::AssistantMessage && note.is_none() {
             let text = one_line(&item.content, 400);
@@ -551,6 +567,7 @@ pub fn work_in_progress(items: &[LedgerItem], replaced: &[String]) -> Vec<String
     }
     out.extend(command.map(|c| format!("last command: {c}")));
     out.extend(note.map(|n| format!("last note: {n}")));
+    out.extend(thought.map(|t| format!("last thought: {t}")));
     out
 }
 
@@ -611,9 +628,20 @@ pub fn modified_files(items: &[LedgerItem], replaced: &[String]) -> Vec<String> 
     files
 }
 
+/// The steps whose reply is among `replaced`.
+fn replied_in<'a>(items: &'a [LedgerItem], replaced: &HashSet<&str>) -> HashSet<&'a str> {
+    items
+        .iter()
+        .filter(|i| matches!(i.kind, ItemKind::AssistantMessage | ItemKind::ToolCall))
+        .filter(|i| replaced.contains(i.id.as_str()))
+        .map(|i| i.run_id.as_str())
+        .collect()
+}
+
 /// The summarizer's input: the replaced items as a transcript, each capped
 /// at `item_cap_tokens` (head and tail kept). Items are shown as the view
-/// shows them (stubs for truncated items).
+/// shows them (stubs for truncated items), with the end of the reasoning
+/// behind each replaced reply (K-048).
 pub fn transcript(
     items: &[LedgerItem],
     view: &[ViewItem],
@@ -634,11 +662,26 @@ pub fn transcript_of(
 ) -> String {
     let replaced: HashSet<&str> = replaced.iter().map(String::as_str).collect();
     let calls = calls_by_id(items);
+    let steps = if originals {
+        HashSet::new()
+    } else {
+        replied_in(items, &replaced)
+    };
     let mut out = String::new();
-    for v in view
-        .iter()
-        .filter(|v| replaced.contains(v.item.id.as_str()))
-    {
+    for v in view {
+        if v.item.kind == ItemKind::Reasoning && steps.contains(v.item.run_id.as_str()) {
+            let end = tail_text(
+                &v.item.content,
+                item_cap_tokens * REASONING_CAP_PERCENT / 100,
+            );
+            if !end.is_empty() {
+                out.push_str(&format!("### reasoning\n{end}\n\n"));
+            }
+            continue;
+        }
+        if !replaced.contains(v.item.id.as_str()) {
+            continue;
+        }
         let content = if originals {
             v.item.content.as_str()
         } else {
@@ -673,6 +716,21 @@ pub fn transcript_of(
         out.push_str(&format!("### {label}\n{}\n\n", cap_text(content, cap)));
     }
     out
+}
+
+/// The share of the item cap that a step's reasoning takes in the transcript.
+const REASONING_CAP_PERCENT: u32 = 60;
+
+/// The end of `text`, about `max_tokens` long: reasoning ends in what the
+/// agent concluded.
+fn tail_text(text: &str, max_tokens: u32) -> String {
+    let text = text.trim();
+    if estimate::text_tokens(text) <= max_tokens {
+        return text.to_string();
+    }
+    // About 4 bytes per token.
+    let start = ceil(text, text.len().saturating_sub(max_tokens as usize * 4));
+    format!("[...] {}", &text[start..])
 }
 
 /// The most a string argument takes in a result's heading, in tokens. The
@@ -1527,6 +1585,37 @@ mod tests {
             .unwrap();
         let arguments: Value = serde_json::from_str(heading).unwrap();
         assert_eq!(arguments["path"], "_part_a.py");
+    }
+
+    #[test]
+    fn the_summarizer_sees_what_the_agent_decided_in_its_reasoning() {
+        // mdsite r1 (K-048): a repair decided in a long reasoning, with a
+        // reply that only says what is read next.
+        let mut items = session();
+        let at = items.iter().position(|i| i.run_id == "r2").unwrap();
+        let long = "Reading on. ".repeat(3_000);
+        let decided = format!("{long}rendered.append must take index.html. Fix. Let me read on.");
+        items.insert(at, item("r2", ItemKind::Reasoning, &decided, &[]));
+        let kept = items.iter().position(|i| i.run_id == "r7").unwrap();
+        items.insert(kept, item("r7", ItemKind::Reasoning, "kept step", &[]));
+        for (i, it) in items.iter_mut().enumerate() {
+            it.seq = i as u64 + 1;
+        }
+        let view = compute(&items, &[]);
+        let replaced = select(&items, &view, 4);
+        let text = transcript(&items, &view, &replaced, 1_500);
+        assert!(text.contains("rendered.append must take index.html. Fix."));
+        assert!(!text.contains("kept step"), "only of replaced replies");
+        assert!(estimate::text_tokens(&text) < 1_500, "only its end");
+        // Folding reads branches as before.
+        let fold = transcript_of(&items, &view, &replaced, 1_500, true);
+        assert!(!fold.contains("### reasoning"));
+        // The section read from the ledger has the last words of it too.
+        let section = work_in_progress(&items, &replaced);
+        let thought = section.last().unwrap();
+        assert!(thought.starts_with("last thought: [...] "), "{thought}");
+        assert!(thought.ends_with("index.html. Fix. Let me read on."));
+        assert!(thought.len() < 500);
     }
 
     #[test]

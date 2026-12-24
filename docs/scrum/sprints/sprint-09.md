@@ -8,7 +8,7 @@
 | Approved | 2026-12-24 (D-081), S09-Q1 to S09-Q10 as recommended |
 | Review passed | 2026-12-24 |
 | Version | 0.7.0 → 0.8.0 |
-| Points | planned 25 (capacity 26: Sprints 6 to 8 completed 35, 24 and 20); completed: 25 |
+| Points | planned 25, 28 since 2026-12-24 with B-016 (capacity 26: Sprints 6 to 8 completed 35, 24 and 20); completed: 28 |
 | Sprint goal | At a 32k window, compaction keeps the plan and the work in progress and leaves room to work, fold summaries are no longer rejected for small overshoots, and the EXP-1 re-run has a design in which every threshold can be reached and every probe can tell the arms apart |
 | Traceability | D-071 (ITERATE and its confirmed focus); spec §6.10; `CX-4c`, `CX-7`, `CX-13`; `AC-EX-2` to `AC-EX-6`; K-040, K-041, K-042, K-047 |
 | Carried in | Retro action from Sprints 7 and 8: check that every threshold is reachable and every probe can discriminate before freezing (B-013, B-014). From Sprint 8: the user decides when to update the dependencies in K-044 and K-045 (still open, not in this sprint) |
@@ -62,6 +62,9 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-013 | Experiment threshold check | feat | 3 | `feat/experiment-threshold-check` | `catalysta-exp thresholds` on EXP-1's scores reports `AC-EX-2` (111 of 102) and `AC-EX-5` (108 of 102) on W2 and exits with an error; four tests; the design is in `exp-1-rerun-plan.md` |
 | B-014 | Retention needles in files | feat | 5 | `feat/retention-needles-in-files` | The same session under Arms R and D: the needle in a file stays in R's context and leaves D's, and an unread needle is not scored; older probe records are tallied as before |
 | B-015 | Remediation smoke runs | test | 2 | `test/remediation-smoke-runs` | Prepared: `smoke.json` and `run-smoke.ps1`; the four runs finish on the mock on Linux with stand-in suites. **The live runs have not been made** |
+| B-016 | Decisions lost from reasoning | fix | 3 | `fix/decisions-lost-from-reasoning` | Test of a repair decided only in a long reasoning. Replayed on mdsite r1's ledger: both error classes in 15 of 45 summarizer inputs (4 before), and the lost repair present at step 74. Arms B and D unchanged; Arm A differs in its compaction prompt only |
+
+_2026-12-24: B-016 added at the user's decision (D-082), after B-012 found K-048._
 
 ## Acceptance criteria
 
@@ -122,6 +125,14 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 - [ ] Zero over-limit requests
 - [ ] Four runs cannot prove an improvement, so the report says what they show and recommends whether to go on to the re-run
 
+### B-016 Decisions lost from reasoning
+
+- [x] The summarizer sees the end of the reasoning behind each replaced reply, and only of those; it shrinks with the other items
+- [x] It is asked to list faults found and changes decided but not made
+- [x] The work-in-progress section carries the end of the latest reasoning, also when the fallback is used
+- [x] Reasoning still never enters the working context, and folding is unchanged
+- [x] On the stored ledger of mdsite r1, the repair lost at step 74 reaches the summarizer
+
 ## Needed from you
 
 | What | For | When |
@@ -173,6 +184,7 @@ One row per working session. Keep entries short and factual.
 | 2026-12-24 | Plan approved (D-081) | B-008 | none | High |
 | 2026-12-24 | B-008 to B-011 and B-013 to B-015 done, review and retro written | Pull request, then the run folders (B-012) and the smoke runs (B-015) | Four run folders; go-ahead for the smoke runs | High for the fixes, not yet measured live |
 | 2026-12-24 | B-012 done from the run records; two review findings fixed | Decision on K-048, then the smoke runs | K-048; go-ahead for the smoke runs | Medium: K-048 is a cause the fixes do not cover |
+| 2026-12-24 | B-016 done | The smoke runs | Go-ahead for the smoke runs | High for the fixes, not yet measured live |
 
 ## Review
 
@@ -233,7 +245,7 @@ Arms B and D send the same requests as before in the recorded session. Arm A's d
 
 | Action | Owner | Due | Status |
 | --- | --- | --- | --- |
-| Decide on K-048 before the smoke runs | User | Before B-015 | Open |
+| Decide on K-048 before the smoke runs | User | Before B-015 | Done: added as B-016 (D-082) |
 | State the workload in any criterion that names a rate | Agent | Next sprint plan | Open |
 | Decide when to update the dependencies in K-044 and K-045 (from Sprint 08) | User | Next sprint plan | Open |
 

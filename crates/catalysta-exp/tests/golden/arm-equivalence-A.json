@@ -1,5 +1,5 @@
 {
-  "recordedOn": "D-081 tree; from request 13 on it differs from the previous golden in compaction: the size asked for, and the work-in-progress section",
+  "recordedOn": "D-082 tree; from request 13 on it differs from the D-080 golden in compaction: its prompt, and the work-in-progress section",
   "requests": [
     "30de5e97093f9abb",
     "b7944b1076d81a53",
@@ -14,7 +14,7 @@
     "9295a9c2fd654168",
     "901a32b2575ec7a5",
     "87cb49aa1ca83306",
-    "8a9254866972c208",
+    "cb829f2e3e1da141",
     "1b400243010f3f7d",
     "7504d49cb8bbc8cb",
     "cdfd8d38c6afe3b2",

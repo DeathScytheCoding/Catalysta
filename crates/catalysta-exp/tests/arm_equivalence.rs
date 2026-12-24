@@ -41,6 +41,9 @@
 //! work-in-progress section. Arm A's golden was re-recorded: requests 0 to 12
 //! are unchanged; request 13, its compaction, differs in the size it states,
 //! and later ones in the summary's added section. B and D are unchanged.
+//!
+//! **Since D-082** its prompt also asks for what the reasoning decided, which
+//! changes request 13 only; the scripted session has no reasoning.
 #![cfg(windows)]
 
 use std::path::PathBuf;
