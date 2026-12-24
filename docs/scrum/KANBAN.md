@@ -61,7 +61,6 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-021 | Re-run repository tasks | Sprint 10 |
 | B-022 | Re-run apps | Sprint 10 |
 | B-023 | Re-run build check and pilot | Sprint 10 |
 | B-024 | Re-run subject freeze | Sprint 10 |
@@ -74,7 +73,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-020 | Re-run launchers and checks | Sprint 10 |
+| B-021 | Re-run repository tasks | Sprint 10 |
 
 ## Blocked / needs decision
 
@@ -102,6 +101,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-013 | Experiment threshold check | Read the re-run's design |
 | B-016 | Decisions lost from reasoning | Effect in the live smoke runs (B-015) |
 | B-015 | Remediation smoke runs | Live runs on the user's machine, after a go-ahead: `run-smoke.ps1 -Build`, then `-DryRun`, then without a switch (`experiments/exp-1-rerun/README.md`); then the comparison with EXP-1 |
+| B-020 | Re-run launchers and checks | Dry runs of the three launchers on the user's Windows PC, once the subjects exist |
 
 ## Done
 

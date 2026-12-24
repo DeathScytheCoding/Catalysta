@@ -115,7 +115,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
-| B-020 | Re-run launchers and checks | test | 3 | `test/re-run-launchers-and-checks` | |
+| B-020 | Re-run launchers and checks | test | 3 | `test/re-run-launchers-and-checks` | Two tests for the bar above Arm R; on Linux with PowerShell 7 and stand-in suites the launchers finished their dry runs, one with a notes folder, and refused a missing server, a missing freeze, a changed prompt, a changed build and a leftover copy. **Not yet run on Windows** |
 | B-021 | Re-run repository tasks | test | 5 | `test/re-run-repository-tasks` | |
 | B-022 | Re-run apps | test | 5 | `test/re-run-apps` | |
 | B-023 | Re-run build check and pilot | test | 3 | `test/re-run-build-check-pilot` | |
