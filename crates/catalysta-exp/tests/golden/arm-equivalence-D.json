@@ -1,5 +1,5 @@
 {
-  "recordedOn": "D-075 tree; differs from the previous golden only in write_file's tool definition (append mode)",
+  "recordedOn": "D-080 tree; differs from the previous golden only in write_file's tool definition (append mode)",
   "requests": [
     "30de5e97093f9abb",
     "b7944b1076d81a53",

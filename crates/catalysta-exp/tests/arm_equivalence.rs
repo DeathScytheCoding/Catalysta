@@ -1,5 +1,5 @@
 //! Arms A, B, and D send the requests they sent on the frozen runner's commit
-//! (S7-06, D-064(8), R-045), except where D-065 changed compaction and D-075 `write_file` (below).
+//! (S7-06, D-064(8), R-045), except where D-065 changed compaction and D-080 `write_file` (below).
 //!
 //! Folding was built into the pipeline the other arms share, so before the
 //! scored runner is rebuilt for Arm C this test shows that A, B, and D are
@@ -32,8 +32,8 @@
 //! request's system prompt gains the size-limit sentence (request 13).
 //! B and D never compact in this session, so D-065 left theirs unchanged.
 //!
-//! **Since D-075** `write_file` has an append mode. All three goldens were
-//! re-recorded from the D-075 tree; against full recordings of the tree before
+//! **Since D-080** `write_file` has an append mode. All three goldens were
+//! re-recorded from the D-080 tree; against full recordings of the tree before
 //! it, every message is identical and the options differ only in
 //! `write_file`'s tool definition.
 #![cfg(windows)]
@@ -323,7 +323,7 @@ fn golden(arm_id: &str) -> PathBuf {
 }
 
 #[test]
-fn arms_a_b_and_d_send_what_the_frozen_runner_sent_except_d065_and_d075() {
+fn arms_a_b_and_d_send_what_the_frozen_runner_sent_except_d065_and_d080() {
     for arm_id in ["A", "B", "D"] {
         if let Ok(dir) = std::env::var("ARM_EQUIVALENCE_FROM_FULL") {
             let path = PathBuf::from(dir).join(format!("arm-equivalence-{arm_id}.json"));
