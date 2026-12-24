@@ -6,7 +6,7 @@ import react from '@vitejs/plugin-react';
 //
 // The frontend is a pure view layer that communicates with the Rust core
 // through the Tauri adapter; it contains no business logic. See
-// docs/MASTER-SPEC.md §3 for the architecture.
+// docs/SPEC.md §3 for the architecture.
 export default defineConfig({
   plugins: [react()],
   test: {

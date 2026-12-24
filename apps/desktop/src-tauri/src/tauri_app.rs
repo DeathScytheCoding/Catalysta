@@ -1,6 +1,6 @@
 //! Tauri adapter — the thin translation layer between the frontend and the core.
 //!
-//! Per `docs/MASTER-SPEC.md` §3 (ARCH-1–5), this module contains **no business
+//! Per `docs/SPEC.md` §3 (ARCH-1–5), this module contains **no business
 //! logic**. It:
 //!
 //! * initializes logging once at startup,

@@ -3,7 +3,7 @@
 //! Commands are the only thing the frontend (via the Tauri adapter) can ask the
 //! core to do. They are plain, serializable data: the adapter converts Tauri
 //! command arguments into these types, and the core contains no logic that
-//! depends on Tauri. See `docs/MASTER-SPEC.md` §3.2 (ARCH-1–5).
+//! depends on Tauri. See `docs/SPEC.md` §3.2 (ARCH-1–5).
 //!
 //! Convention: JSON field names use `camelCase` (see `docs/DECISIONS.md`, D-003)
 //! so the wire format matches the frontend.

@@ -5,7 +5,7 @@
 //! silently treated as known facts: a capability is either discovered from the
 //! endpoint or supplied explicitly by the user.
 //!
-//! See `docs/MASTER-SPEC.md` §4.3 (PR-1) and `docs/DECISIONS.md`.
+//! See `docs/SPEC.md` §4.3 (PR-1) and `docs/DECISIONS.md`.
 
 use serde::{Deserialize, Serialize};
 

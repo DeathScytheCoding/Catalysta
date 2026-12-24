@@ -1,4 +1,14 @@
-# Catalysta — Project Context
+# Archive: what is left of PROJECT_CONTEXT.md
+
+`PROJECT_CONTEXT.md` was the "read this first" file until Sprint 08 (2026-12-24, D-073). It was split: landmines, pitfalls
+and dead ends are in [LESSONS.md](../LESSONS.md), commands, layout and standing rules in [AGENTS.md](../../AGENTS.md), and where the work stands in
+[HANDOFF.md](../../HANDOFF.md). The rest is below, unchanged except for links. The "at a glance" sections are still a useful map of the code.
+
+This is a dated record. It is not updated any more, and it uses the old file names: see [README.md](README.md).
+
+---
+
+## Catalysta — Project Context
 
 > Last updated: 2026-12-23 (EXP-1 complete, ITERATE proposed as D-071; research roadmap D-069 and benchmark suite D-070 merged from `main`; America/Indianapolis, UTC-5).
 > Read this first. Captures what Catalysta is, where the spec lives, current phase,
@@ -21,22 +31,22 @@ escalation), the full persistent knowledge base, mobile/remote supervision. **Pl
 scrum-style Backlog/Sprint/Task views over project memory.
 
 - **License:** GPL-3.0-or-later.
-- **Authoritative spec:** [`docs/MASTER-SPEC.md`](docs/MASTER-SPEC.md) (v3.0, 2026-12-09).
-- **Subordinate:** [`docs/DYNAMIC-SCRUM.md`](docs/DYNAMIC-SCRUM.md), [`docs/DECISIONS.md`](docs/DECISIONS.md),
-  [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
+- **Authoritative spec:** [`docs/MASTER-SPEC.md`](../SPEC.md) (v3.0, 2026-12-09).
+- **Subordinate:** [`docs/DYNAMIC-SCRUM.md`](../scrum/BACKLOG.md), [`docs/DECISIONS.md`](../DECISIONS.md),
+  [`docs/KNOWN_ISSUES.md`](../KNOWN_ISSUES.md).
 
 ## Research roadmap (approved 2026-12-18, D-069)
 
-The [master spec §6.11](docs/MASTER-SPEC.md) and [research consolidation](docs/research/2026-12-18-consolidation.md) describe approved experiments, **not implemented features**. Sprint 7 (authorized 2026-12-16, D-063) is running EXP-1; the roadmap adds nothing to it. EXP-1's D-061 freeze, with the amendments recorded before the scored runs (D-065 to D-068, `experiments/exp-1/freeze.md` §11), remains authoritative and unchanged by this roadmap. Do not insert later compaction/recovery/workflow/profile behavior into any EXP-1 arm.
+The [master spec §6.11](../SPEC.md) and [research consolidation](../research/2026-12-18-consolidation.md) describe approved experiments, **not implemented features**. Sprint 7 (authorized 2026-12-16, D-063) is running EXP-1; the roadmap adds nothing to it. EXP-1's D-061 freeze, with the amendments recorded before the scored runs (D-065 to D-068, `experiments/exp-1/freeze.md` §11), remains authoritative and unchanged by this roadmap. Do not insert later compaction/recovery/workflow/profile behavior into any EXP-1 arm.
 
 - Extend the Rust context pipeline with typed ledger-derived execution state, transparent extraction and hybrid summary candidates. Keep original ledger and provenance, budget guard and rollback; measure before choosing a default.
 - Use existing tool registry/agent loop and completion protocol for opt-in safe error repair and evidence-based verification. Never change authorization or fabricate results.
-- EXP-2 reuses the headless experiment infrastructure and adopts Compact-Bench as an external suite; see [protocol](docs/experiments/exp-2-plan.md). EXP-3–5 measure verification, recovery and model-profile pairing; run experiments separately after EXP-1 with approval.
+- EXP-2 reuses the headless experiment infrastructure and adopts Compact-Bench as an external suite; see [protocol](../experiments/exp-2-plan.md). EXP-3–5 measure verification, recovery and model-profile pairing; run experiments separately after EXP-1 with approval.
 - Bounded memory layers reuse existing schema if project memory is GO-authorized. Sequential isolated Manager/worker architecture (EXP-6), semantic retrieval and advanced consolidation remain post-MVP.
 
 ### Benchmark suite and reporting (D-070)
 
-The PO approved CompAct-Bench, BFCL and LongMemEval-V2 in addition to Compact-Bench. PB-083–086 are unscheduled; CompAct-Bench follows the EXP-2 pilot, BFCL extends EXP-4/5, and LongMemEval-V2 follows EXP-1 GO and project memory. Do not alter the frozen EXP-1 or begin an implementation sprint on this authority. Maintain release-tagged benchmark reports and historical release-note deltas; refresh the README best-verified-release table when a comparable result improves, label regressions/noncomparability, and link evidence. See [reporting policy](docs/experiments/benchmark-reporting.md).
+The PO approved CompAct-Bench, BFCL and LongMemEval-V2 in addition to Compact-Bench. PB-083–086 are unscheduled; CompAct-Bench follows the EXP-2 pilot, BFCL extends EXP-4/5, and LongMemEval-V2 follows EXP-1 GO and project memory. Do not alter the frozen EXP-1 or begin an implementation sprint on this authority. Maintain release-tagged benchmark reports and historical release-note deltas; refresh the README best-verified-release table when a comparable result improves, label regressions/noncomparability, and link evidence. See [reporting policy](../experiments/benchmark-reporting.md).
 
 ## Phase / Sprint
 
@@ -45,16 +55,16 @@ The PO approved CompAct-Bench, BFCL and LongMemEval-V2 in addition to Compact-Be
 **Phase 1 = streaming chat** (Sprint 3) is Done and merged to `main` (PR 4, 2026-12-10).
 
 **Sprint 4 (Context core I: PB-011, PB-012, PB-042) is Done**: merged to `main` through PR 5 on 2026-12-11
-after the review fixes (D-038 to D-040). Plan and review: [`plans/sprint-4.md`](plans/sprint-4.md).
+after the review fixes (D-038 to D-040). Plan and review: [`plans/sprint-4.md`](../scrum/sprints/sprint-04.md).
 
 **Sprint 5 (Tool loop and EXP-1 harness: PB-015, PB-057, PB-024, PB-043, PB-055) is Done**: merged to `main`
-through PR 6 on 2026-12-11. Plan: [`plans/sprint-5.md`](plans/sprint-5.md).
+through PR 6 on 2026-12-11. Plan: [`plans/sprint-5.md`](../scrum/sprints/sprint-05.md).
 
 **Sprint 6 (Truncation, compaction, pilot: PB-020, PB-058, PB-022, PB-059, PB-060, PB-054, PB-061; 35 points) is
-Done**: merged to `main` through PR 8 on 2026-12-16. Plan and Sprint Review: [`plans/sprint-6.md`](plans/sprint-6.md).
+Done**: merged to `main` through PR 8 on 2026-12-16. Plan and Sprint Review: [`plans/sprint-6.md`](../scrum/sprints/sprint-06.md).
 
 **Sprint 7 (Folding and the experiment: PB-021, PB-044) is authorized (2026-12-16, D-063)** on branch
-`sprint/sprint-7`. Plan: [`plans/sprint-7.md`](plans/sprint-7.md). Plan decisions S7-Q1–Q10 approved as recommended
+`sprint/sprint-7`. Plan: [`plans/sprint-7.md`](../scrum/sprints/sprint-07.md). Plan decisions S7-Q1–Q10 approved as recommended
 (D-064); no scored EXP-1 run without the PO's go-ahead. **Workflow:** each
 feature or fix on its own branch, squash-merged into `sprint/sprint-7` (one commit per task); nothing is pushed until
 the PO approves after review. Sprint 8 needs explicit authorization.
@@ -187,7 +197,7 @@ only plan set.
 
 ## Sprint 3 Progress (2026-12-01 session; historical)
 
-Plan: [`plans/sprint-3.md`](plans/sprint-3.md). All S3 tasks complete; full workspace green.
+Plan: [`plans/sprint-3.md`](../scrum/sprints/sprint-03.md). All S3 tasks complete; full workspace green.
 
 - [x] S3-02 Confirm reqwest `stream` works under pinned rust-version 1.80; decide async.
 - [x] S3-03 SSE streaming parser + unit tests (`crates/catalysta-core/src/streaming/mod.rs`).
@@ -247,115 +257,10 @@ Previously reported "70 tests"; the count grew as S3-06/07 added retry/cancellat
   status change and wiped the live conversation mid-stream. Added a `statusRef` mirror so the frozen
   listener callbacks read the live status; the effect deps are now `[]`.
 
-## Dead Ends (don't retry)
-
-- `reqwest::stream::StreamExt` → `E0432`: no `stream` module in reqwest build.
-- `reqwest::futures::stream::StreamExt` → `E0433`: no `futures` module in reqwest.
-- `tokio_util::stream::StreamExt` → wrong crate (not a dep of catalysta-core).
-- `error_on_non_2xx()` → method not found (reqwest `default-features = false`).
-- `RequestBuilder::clone()` → `E0599` not cloneable; rebuild the request instead.
-
-## Pitfalls & Workarounds
-
-**Experiment scripts on this machine (Sprint 6):** the execution policy refuses unsigned scripts, so start them with
-`powershell -NoProfile -ExecutionPolicy Bypass -File <script>`; never change the machine's policy. In Windows
-PowerShell 5.1 never redirect a long-running native command's stderr with `2> file` under
-`$ErrorActionPreference = 'Stop'`: PowerShell stops reading it, the pipe fills, and the program blocks for good
-(K-035, a lost night). Use `Start-Process -RedirectStandardError <file> -RedirectStandardOutput <file>`.
-
-**Many requests in a row (Sprint 6):** a new HTTP client per request plus a server that closes each connection
-exhausted Windows' ~16k dynamic ports (K-034). Reuse one client; the mock sends `Content-Length` to keep connections.
-
-**Do not run heavy builds or tests while EXP-1 runs are going:** they share the CPU with the model server and skew
-timings (S6-Q11); load-sensitive tests were made event-driven (K-031).
-
-**Toolchain is pinned to `1.100.1` (msvc host)** in `rust-toolchain.toml`; rustup installs it on first
-use, and plain `cargo` from Git Bash worked on 2026-12-09. Bump the pin deliberately, then re-run
-`cargo fmt` and clippy.
-
-**Rust gnu toolchain breaks `cargo test` on Windows (permanent):** the `stable-...-gnu`
-toolchain's `dlltool.exe` fails with `CreateProcess` and its bundled `gcc.exe` can't compile C,
-so `windows-sys`/`getrandom`/`parking_lot_core` build scripts fail.
-- **What works:** run tests via the **msvc** cargo directly:
-  `C:\Users\popcheese\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin\cargo.exe <cmd>`.
-  Format/lint are toolchain-agnostic. `cargo build` also works via msvc.
-
-**cmd.exe gotchas:** workspace path has spaces (quote all paths); `cmd.exe` lacks reliable
-`&&`/`;` chaining — run cargo verification commands individually. Prepend the msvc toolchain
-bin to PATH for every cargo invocation, e.g.:
-`set "PATH=C:\Users\popcheese\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin;%PATH%"`.
-
-**Tauri dev launch (permanent):** `@tauri-apps/cli` entry is `tauri.js`, not `bin.js`; run
-from `apps/desktop/src-tauri/`. Vite resolves `beforeDevCommand` relative to `apps/desktop/`.
-
-**Serde/IPC field-name mismatch (Sprint 2, still live):** settings structs in
-`crates/catalysta-core/src/settings/models.rs` each carry `#[serde(rename_all = "camelCase")]`
-so fields match the frontend. Without it, IPC throws `missing field <snake_case>`.
-
-## Landmines
-
-- **Tauri command names are LITERAL snake_case** — frontend must call `settings_get_app`,
-  `profiles_save`, etc. (not kebab-case, not auto-converted).
-- **The frontend has NO default stylesheet** — `ProviderSettings.css` is the only one.
-- **`tokio-util` unused-dependency warning** — pre-existing, unrelated to Sprint 3. Leave it
-  unless a later task makes it relevant (don't remove just to get a clean build).
-- **Chat event payloads are snake_case, NOT camelCase.** Tauri camelCases command *arguments and
-  returns*, but event *payloads* are sent verbatim. `chat-event`/`chat-complete` therefore carry the
-  core's snake_case `NormalizedResponse`/`Usage` (`prompt_tokens`, `completion_tokens`,
-  `total_tokens`), so `ChatUsage` in `settings.ts` must declare snake_case fields. Using camelCase
-  (`promptTokens`) made `payload.usage` undefined at runtime and broke the context meter.
-- **Tauri capabilities must list `"windows": ["main"]`.** Without it core plugin commands such as
-  `event.listen` are denied ("not allowed on window main") while app commands still work, so the
-  backend streams and persists but the UI gets no events until you switch tabs and resume. Debug with
-  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222"` and drive the page over CDP.
-- **Cancel: leave `activeEntryIdRef` set** until the core's `chat-cancelled` event arrives; the handler
-  ignores events for other ids, so clearing it early leaves the UI stuck "streaming".
-- **Reasoning is display-only.** `NormalizedResponse.reasoning` is persisted on the assistant event but
-  `startChat` sends only `role` and `content`. Ledger and context exclusion (`CX-5`) are PB-011.
-- **Reasoning format:** the PO believes the reference model sends `reasoning_content` (OpenAI-compatible
-  field). Not yet confirmed from raw output; inline `<think>` and `reasoning` are parsed as fallbacks.
-- **Launching on Windows:** `tauri dev` can fail with "Access is denied" on the incremental cache; run it
-  with `CARGO_INCREMENTAL=0`.
-- **Resume restores `user` and `assistant` events.** `chat` persists the new user turn before queueing
-  and the completed assistant turn after streaming; `reconstructMessages` reads both kinds.
-- **A locked `target/debug/incremental/` dir can fail `cargo test`** with "Access is denied (os error 5)"
-  on Windows; retrying after the lock clears worked. `CARGO_INCREMENTAL=0` avoids it.
-- **Chat has two timeouts** (D-033, D-038): the "Response start timeout" (default 5 min) bounds the
-  wait for a reply's headers and first chunk, and the request timeout each later gap. The request
-  timeout is a total timeout only for the model list. A total timeout on a streamed reply silently
-  lost every reply that took longer to generate (K-022).
-- **A queued turn loads its profile when it reaches the front of the queue** (D-038), through
-  `pipeline::wait_for_slot` then `run_turn_in_slot`; `run_turn` does both for tests.
-- **The reasoning level is edited on the chat page**, not in provider settings, but is still stored on
-  the provider profile (D-033). It is sent as `reasoning_effort` (D-034). Thinking itself is the
-  lightbulb switch beside it (D-035): off sends `chat_template_kwargs: {"enable_thinking": false}` and
-  reserves nothing. Rejected fields are retried without and remembered (migrations 3 and 4). The
-  console (`run_app.bat` window) logs each request's options at info: look for "chat request".
-- **Thinking controls follow the profile's capabilities** (D-036): "can think" is unknown until a reply
-  carries reasoning text (or the user sets it); "has reasoning levels" is user-set. `pipeline::thinking_plan`
-  turns the switch, level, and capabilities into the reserve and request fields; the Tauri layer emits
-  `profile-updated` when detection changes a profile.
-- **Run `cargo build --workspace` before `cargo test`.** The provider-contract tests launch
-  `target/debug/catalysta-mock.exe`, and `cargo test` alone does not rebuild that binary (it is
-  another package's bin). Without the build, tests run against a stale mock (K-019). CI builds first.
-- **`chat_resume`'s `Event[]` IS camelCase.** Unlike event payloads, `chat_resume` is a command
-  *return*, so its `Event` fields are camelCased (`createdAt`, etc.). The frontend `reconstructMessages`
-  reads `payload.role`/`payload.content` from the generic `Event.payload` (raw JSON), which is unaffected.
-- **Chat.tsx load effect must be frozen with `useEffect(..., [])`.** The initial version used
-  `[status]` deps, re-running `load()` on every status change (resetting messages to persisted events)
-  and wiping the live conversation. The listener callbacks read `statusRef.current` (a ref mirror)
-  instead of a stale closure.
-
-## Environment & Setup Notes
-
-- Path with spaces: `E:\Software Projects\Catalysta` — quote all paths.
-- Rust installs to `~/.rustup/...`, not `~/.cargo/bin`, by default.
-- DB at `%APPDATA%/catalysta/events.sqlite`, migrated to version 1.
-
 ## Resume Here
 
 **Sprint 7: EXP-1 is complete (2026-12-23).** All 60 scored runs and their retention probes are done; results in
-[`docs/experiments/exp-1-results.md`](docs/experiments/exp-1-results.md) (run data in `Catalysta-pilot\out-scored`). The gate is
+[`docs/experiments/exp-1-results.md`](../experiments/exp-1-results.md) (run data in `Catalysta-pilot\out-scored`). The gate is
 **ITERATE**, confirmed by the PO (D-071) with a remediation focus (K-040 to K-042, early-requirement regressions). Sprint 7 is
 approved and its pull request is open; it closes when that merges. Next after the merge: Sprint 08 (dev-standards migration).
 
@@ -407,3 +312,10 @@ queue and the preflight guard); store an API key anywhere but the credential sto
 
 Branch `sprint/sprint-6` (from `main` at `5ceaa6e`) holds all Sprint 6 work, local only, one squash commit per task;
 task branches are deleted after merging. `HANDOFF.md` and `.claude/` are untracked.
+
+## Entries that were no longer true when the file was split
+
+- **The frontend has NO default stylesheet** — `ProviderSettings.css` is the only one.
+- **`tokio-util` unused-dependency warning** — pre-existing, unrelated to Sprint 3. Leave it
+  unless a later task makes it relevant (don't remove just to get a clean build).
+- DB at `%APPDATA%/catalysta/events.sqlite`, migrated to version 1.
