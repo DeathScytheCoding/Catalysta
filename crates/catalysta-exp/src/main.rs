@@ -9,6 +9,7 @@
 //! catalysta-exp probe     --plan PLAN --out DIR [--dry-run] [--mock PATH] [--only NAME]
 //! catalysta-exp probe     --out DIR --rescore
 //! catalysta-exp analyze   --out DIR
+//! catalysta-exp thresholds --plan PLAN (--scores FILE | --out DIR)
 //! catalysta-exp summarize --out DIR
 //! catalysta-exp progress  --out DIR
 //! catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]
@@ -32,6 +33,7 @@ const USAGE: &str = "usage:
   catalysta-exp probe     --plan PLAN --out DIR [--dry-run] [--mock PATH] [--only NAME]
   catalysta-exp probe     --out DIR --rescore
   catalysta-exp analyze   --out DIR
+  catalysta-exp thresholds --plan PLAN (--scores FILE | --out DIR)
   catalysta-exp summarize --out DIR
   catalysta-exp progress  --out DIR
   catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]";
@@ -55,6 +57,7 @@ struct Args {
     exclude: Vec<String>,
     window: Option<u32>,
     rescore: bool,
+    scores: Option<PathBuf>,
 }
 
 fn parse(mut rest: impl Iterator<Item = String>) -> Result<Args> {
@@ -79,6 +82,7 @@ fn parse(mut rest: impl Iterator<Item = String>) -> Result<Args> {
             "--exclude" => args.exclude.push(value()?),
             "--window" => args.window = Some(value()?.parse()?),
             "--rescore" => args.rescore = true,
+            "--scores" => args.scores = Some(value()?.into()),
             other => bail!("unknown flag {other}\n{USAGE}"),
         }
     }
@@ -140,6 +144,25 @@ fn main() -> Result<()> {
             let md = catalysta_exp::analyze::markdown(&analysis);
             std::fs::write(out.join("analysis.md"), &md)?;
             println!("{md}");
+        }
+        "thresholds" => {
+            // Before a freeze: can every AC-EX-* count be reached, and does
+            // every subject leave room (B-013)? The pilot's scores come from
+            // a JSON list or from an output folder's run records.
+            let plan = Plan::load(&args.plan.context("--plan is required")?)?;
+            let scores = match (args.scores, args.out) {
+                (Some(file), _) => catalysta_exp::thresholds::load_scores(&file)?,
+                (None, Some(out)) => catalysta_exp::analyze::read_runs(&out)?
+                    .iter()
+                    .map(Into::into)
+                    .collect(),
+                (None, None) => bail!("--scores or --out is required"),
+            };
+            let check = catalysta_exp::thresholds::check(&plan, &scores);
+            println!("{}", catalysta_exp::thresholds::markdown(&check));
+            if !check.ok() {
+                bail!("the plan is not ready to freeze: see the rows marked no");
+            }
         }
         "probe" if args.rescore => {
             // Recompute verdicts from stored replies; no model requests.

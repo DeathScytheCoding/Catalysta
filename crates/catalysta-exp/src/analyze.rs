@@ -82,7 +82,8 @@ impl Run {
     }
 }
 
-fn ceil(fraction: f64, n: u32) -> u32 {
+/// `fraction` of `n`, rounded up: a percentage threshold as a count.
+pub(crate) fn ceil(fraction: f64, n: u32) -> u32 {
     (fraction * f64::from(n) - 1e-9).ceil().max(0.0) as u32
 }
 

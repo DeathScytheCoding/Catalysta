@@ -1,0 +1,78 @@
+# EXP-1 re-run: design
+
+**Status:** design approved with the Sprint 09 plan (D-081, S09-Q7 to S09-Q9). Nothing is frozen, no subject is written, and no run has been made.
+The freeze, with final numbers, needs its own approval, and so does every night of runs.
+
+Spec §6.10 allows one re-run after ITERATE (D-071). This file says how it is set up. What it does not mention stays as in EXP-1's
+[`freeze.md`](../../experiments/exp-1/freeze.md).
+
+## 1. What each outcome leads to
+
+| Outcome | Condition (§6.10) | What follows |
+| --- | --- | --- |
+| GO-FULL | `AC-EX-2` to `AC-EX-7` pass | Project memory is built, and folding ships as designed |
+| GO-TRUNCATION-FIRST | Arm B passes `AC-EX-2` and `AC-EX-3` in C's place, and `AC-EX-5` fails | Truncation ships as the core, folding is opt-in, and project memory is built |
+| NO-GO | Neither of the above | Project memory is not built, and context work stops beyond the safety guarantees. There is no second re-run |
+
+An `AC-EX-1` failure is a defect: it is fixed and the affected runs are repeated before the table is applied.
+
+## 2. What changes from EXP-1
+
+| Part | EXP-1 | Re-run | Why |
+| --- | --- | --- | --- |
+| Subjects | 4 Catalysta tasks, 2 apps | at least 4 new tasks and 2 new apps | §6.10 asks for fresh subjects |
+| Admission | Arm R solves half its pilot runs | the rule in section 3 | two W2 thresholds were out of reach (K-047) |
+| Thresholds | `AC-EX-1` to `AC-EX-7` | the same, none weakened | S09-Q7 |
+| Repeats | 2 | 3, final number at the freeze | two repeats show only very large differences |
+| Arm R | reused pilot runs | run fresh | runs of different builds must not be mixed (D-080) |
+| Runner | `3dad0d9` | one release build after Sprint 09, for all five arms | B-008 to B-011 change compaction, folds and `write_file` |
+| System prompt | `exp-1/system.md` | [`exp-1-rerun/system.md`](../../experiments/exp-1-rerun/system.md) | names append mode (K-042) |
+| Needles | in the opening prompt | in files and command output | user messages are pinned in every arm (K-047) |
+| App start | empty repository | repository with a short notes folder | the needles need a place outside the prompt |
+
+The compaction fixes also apply to Arms A and B. The baseline is therefore a sound compacting agent, not one with a known fault.
+
+## 3. Admission rule
+
+Fixed before the pilot, and applied to pilot runs of Arms R, A and D that are **never** scored.
+
+| | Arm R | Arms A and D, each |
+| --- | --- | --- |
+| W1 | solves at least 50% of its runs of the task | solves at most 60% of its runs over all tasks |
+| W2 | passes at least 85% of the app's requirements | passes at most 75% of the app's requirements |
+
+A subject that fails is replaced or made larger, and piloted again. The results file states this rule, because choosing subjects on which the
+baseline does badly favours Arm C.
+
+**The check.** `catalysta-exp thresholds --plan PLAN --out PILOT_DIR` (or `--scores FILE`) turns each threshold into a count from the pilot's
+scores, compares it with the most that can be scored, applies the rule above, and exits with an error if anything fails. The freeze includes
+its output. On EXP-1's own numbers ([`exp-1-scores.json`](../../experiments/exp-1-rerun/exp-1-scores.json)) it reports `AC-EX-2` (111 of 102)
+and `AC-EX-5` (108 of 102) on W2.
+
+If no app passes the rule after two rounds, the choice between a different bar and stopping goes to the user. A different bar would be a
+weakened threshold and needs its own decision.
+
+## 4. Needle rule
+
+- A needle is a fact in a file the agent has to read early, or in the output of a command the task tells it to run.
+- It is not repeated in the prompt, and it is not the kind of thing a hidden test checks.
+- It is scored at a checkpoint only if the run had read its source before then. The others are reported as not seen.
+- At least 10 per subject, as in §6.10: user constraints, decisions and incidental facts.
+- Before the freeze, a pilot run of Arm A must have lost at least one needle from its context. If none is ever lost, the probes cannot
+  tell the arms apart.
+
+## 5. Size and cost
+
+- Five arms, 4 tasks and 2 apps, 3 repeats: 60 W1 and 30 W2 runs.
+- Caps start from EXP-1's: 40 minutes and 200 steps (W1), 75 minutes and 400 steps (W2). Eleven of EXP-1's sixteen 32k app runs ended at a
+  cap, so larger apps may need a longer W2 cap. The pilot decides, before the freeze.
+- EXP-1's 60 runs took 39 hours. At the same caps, 90 runs take about 59 to 68 hours: 7 to 8 nights of 9 hours, and one in reserve.
+- The pilot comes first: Arms R, A and D, 2 runs per task and 1 per app, about 14 to 18 hours.
+
+## 6. Order of work
+
+1. The smoke runs of Sprint 09 (B-015) show that the fixes work live.
+2. Write the new subjects, their hidden suites and needles. Hidden material stays outside this repository.
+3. Pilot, then the threshold check.
+4. Freeze: subjects, seeds, caps, repeats, runner build and file hashes, approved by the user.
+5. Scored nights, each with the user's go-ahead, then the probes, the analysis and the gate decision.
