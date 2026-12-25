@@ -16,7 +16,7 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 ## In flight
 
-- The dependency update for K-044 and K-045, in its own thread: pull request 16, open. It may use B-017 to B-019, D-083 to D-089 and K-049 to K-054.
+- The pilot (B-023) on the user's PC. Run nothing heavy there.
 
 ## Tried and rejected
 
@@ -25,12 +25,12 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 ## Next steps
 
-1. The smoke runs are done and judged: go on ([report](docs/experiments/exp-1-rerun-smoke.md)).
-2. After pull request 16 is merged: merge `main` into the sprint branch, run `build.ps1`, then the build check and the pilot (approved, D-091).
+1. The pilot's stage R was started on 2026-12-25 at 07:08 (PC time) from `E:\Software Projects\Catalysta-rerun` at `1b2bd86` with the build in `Catalysta-pilot\bin-rerun` (`catalysta-exp.exe` SHA-256 `b6de24c3…764a`); records in `Catalysta-pilot\out-rerun-pilot`. `run-pilot.ps1 -Stage R` resumes it.
+2. Take the first four tasks and two apps that Arm R solves, write `pilot-ad.json`, and run stage AD (approved, D-091).
+3. The second Arm C check on used-up subjects (D-093), then the threshold check, the pilot report and the freeze (B-024), which needs the user's approval. Settle K-059 there.
 
 ## Waiting on the user
 
-- Merge of pull request 16 before the build.
 - The tag `0.8.0` on `8c17354`.
 - Confirm that the 2026-12-21 decision may be D-074 instead of a second D-071.
 
