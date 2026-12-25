@@ -35,3 +35,21 @@ Each cell: smoke run / EXP-1's run of the same block.
 - **Arm A still goes in circles.** In ledgerly it read parts of one file 62 times without an edit (steps 23 to 68, 15 compactions), then recovered. In t3 it only read for 49 steps and never built its change. In t3 it also compacted more often than in EXP-1. No run deleted its work, as in K-041. Arm A is the baseline, and the same fixes apply to it (K-056).
 - **ledgerly C was stuck for a while for another reason.** Its script never called its main function; it probed the file from step 14 to 121 before it saw why, and the first compaction came at step 73. The small steps of that stretch lower its compaction rate, so 2.4 looks better than it is.
 - **t3 C failed on a test that it had written itself.** The hidden test passed, and all tests that existed before passed as far as they ran; the oracle stops at the first failing suite (K-057).
+
+## Build check (B-023, 2026-12-24)
+
+Arm C once each on four used-up EXP-1 subjects, from the re-run's first build (`00cc9d7`, `catalysta-exp.exe` SHA-256 `d1ce53eb…a5fa`), unscored, 3 h 16 min.
+
+| Measure | t1-export | t2-env-scrub | t6-move-copy | mdsite |
+| --- | --- | --- | --- | --- |
+| Score | pass | pass | fail | 21 of 21 |
+| Steps, minutes | 60, 40 | 60, 37 | 42, 40 | 400, 72 |
+| Compactions (all valid on the first reply), fallbacks | 0, 0 | 1, 0 | 3, 0 | 6, 0 |
+| Fold summaries valid on the first reply | 4 of 5 | 4 of 5 | 1 of 2 | 3 of 4 |
+| Trimmed for length | 1 | 1 | 1 | 0 |
+| Over-limit requests, lost items, hidden-material flags | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+
+- **Fold summaries:** 12 of 16 here and 6 of 8 in the smoke runs make 18 of 24, or 75%. That is under the plan's 80%, so the user decides before the pilot (K-058).
+- **Recall of facts read in files:** 4 of 7, all 4 that were still in the context (K-059).
+- **t6** ended at its time cap with code that did not compile. **mdsite** checked one escaping bug again and again from step 18 to 329 before it fixed it.
+- The model server reported a shortage of graphics memory once, at the start; the retry worked.
