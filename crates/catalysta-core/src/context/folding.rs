@@ -120,11 +120,21 @@ else, with exactly these keys:\n\
 Keep every entry short. Keep names, values, and decisions exactly as written. Do not invent \
 anything that is not in the history.";
 
+/// The share of the real cap that a fold summary is asked for. Lower than
+/// compaction's: fold caps are small, and at 75% four of 24 first replies were
+/// still slightly over (K-058, D-093).
+const ASK_PERCENT: u32 = 60;
+
+/// The size to ask for when validation allows `cap_tokens`.
+fn asked_tokens(cap_tokens: u32) -> u32 {
+    (u64::from(cap_tokens) * u64::from(ASK_PERCENT) / 100) as u32
+}
+
 /// The fold summarizer's system prompt for a summary capped at `cap_tokens`:
 /// [`FOLD_PROMPT`] plus the limit, which validation enforces (the Arm C
 /// smoke's summaries ran over a cap they were never told, S7-08).
 pub fn prompt(cap_tokens: u32) -> String {
-    let asked = compaction::asked_tokens(cap_tokens);
+    let asked = asked_tokens(cap_tokens);
     format!(
         "{FOLD_PROMPT}\nThe whole summary must stay under {asked} tokens (about {} words): \
          keep entries brief, and leave out the least important ones first.",
@@ -768,7 +778,7 @@ mod tests {
     fn the_prompt_states_the_cap() {
         let p = prompt(200);
         assert!(p.starts_with(FOLD_PROMPT));
-        assert!(p.contains("under 150 tokens (about 112 words)"));
+        assert!(p.contains("under 120 tokens (about 90 words)"));
     }
 
     #[test]

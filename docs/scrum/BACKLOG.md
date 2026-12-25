@@ -155,6 +155,7 @@ An item may move from Proposed to Ready only when:
 | B-024 | Re-run subject freeze | test | P1 | 2 | §6.10 (Evidence rule) |
 | B-025 | Re-run scored runs | test | P1 | 3 | §6.10; M1 to M13 |
 | B-026 | Re-run results and gate decision | docs | P1 | 3 | §6.10; AC-EX-1 to AC-EX-7 |
+| B-027 | Fold summaries slightly too long | fix | P1 | 1 | CX-4c; AC-EX-6; D-093 |
 
 ## Items
 
@@ -1350,3 +1351,15 @@ An item may move from Proposed to Ready only when:
 - **Description:** The results file and the gate decision, which the user confirms.
 - **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-026 Re-run results and gate decision"
 - **Notes:** 2026-12-24: created with the Sprint 10 plan.
+
+### B-027 Fold summaries slightly too long
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 1
+- **Requirements:** CX-4c; AC-EX-6; D-093
+- **From idea:** K-058, found by B-023's build check
+- **Depends on:** none
+- **Description:** Folds are asked for at 60% of their size limit, so that fewer first replies run over it.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-027 Fold summaries slightly too long"
+- **Notes:** 2026-12-25: added to Sprint 10 at the user's decision.

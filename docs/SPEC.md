@@ -778,7 +778,7 @@ The small window W is **32k**; 16k is a secondary tier if time allows. **The bas
 |---|---|---|
 | GO-FULL | `AC-EX-2` to `AC-EX-7` pass | Build project memory and ship folding as designed |
 | GO-TRUNCATION-FIRST | B satisfies `AC-EX-2` and `AC-EX-3` in C's place, and `AC-EX-5` fails | Ship Tier-1 truncation and deterministic digests as the core. Model-backed folding becomes opt-in and off by default; PB-021 scope shrinks. Project memory proceeds |
-| ITERATE (once) | Any outcome not matched above | One time-boxed remediation sprint aimed at the failing criteria (the PO confirms the focus), then a single re-run on fresh W1 tasks and new W2 app prompts. No project-memory work meanwhile; ungated work continues |
+| ITERATE (once; one further fix before the re-run's freeze, D-093) | Any outcome not matched above | One time-boxed remediation sprint aimed at the failing criteria (the PO confirms the focus), then a single re-run on fresh W1 tasks and new W2 app prompts. No project-memory work meanwhile; ungated work continues |
 | NO-GO | After the one re-run, neither GO row applies | Do not build project memory, and stop context-management work beyond the safety guarantees (preflight guard, ingestion caps). Write a findings report. The Product Owner chooses: a thin chat + tools + IDE client without context claims, a redesigned context approach, or pausing |
 
 **Evidence rule.** Results are recorded in `docs/experiments/exp-1-results.md` (created when runs complete) with run logs, prompts, and hidden suites retained. No GO decision is claimed without that file. Changing any threshold before the first scored run requires a Decisions Log entry; after it, only an entry marked post-hoc.

@@ -61,7 +61,6 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-023 | Re-run build check and pilot | Sprint 10 |
 | B-024 | Re-run subject freeze | Sprint 10 |
 | B-025 | Re-run scored runs | Sprint 10 |
 | B-026 | Re-run results and gate decision | Sprint 10 |
@@ -72,7 +71,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-023 | Re-run build check and pilot | Build check done; new build, then the pilot |
 
 ## Blocked / needs decision
 
@@ -97,6 +96,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-020 | Re-run launchers and checks | Dry run of the scored night's launcher, once the final plan exists (B-024) |
 | B-021 | Re-run repository tasks | Read the six prompts; the sprint review |
 | B-022 | Re-run apps | Read the three prompts and their notes; the sprint review |
+| B-027 | Fold summaries slightly too long | The second Arm C check before the freeze |
 | B-010 | Fold summary length rejections | First-reply validity was 6 of 8 in the smoke runs; judged together with the build check (B-023) |
 
 ## Done
