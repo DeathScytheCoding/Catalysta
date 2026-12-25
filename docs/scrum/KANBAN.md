@@ -97,6 +97,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-021 | Re-run repository tasks | Read the six prompts; the sprint review |
 | B-022 | Re-run apps | Read the three prompts and their notes; the sprint review |
 | B-027 | Fold summaries slightly too long | The second Arm C check before the freeze |
+| B-028 | Unreachable items behind summaries | Use of recall in the second Arm C check |
 | B-010 | Fold summary length rejections | First-reply validity was 6 of 8 in the smoke runs; judged together with the build check (B-023) |
 
 ## Done

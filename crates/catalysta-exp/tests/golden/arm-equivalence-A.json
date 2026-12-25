@@ -1,5 +1,5 @@
 {
-  "recordedOn": "D-082 tree; from request 13 on it differs from the D-080 golden in compaction: its prompt, and the work-in-progress section",
+  "recordedOn": "D-094 tree; from request 14 on Arm A's summary no longer names context_recall, and Arm B's differ in that tool's description",
   "requests": [
     "30de5e97093f9abb",
     "b7944b1076d81a53",
@@ -15,15 +15,15 @@
     "901a32b2575ec7a5",
     "87cb49aa1ca83306",
     "cb829f2e3e1da141",
-    "1b400243010f3f7d",
-    "7504d49cb8bbc8cb",
-    "cdfd8d38c6afe3b2",
-    "03c720bf68d0a388",
-    "d0976086c3f93374",
-    "c7a29169b767f711",
-    "152466ed32092306",
-    "f76b0b77ed4fe77d",
-    "465c43e901abd092",
-    "5d2651487ab7f280"
+    "82f1a18bc18cc5a6",
+    "7dc887a25f7a99fc",
+    "2082269e21f848df",
+    "ea5a4564f1a47da1",
+    "d85b171d4c5d55e5",
+    "8aed17c2c58301b8",
+    "e422fe606d1c0773",
+    "c94b0b3c491f2658",
+    "9a67cbebb0fa332f",
+    "097c74b3db40956d"
   ]
 }

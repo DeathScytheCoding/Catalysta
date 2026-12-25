@@ -226,7 +226,7 @@ pub fn compute(items: &[LedgerItem], operations: &[ContextOperation]) -> Vec<Vie
 }
 
 /// Each tool call in the ledger by id: (tool name, arguments).
-fn calls_by_id(items: &[LedgerItem]) -> HashMap<String, ToolCall> {
+pub(crate) fn calls_by_id(items: &[LedgerItem]) -> HashMap<String, ToolCall> {
     items
         .iter()
         .filter(|i| i.kind == ItemKind::ToolCall)
@@ -302,6 +302,41 @@ pub fn stub(item: &LedgerItem, calls: &HashMap<String, ToolCall>) -> String {
             other.as_str().replace('_', " ")
         ),
     }
+}
+
+/// One line about an item for the list of what a summary replaced: its
+/// handle, what it is, and its size.
+pub fn listed(item: &LedgerItem, calls: &HashMap<String, ToolCall>) -> String {
+    let what = match item.kind {
+        ItemKind::ToolCall => {
+            let made: Vec<ToolCall> = serde_json::from_str(&item.content).unwrap_or_default();
+            let made: Vec<String> = made
+                .iter()
+                .map(|c| match call_subject(c) {
+                    Some(subject) => format!("{} {subject}", c.function_name),
+                    None => c.function_name.clone(),
+                })
+                .collect();
+            format!("call of {}", made.join(", "))
+        }
+        ItemKind::ToolResult => {
+            let call = item.refs.first().and_then(|id| calls.get(id));
+            let tool = item.refs.get(1).map_or("a tool", String::as_str);
+            match call.and_then(call_subject) {
+                Some(subject) => format!("result of {tool} {subject}"),
+                None => format!("result of {tool}"),
+            }
+        }
+        // An earlier summary leads on to what it replaced in turn.
+        ItemKind::Summary if !item.refs.is_empty() => format!(
+            "earlier summary of {} items, {}",
+            item.refs.len(),
+            super::folding::handles(&item.refs)
+        ),
+        other => other.as_str().replace('_', " "),
+    };
+    let tokens = thousands(item.token_estimate);
+    format!("{} {what} ({tokens} tokens)", handle_for(&item.id))
 }
 
 /// A truncated tool-call item: the same calls with long string arguments

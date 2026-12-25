@@ -8,7 +8,7 @@
 | Approved | 2026-12-24 (D-090), S10-Q1 to S10-Q8 as recommended |
 | Review passed | not yet |
 | Version | 0.8.0 → 0.8.1 since 2026-12-25 (B-027 is a fix in the app's code) |
-| Points | planned 24, 25 since 2026-12-25 with B-027 (capacity 24: Sprints 7 to 9 completed 24, 20 and 28); completed: filled in at the review |
+| Points | planned 24, 27 since 2026-12-25 with B-027 and B-028 (capacity 24: Sprints 7 to 9 completed 24, 20 and 28); completed: filled in at the review |
 | Sprint goal | The one re-run that spec §6.10 allows is made on fresh subjects from one frozen build, and the user can take the gate decision (GO-FULL, GO-TRUNCATION-FIRST or NO-GO) from a results file |
 | Traceability | Spec §6.10; `AC-EX-1` to `AC-EX-7`; M1 to M13; D-071, D-081, D-082; K-028, K-037, K-047, K-055 |
 | Carried in | B-015's live smoke runs (still in Verify). Retro actions from Sprint 09: state the workload in any criterion that names a rate (done here); decide on the dependencies in K-044 and K-045 (being updated now, outside this sprint) |
@@ -123,8 +123,9 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-025 | Re-run scored runs | test | 3 | `test/re-run-scored-runs` | |
 | B-026 | Re-run results and gate decision | docs | 3 | `docs/re-run-results-gate-decision` | |
 | B-027 | Fold summaries slightly too long | fix | 1 | `fix/fold-summaries-slightly-too-long` | The fold prompt test (120 of 200 tokens); 169 context tests; the recorded requests of Arms A, B and D unchanged on Linux with the Windows guard lifted |
+| B-028 | Unreachable items behind summaries | fix | 2 | `fix/unreachable-items-behind-summaries` | Tests that list a summary's items, recall one from the middle, and follow a summary of a summary; a compaction without tools names no recall; the recorded requests of Arm D unchanged, of A and B changed only as described |
 
-_2026-12-25: B-027 added at the user's decision (D-093), after the build check found K-058._
+_2026-12-25: B-027 added at the user's decision (D-093), after the build check found K-058. B-028 added the same day (D-094, K-060)._
 
 IDs B-017 to B-019, D-083 to D-089 and K-049 to K-054 are left free for the dependency work on K-044 and K-045, which goes on at the same time.
 
@@ -190,6 +191,13 @@ IDs B-017 to B-019, D-083 to D-089 and K-049 to K-054 are left free for the depe
 - [x] A fold is asked for at 60% of its limit; compaction, validation and the counting of `AC-EX-6` are unchanged
 - [x] Arms A, B and D send the same requests as before
 - [ ] At least 80% of fold summaries are valid on the first reply in a second Arm C check on used-up subjects, before the freeze
+
+### B-028 Unreachable items behind summaries
+
+- [x] Every item that a fold or compaction summary replaced can be found and recalled, also through a summary of a summary
+- [x] A summary mentions `context_recall` only when the model has the tool
+- [x] Arms R and D send the same requests as before
+- [x] Both context soaks pass
 
 ## Needed from you
 

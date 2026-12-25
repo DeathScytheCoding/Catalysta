@@ -11,7 +11,8 @@
 //! * `context_recall(handle, start_line?, max_lines?)` returns the original
 //!   text behind a `ctx_…` handle (a truncated, reduced, or compacted item) or
 //!   a `blob_…` handle (a capped tool output) as a new tool result, under the
-//!   ingestion cap. Nothing old is shown again, so the prompt prefix stays as
+//!   ingestion cap. A range `ctx_…..ctx_…`, as a summary names it, returns the
+//!   list of the items it replaced, each with its own handle (D-094). Nothing old is shown again, so the prompt prefix stays as
 //!   it was (`CX-10`); the agent loop holds the recall's result against
 //!   truncation for a few steps (`CX-5c`).
 
@@ -57,8 +58,9 @@ pub fn tool_definitions() -> Vec<Value> {
             "function": {
                 "name": RECALL,
                 "description": "Bring back the original text behind a handle from an elided stub \
-                    or a capped output (ctx_... or blob_...). Use start_line and max_lines to read \
-                    a long original in parts.",
+                    or a capped output (ctx_... or blob_...). A summary's handle \
+                    (ctx_a..ctx_b) lists the items it replaced with their handles. Use \
+                    start_line and max_lines to read a long original in parts.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -159,6 +161,36 @@ pub fn release(ledger: &dyn LedgerStore, conversation_id: &str, args: &Value) ->
     ToolResult::ok(text)
 }
 
+/// The items that the summary naming `first..last` replaced, one per line, or
+/// `None` when no summary did.
+fn replaced_items(
+    ledger: &dyn LedgerStore,
+    conversation_id: &str,
+    first: &str,
+    last: &str,
+) -> anyhow::Result<Option<String>> {
+    let ends = (item_id_for_handle(first), item_id_for_handle(last));
+    let (Some(first), Some(last)) = ends else {
+        return Ok(None);
+    };
+    let items = ledger.items(conversation_id)?;
+    let summary = items.iter().rev().find(|i| {
+        i.kind == ItemKind::Summary
+            && i.refs.first() == Some(&first)
+            && i.refs.last() == Some(&last)
+    });
+    let calls = view::calls_by_id(&items);
+    Ok(summary.map(|summary| {
+        let lines: Vec<String> = summary
+            .refs
+            .iter()
+            .filter_map(|id| items.iter().find(|i| i.id == *id))
+            .map(|item| view::listed(item, &calls))
+            .collect();
+        lines.join("\n")
+    }))
+}
+
 /// Run `context_recall`. The caller caps the result like any tool output.
 pub fn recall(
     ledger: &dyn LedgerStore,
@@ -173,7 +205,18 @@ pub fn recall(
         .map(|n| n as usize)
         .unwrap_or(DEFAULT_RECALL_LINES)
         .max(1);
-    let (label, text) = if let Some(id) = item_id_for_handle(handle) {
+    let (label, text) = if let Some((first, last)) = handle.split_once("..") {
+        match replaced_items(ledger, conversation_id, first, last) {
+            Ok(Some(list)) => (format!("list of the items behind {handle}"), list),
+            Ok(None) => {
+                return ToolResult::error(
+                    ErrorKind::NotFound,
+                    format!("no summary in this conversation replaced {handle}"),
+                )
+            }
+            Err(e) => return ToolResult::error(ErrorKind::Io, e.to_string()),
+        }
+    } else if let Some(id) = item_id_for_handle(handle) {
         let items = match ledger.items(conversation_id) {
             Ok(items) => items,
             Err(e) => return ToolResult::error(ErrorKind::Io, e.to_string()),
@@ -330,6 +373,84 @@ mod tests {
         );
         assert_eq!(r.error_kind, None, "{}", r.content);
         assert!(r.content.contains("fn main() {}"), "{}", r.content);
+    }
+
+    #[test]
+    fn a_summary_handle_lists_what_it_replaced_and_leads_to_each_item() {
+        use crate::context::{compaction, folding};
+        let ledger = MemoryLedgerStore::default();
+        let conv = ledger.create_conversation("c").unwrap().id;
+        let add = |kind, content: &str, refs: &[&str]| {
+            let mut item = NewItem::new(&conv, "r1", 1, kind, content);
+            item.refs = refs.iter().map(|r| r.to_string()).collect();
+            ledger.append_item(item).unwrap().id
+        };
+        let call = |id: &str, path: &str| {
+            json!([{"id": id, "function_name": "read_file", "arguments": {"path": path}}])
+                .to_string()
+        };
+        let old = vec![
+            add(ItemKind::ToolCall, &call("c1", "a.rs"), &[]),
+            add(ItemKind::ToolResult, "text of a", &["c1", "read_file"]),
+            add(ItemKind::ToolCall, &call("c2", "b.rs"), &[]),
+            add(ItemKind::ToolResult, "text of b", &["c2", "read_file"]),
+        ];
+        let recall_of = |handle: &str| {
+            recall(
+                &ledger,
+                &MemoryLedgerStore::default(),
+                &conv,
+                &json!({ "handle": handle }),
+            )
+        };
+        let refs: Vec<&str> = old.iter().map(String::as_str).collect();
+        let handles = folding::handles(&old);
+        let text = compaction::render(&compaction::Digest::default(), &handles, old.len());
+        assert!(
+            text.contains(&format!("handle \"{handles}\" lists them")),
+            "{text}"
+        );
+        let summary = add(ItemKind::Summary, &text, &refs);
+
+        let list = recall_of(&handles);
+        assert_eq!(list.error_kind, None, "{}", list.content);
+        assert_eq!(list.content.lines().count(), 5, "{}", list.content);
+        // Items between the first and the last can be reached (D-094).
+        let line = list
+            .content
+            .lines()
+            .find(|l| l.contains("result of read_file a.rs"))
+            .unwrap();
+        let found = recall_of(line.split(' ').next().unwrap());
+        assert!(found.content.ends_with("text of a"), "{}", found.content);
+
+        // A summary of that summary leads on to its list.
+        let later = add(ItemKind::AssistantMessage, "later", &[]);
+        let next = vec![summary, later];
+        let refs: Vec<&str> = next.iter().map(String::as_str).collect();
+        add(ItemKind::Summary, "[Context summary: 2]", &refs);
+        let outer = recall_of(&folding::handles(&next));
+        assert!(
+            outer
+                .content
+                .contains(&format!("earlier summary of 4 items, {handles}")),
+            "{}",
+            outer.content
+        );
+
+        assert_eq!(
+            recall_of("ctx_1..ctx_2").error_kind,
+            Some(ErrorKind::NotFound)
+        );
+    }
+
+    #[test]
+    fn a_reader_without_recall_is_not_told_to_use_it() {
+        use crate::context::compaction;
+        let text = compaction::render(&compaction::Digest::default(), "", 7);
+        assert!(text
+            .starts_with("[Context summary: 7 earlier items were compacted into this digest.]\n"));
+        assert!(!text.contains(RECALL));
     }
 
     #[test]

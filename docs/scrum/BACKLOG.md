@@ -156,6 +156,7 @@ An item may move from Proposed to Ready only when:
 | B-025 | Re-run scored runs | test | P1 | 3 | §6.10; M1 to M13 |
 | B-026 | Re-run results and gate decision | docs | P1 | 3 | §6.10; AC-EX-1 to AC-EX-7 |
 | B-027 | Fold summaries slightly too long | fix | P1 | 1 | CX-4c; AC-EX-6; D-093 |
+| B-028 | Unreachable items behind summaries | fix | P1 | 2 | CX-4d; CX-7; D-094 |
 
 ## Items
 
@@ -1362,4 +1363,16 @@ An item may move from Proposed to Ready only when:
 - **Depends on:** none
 - **Description:** Folds are asked for at 60% of their size limit, so that fewer first replies run over it.
 - **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-027 Fold summaries slightly too long"
+- **Notes:** 2026-12-25: added to Sprint 10 at the user's decision.
+
+### B-028 Unreachable items behind summaries
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** CX-4d; CX-7; D-094
+- **From idea:** K-060, found by reading the code
+- **Depends on:** none
+- **Description:** The model can list and recall every item that a fold or compaction summary replaced, and is told about recall only when it has the tool.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-028 Unreachable items behind summaries"
 - **Notes:** 2026-12-25: added to Sprint 10 at the user's decision.

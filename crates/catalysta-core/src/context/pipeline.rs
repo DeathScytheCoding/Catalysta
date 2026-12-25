@@ -977,6 +977,7 @@ pub fn run_step_in_slot(
             margin,
             new_tokens: 0,
             cancel: &cancel,
+            can_recall: offers_recall(tools),
         };
         let items = deps.ledger.items(conversation_id).map_err(storage)?;
         let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
@@ -1101,6 +1102,7 @@ fn relieve(
                         margin: r.margin,
                         new_tokens,
                         cancel: r.cancel,
+                        can_recall: offers_recall(r.options.tools),
                     };
                     folds.extend(fold_branches(
                         &ctx,
@@ -1219,6 +1221,7 @@ fn relieve(
                 margin: r.margin,
                 new_tokens,
                 cancel: r.cancel,
+                can_recall: offers_recall(r.options.tools),
             };
             if let Some(done) = compact_now(&ctx, &items, &operations, settings, on_event)? {
                 items = deps.ledger.items(r.conversation_id).map_err(storage)?;
@@ -1291,6 +1294,27 @@ struct CompactionContext<'a, 'd> {
     margin: u32,
     new_tokens: u32,
     cancel: &'a CancellationHandle,
+    /// Whether the model has `context_recall`, so summaries may point to it.
+    can_recall: bool,
+}
+
+impl CompactionContext<'_, '_> {
+    /// The handle a summary names for the items it replaced, or nothing when
+    /// the model could not use it.
+    fn handles(&self, ids: &[String]) -> String {
+        if self.can_recall {
+            folding::handles(ids)
+        } else {
+            String::new()
+        }
+    }
+}
+
+/// Whether `tools` offers `context_recall`.
+fn offers_recall(tools: &[serde_json::Value]) -> bool {
+    tools
+        .iter()
+        .any(|t| t["function"]["name"] == crate::agent::context_tools::RECALL)
 }
 
 /// The calibrated estimate of a summarizer request.
@@ -1477,11 +1501,7 @@ fn compact_now(
         ),
         cap,
     );
-    let handles = format!(
-        "{} … {}",
-        super::handle_for(&replaced[0]),
-        super::handle_for(replaced.last().expect("non-empty"))
-    );
+    let handles = ctx.handles(&replaced);
     let build = |digest: &compaction::Digest| {
         let mut summary = NewItem::new(
             ctx.conversation_id,
@@ -1796,7 +1816,7 @@ fn fold_one(
         &digest,
         &branch.label,
         outcome,
-        &folding::handles(ids),
+        &ctx.handles(ids),
         ids.len(),
     );
     let mut summary = NewItem::new(
@@ -2549,6 +2569,8 @@ mod tests {
             "{:?}",
             main[2]
         );
+        // This request offers no context tools, so none is named (D-094).
+        assert!(!main[2].content.contains("context_recall"), "{:?}", main[2]);
         assert_hashes_kept(&ledger, &conv);
         let usage: Vec<serde_json::Value> = items
             .iter()

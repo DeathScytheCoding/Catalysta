@@ -986,13 +986,30 @@ pub fn fit(digest: Digest, cap_tokens: u32) -> Digest {
     fit_as(digest, cap_tokens, |d| render(d, "", 0))
 }
 
+/// How a summary's reader gets at what it replaced: `handles` as
+/// [`super::folding::handles`] writes them, or empty when the reader has no
+/// `context_recall` tool, which is then not mentioned (D-094).
+pub fn originals_note(handles: &str) -> String {
+    if handles.is_empty() {
+        String::new()
+    } else if handles.contains("..") {
+        format!(
+            " The originals are kept: context_recall with handle \"{handles}\" lists them, each \
+             with its own handle."
+        )
+    } else {
+        format!(" The original is kept: context_recall with handle \"{handles}\" returns it.")
+    }
+}
+
 /// The summary item's text.
 pub fn render(digest: &Digest, handles: &str, replaced_count: usize) -> String {
     let mut out = String::new();
     if replaced_count > 0 {
         out.push_str(&format!(
-            "[Context summary: {replaced_count} earlier items were compacted into this digest. \
-             The originals are kept; recall any of them with context_recall ({handles}).]\n"
+            "[Context summary: {replaced_count} earlier items were compacted into this digest.\
+{}]\n",
+            originals_note(handles)
         ));
     }
     out.push_str(&format!("Task: {}\n", digest.task));
@@ -1189,7 +1206,7 @@ mod tests {
         let mut summary = item(
             "r5",
             ItemKind::Summary,
-            &render(&digest, "ctx_a … ctx_b", old.len()),
+            &render(&digest, "ctx_a..ctx_b", old.len()),
             &[],
         );
         summary.refs = old.clone();
@@ -1263,7 +1280,7 @@ mod tests {
             }],
             ..Digest::default()
         };
-        assert_eq!(parse(&render(&digest, "ctx_a … ctx_b", 9)), digest);
+        assert_eq!(parse(&render(&digest, "ctx_a..ctx_b", 9)), digest);
         // A fold summary: goal and outcome become a fact, findings facts.
         let fold = crate::context::folding::render(
             &Digest {
@@ -1304,7 +1321,7 @@ mod tests {
             }],
             ..Digest::default()
         };
-        let back = parse(&render(&digest, "ctx_a … ctx_b", 3));
+        let back = parse(&render(&digest, "ctx_a..ctx_b", 3));
         assert_eq!(back.task, digest.task);
         assert_eq!(back.decisions, digest.decisions);
         assert_eq!(back.files_modified, digest.files_modified);
@@ -1779,10 +1796,10 @@ mod tests {
                 task: "t".into(),
                 ..Digest::default()
             },
-            "ctx_1 … ctx_9",
+            "ctx_1..ctx_9",
             12,
         );
         assert!(text.starts_with("[Context summary: 12 earlier items"));
-        assert!(text.contains("context_recall (ctx_1 … ctx_9)"));
+        assert!(text.contains("context_recall with handle \"ctx_1..ctx_9\" lists them"));
     }
 }

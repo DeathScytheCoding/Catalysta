@@ -44,6 +44,11 @@
 //!
 //! **Since D-082** its prompt also asks for what the reasoning decided, which
 //! changes request 13 only; the scripted session has no reasoning.
+//!
+//! **Since D-094** a summary names `context_recall` only in arms that have it,
+//! which changes Arm A from request 14 on, and the tool's description says that
+//! a summary's handle lists what it replaced, which changes Arm B's options.
+//! D is unchanged. Both goldens were re-recorded.
 #![cfg(windows)]
 
 use std::path::PathBuf;

@@ -441,8 +441,9 @@ pub fn render(
     let mut out = String::new();
     if replaced_count > 0 {
         out.push_str(&format!(
-            "[Folded branch \"{label}\" ({outcome}): {replaced_count} items summarized. \
-             The originals are kept; recall any of them with context_recall ({handles}).]\n"
+            "[Folded branch \"{label}\" ({outcome}): {replaced_count} items summarized.\
+{}]\n",
+            compaction::originals_note(handles)
         ));
     }
     if !digest.goal.is_empty() {
@@ -466,10 +467,11 @@ pub fn render(
     out
 }
 
-/// The handles a fold summary names: the first and last replaced items.
+/// The handle a summary names for what it replaced: the item's own for one
+/// item, else a range, `first..last`, which `context_recall` lists (D-094).
 pub fn handles(ids: &[String]) -> String {
     match (ids.first(), ids.last()) {
-        (Some(a), Some(b)) if a != b => format!("{} … {}", handle_for(a), handle_for(b)),
+        (Some(a), Some(b)) if a != b => format!("{}..{}", handle_for(a), handle_for(b)),
         (Some(a), _) => handle_for(a),
         _ => String::new(),
     }
