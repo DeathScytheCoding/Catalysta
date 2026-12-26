@@ -124,6 +124,9 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-026 | Re-run results and gate decision | docs | 3 | `docs/re-run-results-gate-decision` | |
 | B-027 | Fold summaries slightly too long | fix | 1 | `fix/fold-summaries-slightly-too-long` | The fold prompt test (120 of 200 tokens); 169 context tests; the recorded requests of Arms A, B and D unchanged on Linux with the Windows guard lifted |
 | B-028 | Unreachable items behind summaries | fix | 2 | `fix/unreachable-items-behind-summaries` | Tests that list a summary's items, recall one from the middle, and follow a summary of a summary; a compaction without tools names no recall; the recorded requests of Arm D unchanged, of A and B changed only as described |
+| B-034 | Fresh subjects for the new pilot | test | 8 | `test/fresh-subjects-new-pilot` | |
+
+_2026-12-26: B-034 added (D-098)._
 
 _2026-12-25: B-027 added at the user's decision (D-093), after the build check found K-058. B-028 added the same day (D-094, K-060)._
 
@@ -199,6 +202,14 @@ IDs B-017 to B-019, D-083 to D-089 and K-049 to K-054 are left free for the depe
 - [x] Arms R and D send the same requests as before
 - [x] Both context soaks pass
 
+### B-034 Fresh subjects for the new pilot
+
+- [ ] Six tasks and three apps that no fix was tried on, in a fixed order, as hard as the `b` versions (D-098)
+- [ ] Each hidden suite fails without its reference solution and passes with it, on Linux and Windows
+- [ ] Every hidden check is stated in the prompt or a reference file; each suite was read against its prompt line by line
+- [ ] Ten needles per subject, at least six outside the prompt
+- [ ] Nothing of them is in this repository before the fixes' final commit is fixed
+
 ## Needed from you
 
 | What | For | When |
@@ -257,6 +268,7 @@ One row per working session. Keep entries short and factual.
 | 2026-12-25 | Build check made; B-027 done (D-093) | New build, pilot stage R | none | Medium: `AC-EX-4`'s decisions part looks hard (K-059) |
 | 2026-12-25 | B-028 done; pilot round 1: Arm R solved no candidate ([report](../../experiments/exp-1-rerun-pilot.md)); smaller versions written | New build, pilot round 2 | none | Low until round 2: the subjects have to fit the model |
 | 2026-12-26 | Pilot round 2: four tasks admitted, no app ([report](../../experiments/exp-1-rerun-pilot.md)) | The app decision, then the build with Sprint 11's system prompt | User's choice on the apps; Sprint 11's final commit | Medium for the tasks, low for the apps |
+| 2026-12-26 | The user chose to fix the harness first and then run the experiment again (D-098) | Fresh subjects (B-034), while the causes are found and fixed | Final commit of the prompts and the fixes | Open until the fixes are tried on the development subjects |
 
 ## Review
 

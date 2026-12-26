@@ -16,7 +16,7 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 ## In flight
 
-- The pilot (B-023) on the user's PC. Run nothing heavy there.
+- B-034, the fresh subjects. The user's PC is used by Sprint 11's replay of summaries; run nothing heavy there.
 
 ## Tried and rejected
 
@@ -25,9 +25,10 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 ## Next steps
 
-1. Pilot round 2 admitted `t7b`, `t8b`, `t11b` and `t12b`, but no app ([report](docs/experiments/exp-1-rerun-pilot.md)). The user decides how to go on with the apps. No new build before the final commit of Sprint 11 (the shared system prompt, D-097); then repeat Arm R for the admitted subjects.
-2. With the admitted subjects, write `pilot-ad.json`, and run stage AD (approved, D-091).
-3. The second Arm C check on used-up subjects (D-093), then the threshold check, the pilot report and the freeze (B-024), which needs the user's approval. Settle K-059 there.
+1. Pilot round 2 admitted four tasks and no app ([report](docs/experiments/exp-1-rerun-pilot.md)). The user wants the harness fixed first, then the whole experiment again (D-098). Everything piloted so far is now development material.
+2. Write fresh subjects of the same difficulty (B-034), outside this repository until the fixes' final commit is fixed.
+3. Merge the final commit with Sprint 11's prompts and the harness fixes, build once, check the fixes on development subjects.
+4. New pilot: Arm R on the fresh subjects, then Arms A and D. Then the second Arm C check (D-093), the threshold check, K-059 and the freeze (B-024), which needs the user's approval.
 
 ## Waiting on the user
 

@@ -71,7 +71,8 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-023 | Re-run build check and pilot | Round 2 done: four tasks admitted, no app; the user decides on the apps |
+| B-034 | Fresh subjects for the new pilot | Being written outside the repository until the fixes are fixed (D-098) |
+| B-023 | Re-run build check and pilot | Round 2 done: four tasks admitted, no app; waits for the harness fixes and new subjects (D-098) |
 
 ## Blocked / needs decision
 

@@ -157,6 +157,7 @@ An item may move from Proposed to Ready only when:
 | B-026 | Re-run results and gate decision | docs | P1 | 3 | §6.10; AC-EX-1 to AC-EX-7 |
 | B-027 | Fold summaries slightly too long | fix | P1 | 1 | CX-4c; AC-EX-6; D-093 |
 | B-028 | Unreachable items behind summaries | fix | P1 | 2 | CX-4d; CX-7; D-094 |
+| B-034 | Fresh subjects for the new pilot | test | P1 | 8 | §6.10; D-098 |
 
 ## Items
 
