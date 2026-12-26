@@ -1377,3 +1377,14 @@ An item may move from Proposed to Ready only when:
 - **Description:** The model can list and recall every item that a fold or compaction summary replaced, and is told about recall only when it has the tool.
 - **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-028 Unreachable items behind summaries"
 - **Notes:** 2026-12-25: added to Sprint 10 at the user's decision.
+
+### B-034 Fresh subjects for the new pilot
+
+- **Type:** test
+- **Priority:** P1
+- **Estimate:** 8
+- **Requirements:** §6.10; D-098
+- **Depends on:** none to write them; the fixes' final commit before they are published
+- **Description:** Six repository tasks and three apps for the new pilot, on which no harness fix was tried, as hard as round 2's.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-034 Fresh subjects for the new pilot"
+- **Notes:** 2026-12-26: added to Sprint 10 after pilot round 2 (D-098).
