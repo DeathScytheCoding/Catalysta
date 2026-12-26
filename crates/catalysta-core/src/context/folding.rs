@@ -33,6 +33,7 @@ use super::compaction::{self, calls_by_id, Checked, Digest, DigestError};
 use super::truncation::is_failure;
 use super::view::{ItemState, ViewItem};
 use super::{estimate, handle_for, ContextOperation, ItemKind, LedgerItem};
+use crate::conversation::Message;
 
 /// Who decided a fold, as recorded.
 pub const DECIDER: &str = "harness:CX-4";
@@ -140,6 +141,36 @@ pub fn prompt(cap_tokens: u32) -> String {
          keep entries brief, and leave out the least important ones first.",
         asked * 3 / 4
     )
+}
+
+/// The summarizer's request for the branch items `ids`, read as originals
+/// (D-064(4)), its summary capped at `cap_tokens` and each item at
+/// `item_cap_tokens`.
+pub fn request(
+    items: &[LedgerItem],
+    view: &[ViewItem],
+    ids: &[String],
+    cap_tokens: u32,
+    item_cap_tokens: u32,
+) -> Vec<Message> {
+    vec![
+        Message::system(prompt(cap_tokens)),
+        Message::user(compaction::transcript_of(
+            items,
+            view,
+            ids,
+            item_cap_tokens,
+            true,
+        )),
+    ]
+}
+
+/// The largest summary of a branch of `original_tokens`, in tokens.
+pub fn cap_tokens(settings: &FoldSettings, input_budget: u32, original_tokens: u32) -> u32 {
+    let share = u64::from(input_budget) * u64::from(settings.summary_cap_percent) / 100;
+    (share as u32)
+        .min(original_tokens * settings.max_summary_ratio_percent / 100)
+        .max(64)
 }
 
 /// The keys a branch summary must have.

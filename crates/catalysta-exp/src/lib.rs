@@ -28,6 +28,7 @@ pub mod plan;
 pub mod policy;
 pub mod probe;
 pub mod progress;
+pub mod replay;
 pub mod run;
 pub mod schedule;
 pub mod score;

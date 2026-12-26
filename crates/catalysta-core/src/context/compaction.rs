@@ -48,6 +48,7 @@ use super::truncation::is_failure;
 use super::view::{ItemState, ViewItem};
 use super::{estimate, ItemKind, LedgerItem};
 use crate::conversation::models::ToolCall;
+use crate::conversation::Message;
 
 /// Tools whose successful call changes the file at `path` (or `from`/`to`).
 pub const FILE_CHANGE_TOOLS: &[&str] = &[
@@ -636,6 +637,60 @@ fn replied_in<'a>(items: &'a [LedgerItem], replaced: &HashSet<&str>) -> HashSet<
         .filter(|i| replaced.contains(i.id.as_str()))
         .map(|i| i.run_id.as_str())
         .collect()
+}
+
+/// The items among `replaced` that are not summaries: what the model
+/// summarizes. Earlier summaries are merged in afterwards (D-065).
+pub fn fresh_items(items: &[LedgerItem], replaced: &[String]) -> Vec<String> {
+    let summaries: HashSet<&str> = items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Summary)
+        .map(|i| i.id.as_str())
+        .collect();
+    replaced
+        .iter()
+        .filter(|id| !summaries.contains(id.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// The summarizer's request for a compaction that replaces `replaced`, its
+/// digest capped at `cap_tokens` and each transcript item at
+/// `item_cap_tokens`.
+pub fn request(
+    items: &[LedgerItem],
+    view: &[ViewItem],
+    replaced: &[String],
+    cap_tokens: u32,
+    item_cap_tokens: u32,
+) -> Vec<Message> {
+    let fresh = fresh_items(items, replaced);
+    vec![
+        Message::system(prompt(cap_tokens)),
+        Message::user(transcript(items, view, &fresh, item_cap_tokens)),
+    ]
+}
+
+/// The item cap a summarizer request starts with, in tokens.
+pub const ITEM_CAP_TOKENS: u32 = 1_500;
+
+/// The item cap at which a request stops shrinking.
+const LEAST_ITEM_CAP_TOKENS: u32 = 100;
+
+/// The largest request that `fits`, halving the item cap from
+/// [`ITEM_CAP_TOKENS`] (`CX-13`). The smallest one is returned when none fits.
+pub fn largest_fitting(
+    request: impl Fn(u32) -> Vec<Message>,
+    fits: impl Fn(&[Message]) -> bool,
+) -> Vec<Message> {
+    let mut item_cap = ITEM_CAP_TOKENS;
+    loop {
+        let messages = request(item_cap);
+        if fits(&messages) || item_cap <= LEAST_ITEM_CAP_TOKENS {
+            return messages;
+        }
+        item_cap /= 2;
+    }
 }
 
 /// The summarizer's input: the replaced items as a transcript, each capped

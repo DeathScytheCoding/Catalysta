@@ -12,17 +12,23 @@
 //! catalysta-exp thresholds --plan PLAN (--scores FILE | --out DIR)
 //! catalysta-exp summarize --out DIR
 //! catalysta-exp progress  --out DIR
+//! catalysta-exp replay-prepare --plan PLAN --out FILE --ledger FILE... [--per-kind N]
+//! catalysta-exp replay-send    --plan PLAN --requests FILE --out FILE
+//! catalysta-exp replay-check   --requests FILE --replies FILE --out FILE
 //! catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]
 //! ```
 
 use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
+use catalysta_core::context::pipeline::profile_budget;
+use catalysta_core::settings::ProviderProfile;
 use catalysta_core::tools::command::Shell;
 use catalysta_exp::metrics::{read_metrics, write_outputs};
-use catalysta_exp::plan::Plan;
+use catalysta_exp::plan::{arm, Plan};
 use catalysta_exp::progress::Progress;
-use catalysta_exp::run::{Runner, RunnerOptions};
+use catalysta_exp::replay;
+use catalysta_exp::run::{profile_for, Runner, RunnerOptions};
 use catalysta_exp::schedule::schedule;
 
 const USAGE: &str = "usage:
@@ -36,6 +42,9 @@ const USAGE: &str = "usage:
   catalysta-exp thresholds --plan PLAN (--scores FILE | --out DIR)
   catalysta-exp summarize --out DIR
   catalysta-exp progress  --out DIR
+  catalysta-exp replay-prepare --plan PLAN --out FILE --ledger FILE... [--per-kind N]
+  catalysta-exp replay-send    --plan PLAN --requests FILE --out FILE
+  catalysta-exp replay-check   --requests FILE --replies FILE --out FILE
   catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]";
 
 #[derive(Default)]
@@ -58,6 +67,10 @@ struct Args {
     window: Option<u32>,
     rescore: bool,
     scores: Option<PathBuf>,
+    ledgers: Vec<PathBuf>,
+    per_kind: Option<usize>,
+    requests: Option<PathBuf>,
+    replies: Option<PathBuf>,
 }
 
 fn parse(mut rest: impl Iterator<Item = String>) -> Result<Args> {
@@ -83,10 +96,25 @@ fn parse(mut rest: impl Iterator<Item = String>) -> Result<Args> {
             "--window" => args.window = Some(value()?.parse()?),
             "--rescore" => args.rescore = true,
             "--scores" => args.scores = Some(value()?.into()),
+            "--ledger" => args.ledgers.push(value()?.into()),
+            "--per-kind" => args.per_kind = Some(value()?.parse()?),
+            "--requests" => args.requests = Some(value()?.into()),
+            "--replies" => args.replies = Some(value()?.into()),
             other => bail!("unknown flag {other}\n{USAGE}"),
         }
     }
     Ok(args)
+}
+
+/// Compactions, and folds, that a replay takes from each run by default.
+const REPLAYS_PER_KIND: usize = 2;
+
+/// The arm whose 32k profile a replay uses.
+const REPLAY_ARM: &str = "C";
+
+fn replay_profile(plan: &Plan) -> Result<ProviderProfile> {
+    let arm = arm(REPLAY_ARM)?;
+    Ok(profile_for(&plan.endpoint, &arm, &plan.endpoint.base_url))
 }
 
 fn shell(name: Option<&str>) -> Result<Shell> {
@@ -364,6 +392,31 @@ fn main() -> Result<()> {
         "summarize" => {
             let out = args.out.context("--out is required")?;
             write_outputs(&out, &read_metrics(&out)?)?;
+        }
+        "replay-prepare" => {
+            // The summarizer requests of finished runs, with this build's
+            // wording (B-029). Reads ledgers; sends nothing.
+            let plan = Plan::load(&args.plan.context("--plan is required")?)?;
+            let budget = profile_budget(&replay_profile(&plan)?)?.input_budget;
+            let per_kind = args.per_kind.unwrap_or(REPLAYS_PER_KIND);
+            let requests = replay::prepare(&args.ledgers, per_kind, budget)?;
+            replay::write_lines(&args.out.context("--out is required")?, &requests)?;
+            eprintln!("prepared {} request(s)", requests.len());
+        }
+        "replay-send" => {
+            let plan = Plan::load(&args.plan.context("--plan is required")?)?;
+            let requests = replay::read_lines(&args.requests.context("--requests is required")?)?;
+            let out = args.out.context("--out is required")?;
+            let sent = replay::send(&replay_profile(&plan)?, &requests, &out)?;
+            eprintln!("sent {sent} request(s)");
+        }
+        "replay-check" => {
+            let requests = replay::read_lines(&args.requests.context("--requests is required")?)?;
+            let replies = replay::read_lines(&args.replies.context("--replies is required")?)?;
+            let verdicts = replay::check(&requests, &replies)?;
+            replay::write_lines(&args.out.context("--out is required")?, &verdicts)?;
+            let valid = verdicts.iter().filter(|v| v.valid).count();
+            println!("{valid} of {} valid on the first reply", verdicts.len());
         }
         "measure" => {
             let repo = args.repo.context("--repo is required")?;

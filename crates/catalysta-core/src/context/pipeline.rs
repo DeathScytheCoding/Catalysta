@@ -1385,33 +1385,15 @@ fn compact_now(
     }
     // The model summarizes only the newly replaced items; absorbed summaries
     // are merged in mechanically afterwards (D-065).
-    let fresh: Vec<String> = {
-        let summaries: HashSet<&str> = items
-            .iter()
-            .filter(|i| i.kind == ItemKind::Summary)
-            .map(|i| i.id.as_str())
-            .collect();
-        replaced
-            .iter()
-            .filter(|id| !summaries.contains(id.as_str()))
-            .cloned()
-            .collect()
-    };
+    let fresh = compaction::fresh_items(items, &replaced);
     let modified = compaction::modified_files(items, &fresh);
 
     // The summarizer request is fresh and minimal, and the guard applies to
     // it too (`CX-13`): shrink each item until the transcript fits.
-    let mut item_cap = 1_500u32;
-    let mut messages = loop {
-        let messages = vec![
-            Message::system(compaction::prompt(cap)),
-            Message::user(compaction::transcript(items, &current, &fresh, item_cap)),
-        ];
-        if summarizer_estimate(ctx, &messages) <= ctx.budget.input_budget || item_cap <= 100 {
-            break messages;
-        }
-        item_cap /= 2;
-    };
+    let mut messages = compaction::largest_fitting(
+        |item_cap| compaction::request(items, &current, &replaced, cap, item_cap),
+        |messages| summarizer_estimate(ctx, messages) <= ctx.budget.input_budget,
+    );
     let mut report = CompactionReport {
         replaced: replaced.len(),
         fallback: true,
@@ -1668,10 +1650,7 @@ fn fold_one(
     let deps = ctx.deps;
     let ids = &candidate.shown;
     let branch = &candidate.branch;
-    let cap = ((u64::from(ctx.budget.input_budget) * u64::from(settings.summary_cap_percent) / 100)
-        as u32)
-        .min(candidate.original_tokens * settings.max_summary_ratio_percent / 100)
-        .max(64);
+    let cap = folding::cap_tokens(settings, ctx.budget.input_budget, candidate.original_tokens);
     let mut report = FoldReport {
         branch_id: branch.id.clone(),
         replaced: 0,
@@ -1692,16 +1671,10 @@ fn fold_one(
     // The summarizer reads the originals (D-064(4)); a branch that does not
     // fit one request at a 1,500-token item cap is summarized in chunks
     // (`CX-4b`), each chunk's item cap shrinking until it fits.
-    const ITEM_CAP: u32 = 1_500;
+    const ITEM_CAP: u32 = compaction::ITEM_CAP_TOKENS;
     let fits = |messages: &[Message]| summarizer_estimate(ctx, messages) <= ctx.budget.input_budget;
-    let request = |chunk: &[String], item_cap: u32| {
-        vec![
-            Message::system(folding::prompt(cap)),
-            Message::user(compaction::transcript_of(
-                items, current, chunk, item_cap, true,
-            )),
-        ]
-    };
+    let request =
+        |chunk: &[String], item_cap| folding::request(items, current, chunk, cap, item_cap);
     let parts = if fits(&request(ids, ITEM_CAP)) {
         vec![ids.clone()]
     } else {
@@ -1729,14 +1702,7 @@ fn fold_one(
     for part in &parts {
         let modified = compaction::modified_files(items, part);
         let unresolved = folding::unresolved_failures(items, part);
-        let mut item_cap = ITEM_CAP;
-        let mut messages = loop {
-            let messages = request(part, item_cap);
-            if fits(&messages) || item_cap <= 100 {
-                break messages;
-            }
-            item_cap /= 2;
-        };
+        let mut messages = compaction::largest_fitting(|item_cap| request(part, item_cap), fits);
         let mut digest = None;
         for attempt in 0..2 {
             if !fits(&messages) {
