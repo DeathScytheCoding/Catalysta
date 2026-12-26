@@ -17,7 +17,7 @@ The tool descriptions are mostly good. The app sends no system prompt at all, so
 | --- | --- | --- |
 | System prompt of the experiments (360 tokens) | `experiments/exp-1-rerun/system.md` | Good size. Lacks early running, not repeating a failed check, and what happens to older context |
 | System prompt of the app | none (`apps/desktop/src-tauri/src/chat.rs` adds none, and the chat offers no tools) | Missing |
-| Nine mode prompts, not in use | `docs/system prompts/` | Too long for this model: Small Code has about 145 sentences, 1,833 tokens. They name tools that do not exist yet |
+| Nine mode prompts, not in use | `docs/system prompts/` | Too long for this model: Small Code has about 145 sentences, 1,833 tokens. They name tools that do not exist yet. Many of their ideas are worth keeping: see the [comparison with V3](../scrum/sprints/sprint-11.md#compared-with-the-v3-prompts) |
 | Compaction prompt | `context/compaction.rs`, `SUMMARIZER_PROMPT` | **Change** (findings 1 to 5) |
 | Fold prompt | `context/folding.rs`, `FOLD_PROMPT` | **Change** (findings 1, 4 and 5) |
 | Retry after an invalid summary | `context/pipeline.rs` | Change: it gives a token count, which models cannot aim at |
