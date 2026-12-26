@@ -2534,7 +2534,9 @@ mod tests {
         assert_eq!(sent.len(), 2);
         let main = &sent[1];
         assert!(
-            main[2].content.starts_with("[Context summary:"),
+            main[2]
+                .content
+                .starts_with("[Summary of your own earlier work"),
             "{:?}",
             main[2]
         );
@@ -2736,9 +2738,9 @@ mod tests {
         let ops = ledger.operations(&conv).unwrap();
         let summary = items.iter().find(|i| i.kind == ItemKind::Summary).unwrap();
         assert_eq!(summary.refs, folds[0].item_ids);
-        assert!(summary
-            .content
-            .starts_with("[Folded branch \"exploration over 3 steps\" (resolved)"));
+        assert!(summary.content.starts_with(
+            "[Summary of a finished part of your own work, \"exploration over 3 steps\" (resolved)"
+        ));
         assert!(summary
             .content
             .contains("Key findings:\n- parse() lives in src/a.rs"));

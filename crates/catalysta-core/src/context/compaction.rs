@@ -1201,7 +1201,8 @@ pub fn render(digest: &Digest, handles: &str, replaced_count: usize) -> String {
     let mut out = String::new();
     if replaced_count > 0 {
         out.push_str(&format!(
-            "[Context summary: {replaced_count} earlier items were compacted into this digest.\
+            "[Summary of your own earlier work in this conversation, in place of {replaced_count} \
+             items. The changes it lists are yours; go on from where it ends.\
 {}]\n",
             originals_note(handles)
         ));
@@ -2069,7 +2070,9 @@ mod tests {
             "ctx_1..ctx_9",
             12,
         );
-        assert!(text.starts_with("[Context summary: 12 earlier items"));
+        assert!(text.starts_with(
+            "[Summary of your own earlier work in this conversation, in place of 12 items."
+        ));
         assert!(text.contains("context_recall with handle \"ctx_1..ctx_9\" lists them"));
     }
 }

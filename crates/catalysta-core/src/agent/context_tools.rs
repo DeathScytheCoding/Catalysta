@@ -57,8 +57,10 @@ pub fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": RECALL,
-                "description": "Bring back the original text behind a handle from an elided stub \
-                    or a capped output (ctx_... or blob_...). A summary's handle \
+                "description": "Bring back the original text behind a handle (ctx_... or blob_...) \
+                    from an elided stub, a capped output or a summary. Use it when you need an \
+                    exact detail from earlier that no file holds, such as an error message or \
+                    command output; for the current content of a file, use read_file. A summary's handle \
                     (ctx_a..ctx_b) lists the items it replaced with their handles. Use \
                     start_line and max_lines to read a long original in parts.",
                 "parameters": {
@@ -448,8 +450,9 @@ mod tests {
     fn a_reader_without_recall_is_not_told_to_use_it() {
         use crate::context::compaction;
         let text = compaction::render(&compaction::Digest::default(), "", 7);
-        assert!(text
-            .starts_with("[Context summary: 7 earlier items were compacted into this digest.]\n"));
+        assert!(text.starts_with(
+            "[Summary of your own earlier work in this conversation, in place of 7 items."
+        ));
         assert!(!text.contains(RECALL));
     }
 

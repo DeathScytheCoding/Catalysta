@@ -484,7 +484,8 @@ pub fn render(
     let mut out = String::new();
     if replaced_count > 0 {
         out.push_str(&format!(
-            "[Folded branch \"{label}\" ({outcome}): {replaced_count} items summarized.\
+            "[Summary of a finished part of your own work, \"{label}\" ({outcome}), in place of \
+             {replaced_count} items.\
 {}]\n",
             compaction::originals_note(handles)
         ));
@@ -758,7 +759,7 @@ mod tests {
         assert_eq!(d.outcome, "resolved");
         assert_eq!(d.files_read, vec!["f1.rs", "f2.rs"]);
         let text = render(&d, &b.label, "resolved", &handles(&ids), ids.len());
-        assert!(text.starts_with("[Folded branch \"explore\" (resolved): 6 items summarized."));
+        assert!(text.starts_with("[Summary of a finished part of your own work, \"explore\" (resolved), in place of 6 items."));
         assert!(text.contains(&handle_for(&ids[0])));
         assert!(!text.contains("Task:"));
     }
