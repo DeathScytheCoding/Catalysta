@@ -26,7 +26,7 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 ## Next steps
 
 1. Pilot round 2 admitted four tasks and no app ([report](docs/experiments/exp-1-rerun-pilot.md)). The user wants the harness fixed first, then the whole experiment again (D-098). Everything piloted so far is now development material.
-2. Write fresh subjects of the same difficulty (B-034), outside this repository until the fixes' final commit is fixed.
+2. The fresh subjects (B-034: six tasks, three apps) are written and lie in `Catalysta-exp1-hidden/exp-1-rerun` on the user's PC, their public half in `public-r3`. Still to do there: commit them in that folder's own Git, check them on Windows. Publish the public half only when the fixes' final commit is fixed.
 3. Merge the final commit with Sprint 11's prompts and the harness fixes, build once, then the harness check with the 128k window on development subjects (plan, section 3). No small-window arm runs before it passes.
 4. New pilot: Arm R on the fresh subjects, then the second Arm C check with Arm A beside it, then Arms A and D. Then the threshold check, K-059 and the freeze (B-024), which needs the user's approval.
 
