@@ -19,9 +19,10 @@
 use catalysta_core::context::calibration::CalibrationStore;
 use catalysta_core::context::pipeline::{self, ContextUsage, TurnDeps, TurnError, TurnEvent};
 use catalysta_core::context::policy::ContextPolicy;
-use catalysta_core::context::{Conversation, LedgerItem, LedgerStore, SqliteLedgerStore};
+use catalysta_core::context::{new_id, Conversation, LedgerItem, LedgerStore, SqliteLedgerStore};
 use catalysta_core::credentials::{self, KeyringCredentialStore, Secret};
 use catalysta_core::event::Event;
+use catalysta_core::prompts;
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
 use catalysta_core::request_queue::{Priority, RequestQueue};
 use catalysta_core::settings::{ProviderProfile, SettingsService, SqliteSettingsStore};
@@ -136,6 +137,16 @@ pub async fn chat_send(
         // compaction, so a full window compacts instead of refusing. The chat
         // offers no tools, so the context tools are not used here.
         let policy = ContextPolicy::product();
+        let opened = prompts::open_conversation(
+            &*ledger,
+            &conversation_id,
+            &new_id("run"),
+            &prompts::system_prompt(None),
+        );
+        if let Err(error) = opened {
+            report_failure(&handle, entry_id, &TurnError::Storage(error.to_string()));
+            return;
+        }
         let result = pipeline::run_turn_in_slot_with(
             &deps,
             slot,

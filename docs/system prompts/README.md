@@ -2,6 +2,9 @@
 
 Nine standalone prompts: Plan, Code and Debug, each in Small, Medium and Large (`SP-1`, `SP-9`). They are written for when every tool they name exists: `attempt_final`, `ask_user`, `context_branch_open` and `context_branch_close`, `context_release`, `context_recall`, and the `memory_*` tools. They are put into use with PB-023, once those tools are built. EXP-1 never uses them (D-055).
 
+Until then the app and the experiments send one shorter text, [`agent-small.md`](../../crates/catalysta-core/prompts/agent-small.md) (D-095). It took in ideas from the V3 set
+([comparison](../scrum/sprints/sprint-11.md#compared-with-the-v3-prompts)) and becomes Small Code with PB-023. Medium and Large wait for a test against Small (D-096).
+
 `v3-original/` holds the Codex-drafted V3 set they were revised from, kept for reference.
 
 ## Changes from V3

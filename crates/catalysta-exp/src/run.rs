@@ -12,6 +12,7 @@ use catalysta_core::agent::{run_loop, AgentDeps, AgentEvent, RunConfig, RunRepor
 use catalysta_core::context::pipeline::{TurnDeps, TurnEvent, TurnWarning};
 use catalysta_core::context::{LedgerStore, SqliteLedgerStore};
 use catalysta_core::credentials::Secret;
+use catalysta_core::prompts::{self, ToolEnvironment};
 use catalysta_core::provider::openai::OpenAiCompatibleProvider;
 use catalysta_core::provider::traits::Provider;
 use catalysta_core::request_queue::{CancellationHandle, RequestQueue};
@@ -111,11 +112,20 @@ pub struct RunRecord {
     pub metrics: Option<crate::metrics::RunMetrics>,
 }
 
+/// The plan's own system prompt, or else the one that the app sends (D-095).
+fn system_prompt_for(own: Option<&str>, workspace: &Path, shell: &Shell) -> String {
+    own.map_or_else(
+        || prompts::system_prompt(Some(ToolEnvironment { workspace, shell })),
+        str::to_string,
+    )
+}
+
 /// Runs scheduled runs for a plan.
 pub struct Runner<'a> {
     plan: &'a Plan,
     options: RunnerOptions,
     copies: WorkingCopies,
+    /// The plan's own system prompt, when it names one.
     system_prompt: Option<String>,
 }
 
@@ -281,6 +291,11 @@ impl<'a> Runner<'a> {
         let provider = OpenAiCompatibleProvider::with_api_key(profile.clone(), api_key);
         let registry = builtin_registry(self.options.shell.clone());
         let conversation = ledger.create_conversation(&name)?;
+        let system_prompt = system_prompt_for(
+            self.system_prompt.as_deref(),
+            workspace.root(),
+            &self.options.shell,
+        );
         let deps = AgentDeps {
             turn: TurnDeps {
                 ledger: &ledger,
@@ -297,7 +312,7 @@ impl<'a> Runner<'a> {
         };
         let config = RunConfig {
             conversation_id: &conversation.id,
-            system_prompt: self.system_prompt.as_deref(),
+            system_prompt: Some(&system_prompt),
             prompt: &prompt,
             limits: subject.limits(),
             seed: Some(run.block_seed),
@@ -482,6 +497,20 @@ mod tests {
             "reasoning_level": level,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_plan_without_its_own_prompt_sends_the_apps() {
+        let (workspace, shell) = (Path::new("/copy"), experiment_shell());
+        let environment = ToolEnvironment {
+            workspace,
+            shell: &shell,
+        };
+        assert_eq!(
+            system_prompt_for(None, workspace, &shell),
+            prompts::system_prompt(Some(environment))
+        );
+        assert_eq!(system_prompt_for(Some("own"), workspace, &shell), "own");
     }
 
     #[test]

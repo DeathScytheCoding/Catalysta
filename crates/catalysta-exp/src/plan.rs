@@ -27,7 +27,9 @@ pub struct Plan {
     /// Arm ids, for example `["R"]`.
     pub arms: Vec<String>,
     pub endpoint: Endpoint,
-    /// The system prompt every arm uses (identical across arms, §6.10).
+    /// A system prompt to send instead of the app's own, the same for every
+    /// arm. Only EXP-1's plans and those of the re-run's first pilot rounds
+    /// name one; without it every arm sends what the app sends (D-095).
     #[serde(default)]
     pub system_prompt_file: Option<PathBuf>,
     pub subjects: Vec<Subject>,

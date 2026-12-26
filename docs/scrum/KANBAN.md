@@ -65,7 +65,6 @@ In the current sprint plan, not started yet.
 | B-025 | Re-run scored runs | Sprint 10 |
 | B-026 | Re-run results and gate decision | Sprint 10 |
 | B-029 | Summary replay check | Sprint 11 plan; 3 points |
-| B-030 | Shared system prompt | Sprint 11 plan; 3 points |
 | B-031 | Summaries that miss the task | Sprint 11 plan; 3 points |
 | B-032 | Outdated entries in summaries | Sprint 11 plan; 3 points |
 | B-033 | Summary heading and recall wording | Sprint 11 plan; 2 points |
@@ -104,6 +103,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-027 | Fold summaries slightly too long | The second Arm C check before the freeze |
 | B-028 | Unreachable items behind summaries | Use of recall in the second Arm C check |
 | B-010 | Fold summary length rejections | First-reply validity was 6 of 8 in the smoke runs; judged together with the build check (B-023) |
+| B-030 | Shared system prompt | Sprint 11; start a new chat in the app and see that it answers as before |
 
 ## Done
 

@@ -26,7 +26,7 @@ use serde::Serialize;
 use crate::context::pipeline::{
     self, GuardRefusal, NewToolResult, StepInput, TurnDeps, TurnError, TurnEvent,
 };
-use crate::context::{ItemKind, NewItem, OperationKind};
+use crate::context::{ItemKind, OperationKind};
 use crate::conversation::models::ToolCall;
 use crate::request_queue::{CancellationHandle, Priority};
 use crate::tools::blob::BlobStore;
@@ -294,33 +294,19 @@ pub fn run_loop(
     };
 
     if let Some(system) = config.system_prompt {
-        match deps.turn.ledger.items(config.conversation_id) {
-            Ok(items) if items.is_empty() => {
-                let item = NewItem::new(
-                    config.conversation_id,
-                    &report.run_id,
-                    0,
-                    ItemKind::System,
-                    system,
-                );
-                if let Err(e) = deps.turn.ledger.append_item(item) {
-                    return finish(
-                        report,
-                        StopReason::Failed {
-                            error: e.to_string(),
-                        },
-                    );
-                }
-            }
-            Ok(_) => {}
-            Err(e) => {
-                return finish(
-                    report,
-                    StopReason::Failed {
-                        error: e.to_string(),
-                    },
-                )
-            }
+        let opened = crate::prompts::open_conversation(
+            deps.turn.ledger,
+            config.conversation_id,
+            &report.run_id,
+            system,
+        );
+        if let Err(e) = opened {
+            return finish(
+                report,
+                StopReason::Failed {
+                    error: e.to_string(),
+                },
+            );
         }
     }
 

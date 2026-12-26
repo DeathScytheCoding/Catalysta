@@ -140,7 +140,7 @@ Work in this order.
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
 | B-029 | Summary replay check | test | 3 | `test/summary-replay-check` | |
-| B-030 | Shared system prompt | feat | 3 | `feat/shared-system-prompt` | |
+| B-030 | Shared system prompt | feat | 3 | `feat/shared-system-prompt` | `prompts/agent-small.md`, filled in by `prompts.rs`; seven tests there and one in `run.rs` (a plan without its own prompt sends the app's). The app's chat records it when a conversation starts; resumed conversations stay as they are. Not seen in the running app |
 | B-031 | Summaries that miss the task | fix | 3 | `fix/summaries-that-miss-the-task` | |
 | B-032 | Outdated entries in summaries | fix | 3 | `fix/outdated-entries-in-summaries` | |
 | B-033 | Summary heading and recall wording | fix | 2 | `fix/summary-heading-recall-wording` | |

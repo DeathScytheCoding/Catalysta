@@ -26,6 +26,7 @@ pub mod event_log;
 pub mod logging;
 pub mod persistence;
 pub mod persistence_sqlite;
+pub mod prompts;
 pub mod provider;
 pub mod request_queue;
 pub mod settings;
