@@ -8,8 +8,9 @@
 //!    nothing is appended, so the conversation stays usable;
 //! 4. append the user message and send the request with `max_tokens = R` and a
 //!    request for streamed usage;
-//! 5. append the reply, its reasoning, and the usage report; drop the reasoning
-//!    from later views (`PR-7`); fold the usage into calibration (`PR-10`) and
+//! 5. append the reply, its reasoning, and the usage report; once the
+//!    model answers without a tool call, drop the turn's reasoning from later
+//!    views (`PR-7`, see [`super::reasoning`]); fold the usage into calibration (`PR-10`) and
 //!    warn about missing usage or suspected truncation (`PR-11`).
 //!
 //! The escalation ladder (truncation, folding, compaction) has no rungs until
@@ -25,6 +26,7 @@ use super::compaction::{self, CompactionSettings};
 use super::folding::{self, FoldSettings};
 use super::policy::{SlidingWindowSettings, SLIDING_WINDOW_DECIDER};
 use super::pressure::{self, LadderSettings, Level};
+use super::reasoning;
 use super::segmentation::{self, SegmentationSettings};
 use super::store::{next_turn, LedgerStore};
 use super::truncation::{self, TruncationSettings};
@@ -37,11 +39,14 @@ use crate::request_queue::{CancellationHandle, QueueEntryId, RequestQueue};
 use crate::settings::ProviderProfile;
 
 /// Who decided the reasoning drop, as recorded on the operation.
-pub const REASONING_DROP_DECIDER: &str = "harness:PR-7";
+pub const REASONING_DROP_DECIDER: &str = super::reasoning::DECIDER;
 
 /// Per-step request options that are not part of the profile.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StepOptions<'a> {
+    /// A hint for the model, recorded after the step's tool results
+    /// ([`ItemKind::Note`]).
+    pub note: Option<&'a str>,
     /// Tool definitions offered to the model (the OpenAI `tools` array). They
     /// count toward the guard's estimate.
     pub tools: &'a [serde_json::Value],
@@ -653,6 +658,15 @@ pub fn run_step_in_slot(
         .map_err(storage)?;
     let mut items = deps.ledger.items(conversation_id).map_err(storage)?;
     let mut operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+    if matches!(input, StepInput::User(_)) {
+        // A new message ends a turn that was stopped before it completed.
+        if let Some(ended) = reasoning::end_turn(&items, &operations) {
+            deps.ledger
+                .append_operations(conversation_id, &[ended])
+                .map_err(storage)?;
+            operations = deps.ledger.operations(conversation_id).map_err(storage)?;
+        }
+    }
     let none_held = HashSet::new();
     let held = options.held.unwrap_or(&none_held);
 
@@ -682,6 +696,14 @@ pub fn run_step_in_slot(
             (turn, new_items)
         }
     };
+    let new_items: Vec<NewItem> = new_items
+        .into_iter()
+        .chain(
+            options
+                .note
+                .map(|note| NewItem::new(conversation_id, &run_id, turn, ItemKind::Note, note)),
+        )
+        .collect();
     let new_tokens = new_items
         .iter()
         .map(|item| item.token_estimate)
@@ -878,15 +900,9 @@ pub fn run_step_in_slot(
             appended.push(item.clone());
             Ok(item)
         };
-    let reasoning = if response.reasoning.is_empty() {
-        None
-    } else {
-        Some(append(
-            ItemKind::Reasoning,
-            response.reasoning.clone(),
-            Vec::new(),
-        )?)
-    };
+    if !response.reasoning.is_empty() {
+        append(ItemKind::Reasoning, response.reasoning.clone(), Vec::new())?;
+    }
     append(
         ItemKind::AssistantMessage,
         response.message.content.clone(),
@@ -920,15 +936,21 @@ pub fn run_step_in_slot(
         Vec::new(),
     )?;
 
-    if let Some(reasoning) = reasoning {
+    // The turn is complete once the model answers without calling a tool; until
+    // then its reasoning stays, within its share of the budget (`PR-7`).
+    let complete = response.tool_calls.is_empty() && !response.message.content.trim().is_empty();
+    let items_now = deps.ledger.items(conversation_id).map_err(storage)?;
+    let operations_now = deps.ledger.operations(conversation_id).map_err(storage)?;
+    let batch = if complete {
+        reasoning::end_turn(&items_now, &operations_now)
+            .into_iter()
+            .collect()
+    } else {
+        reasoning::plan(&items_now, &operations_now, budget.input_budget)
+    };
+    if !batch.is_empty() {
         deps.ledger
-            .append_operation(
-                conversation_id,
-                OperationKind::Drop,
-                &[reasoning.id],
-                "reasoning is excluded from the working context once its turn completes",
-                REASONING_DROP_DECIDER,
-            )
+            .append_operations(conversation_id, &batch)
             .map_err(storage)?;
     }
 
@@ -4358,6 +4380,54 @@ mod tests {
         let refused = step(&deps, &conversation.id, StepInput::User("hi"), &[bloated]);
         assert!(matches!(refused, Err(TurnError::Guard(_))), "{refused:?}");
         assert!(step(&deps, &conversation.id, StepInput::User("hi"), &[a_tool()]).is_ok());
+    }
+
+    #[test]
+    fn reasoning_is_sent_back_until_the_turn_is_complete() {
+        let ledger = MemoryLedgerStore::default();
+        let queue = RequestQueue::default();
+        let provider = ScriptedProvider {
+            reply: "ok".into(),
+            reasoning: "the bug is in a.rs".into(),
+            tool_calls: vec![read_call("c1")],
+            ..Default::default()
+        };
+        let profile = profile(Some(8_192));
+        let deps = TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        };
+        let conversation = ledger.create_conversation("c").unwrap();
+        let tools = [a_tool()];
+        step(&deps, &conversation.id, StepInput::User("fix"), &tools).unwrap();
+        let results = vec![NewToolResult {
+            call_id: "c1".into(),
+            tool: "read_file".into(),
+            text: "fn a() {}".into(),
+        }];
+        step(
+            &deps,
+            &conversation.id,
+            StepInput::ToolResults(results),
+            &tools,
+        )
+        .unwrap();
+        step(&deps, &conversation.id, StepInput::User("next"), &tools).unwrap();
+
+        let sent = provider.sent.lock().unwrap();
+        let during = &sent[1].0;
+        assert_eq!(during[1].reasoning.as_deref(), Some("the bug is in a.rs"));
+        assert_eq!(during[1].content, "ok");
+        assert_eq!(during[1].tool_calls, vec![read_call("c1")]);
+        assert!(
+            sent[2].0.iter().all(|m| m.reasoning.is_none()),
+            "the turn is over"
+        );
+        let kept = ledger.items(&conversation.id).unwrap();
+        assert!(kept.iter().any(|i| i.kind == ItemKind::Reasoning));
     }
 
     #[test]

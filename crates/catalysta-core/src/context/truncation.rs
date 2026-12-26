@@ -18,7 +18,7 @@
 //! | (b) superseded | a `read_file` result | the same path is later edited, written, deleted, or read again in full (or with the same range) | truncate |
 //! | (c) duplicate | a tool result | a later live result has the same content | truncate |
 //! | (d) stale | a tool result or call of `stale_min_tokens`+ | not referenced for `stale_steps` steps | truncate |
-//! | (e) reasoning | reasoning | the step completed | drop (done in [`super::pipeline`] since Sprint 4) |
+//! | (e) reasoning | reasoning | the turn completed, or its share is full | drop or shorten (done in [`super::reasoning`]) |
 //! | (f) retry noise | a failed tool result | a later success of the same tool on the same target | truncate |
 //! | (g) command output | a `run_command` result of `reduce_min_tokens`+ | outside the recency window | reduce (exit code, error lines, tail) |
 //! | (h) pasted attachment | a user message over `USER_PIN_CAP_TOKENS` (`CX-9`) | not referenced for `stale_steps` steps | truncate the part after its pinned head (D-050) |

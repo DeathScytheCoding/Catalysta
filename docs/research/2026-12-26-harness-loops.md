@@ -1,0 +1,67 @@
+# Why the agent goes in circles (2026-12-26)
+
+The apps of the re-run's pilot failed with the full 128k window: two of three stopped changing files after about 40 of 400 steps. This note gives the cause,
+what published work says about it, and what was changed. It uses subjects that are development material since D-098, and no hidden suite was read.
+
+## Cause
+
+The pipeline dropped each step's reasoning when the step ended, although `PR-7` and `CX-5`(e) say when the _turn_ ends (K-063). An agent run is one turn, so the
+model never saw a thought of its own again. The server's chat template then writes an empty `<think></think>` before every earlier call. The model copies the pattern: it stops
+thinking, and without thinking it repeats itself.
+
+| Pilot round 2, all 15 runs | |
+| --- | --- |
+| Chance that a step has reasoning, right after a step that had it | 54% (200 of 369) |
+| after 3 to 5 steps without | 29% (43 of 148) |
+| after 11 to 20 steps without | 1% (1 of 80) |
+| after 21 or more | under 1% (3 of 845) |
+| Exact repeats among calls made with reasoning | 4 of 502 |
+| Exact repeats among calls made without | 484 of 1,505 |
+| Last step with reasoning: a3b, a4b, a5b | 10 of 400, 5 of 400, 27 of 104 |
+
+- a3b had found its fault (a pattern without brackets) and tried working patterns by step 42. It never put one into the file.
+- Round 1 shows the same decay (3 of 598 after 11 or more steps), and so do EXP-1's Arm R apps, later in the run.
+- EXP-1's 32k arms kept thinking, except Arm D's collapsed mdsite run (last at step 10). Their histories are cut short, so there is less to copy. This is a likely reading, not a tested one.
+- It does not happen in every run: t7b r0 had reasoning in 35 of 61 steps, to the end.
+
+These are correlations and a fault in the code. Whether the change below ends the stalls has to be shown by running the apps again.
+
+## What to do with earlier reasoning
+
+| Option | Evidence | Verdict |
+| --- | --- | --- |
+| Drop it after every step | The pilot above. Mixed elsewhere: on Qwen3-8B dropping beat keeping all (15.8% against 12.4% solved, [SWE-AGILE](https://arxiv.org/pdf/2604.11716)) | No |
+| Keep all of it | [MiniMax](https://www.minimax.io/news/why-is-interleaved-thinking-important-for-m2), a vendor on its own model: 69.4 against 67.2 on SWE-bench Verified, more on other agent tasks. The Qwen4 template keeps it by default. The size has no limit | No: too large for 32k |
+| Keep the recent, shorten the older | SWE-AGILE's best setup (21 to 24%), but with training for it. In a [controlled test](https://arxiv.org/html/2609.29875) the latest reasoning alone matched the full history | **Chosen** |
+| Let the model summarize it | An extra request each time, and only another summary to go wrong (K-061, K-062) | No |
+| A setting for the user | The right answer depends on the model, not on taste, and a wrong choice breaks the agent without a visible reason | No; a model profile can carry it if a model ever needs something else |
+
+A second reason not to keep everything: this model can also loop _inside_ its thinking, and replayed loops carry over
+([report](https://github.com/clothespin/qwen4-35b-a3b-looping-fix)). The shortening limits how long such a thought stays.
+
+**The rule (D-099).** Within a turn, reasoning may take 15% of the input budget (about 3,300 tokens at 32k, 16,000 at 128k), the same rule in every arm. Above that, the newest thoughts stay
+whole up to half of the share, older ones keep their last 120 tokens, where a thought says what it decided, and the oldest go. No model call is needed. It all goes when the turn is complete.
+The ledger keeps everything.
+
+**The cost.** In round 2 the median thought is about 130 tokens and one in ten is above 2,800 (at four characters each), so the share is reached in long sessions, not in every one.
+
+## What to tell a model that repeats itself
+
+| Finding | Source | Used as |
+| --- | --- | --- |
+| Small models repeat a failed call _more_ once they have seen it. Telling them not to repeat did not help; describing the failure without quoting the call removed 76% of the effect | [Feedback That Backfires](https://arxiv.org/html/2608.23651v1), models up to 1.7B | The note does not quote the call and does not say "do not" |
+| Guidance in a user message instead of the tool result: Qwen3.6-35B-A3B went from 33% to 100% correct next steps after passing errors | [Same Error, Different Recovery](https://arxiv.org/pdf/2611.11581), synthetic cases; the placement and the guidance changed together | The note is a user message that says what to do next |
+| Notes that ask the agent to reflect and take another path ended most loops in production | [Wink](https://arxiv.org/html/2602.17037v2) | The note asks to think first |
+| Usual thresholds are 3 identical calls ([ml-intern](https://huggingface.co/spaces/smolagents/ml-intern/blob/main/agent/core/doom_loop.py)) or 5 of 10 ([Pydantic AI](https://pydantic.dev/docs/ai/harness/detect-loops/index)) | practice | 3 identical calls |
+| Loops of slightly different calls escape an exact comparison | [Qwen Code](https://github.com/QwenLM/qwen-code/issues/4695), and a4b here (305 variations) | 15 commands without a changed file also get a note |
+
+**The note (D-100):** _"[Automatic note from Catalysta, not from the user] The last call has now been made 3 times without a changed file in between, so its answer is settled. Think first: what do
+the results so far tell you about the cause? Then take one different step: put the fix into the file if you know it, read the code that the results point to, or go on with the next unfinished
+part of the request. If every part works, finish."_
+
+## Seen, not changed
+
+- `edit_file` refused 53 edits in round 2 because the version was out of date after the model's own previous edit. The spec asks for that check (`AC-ED-6`), so it stays.
+- The server's defaults match the model card's sampling settings (temperature 1.0, top_p 0.95, top_k 20), so sampling is not the cause.
+
+I read the papers through a page summarizer, not in full.

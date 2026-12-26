@@ -9,8 +9,9 @@
 //!   removes, truncates, or compacts a pinned item, and only those kinds can be
 //!   pinned (`PI-7`).
 //! * Usage reports are never sent.
-//! * Reasoning is dropped by a recorded operation once its step completes
-//!   (`PR-7`); see [`super::pipeline`].
+//! * Reasoning goes with its step's reply while the turn lasts, within a share
+//!   of the budget, and is dropped by a recorded operation afterwards
+//!   (`PR-7`); see [`super::reasoning`]. It is never sent without that reply.
 //! * Tool calls and results (from the agent loop, PB-024) are sent as an
 //!   assistant message's `tool_calls` and `role: "tool"` messages; a call
 //!   without a recorded result, or a result without its call, is left out so a
@@ -22,7 +23,7 @@
 //!   refuse a system message after the first.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +69,8 @@ fn default_state(kind: ItemKind) -> ItemState {
         | ItemKind::Reasoning
         | ItemKind::ToolCall
         | ItemKind::ToolResult
-        | ItemKind::Summary => ItemState::Live,
+        | ItemKind::Summary
+        | ItemKind::Note => ItemState::Live,
     }
 }
 
@@ -270,6 +272,9 @@ pub fn stub(item: &LedgerItem, calls: &HashMap<String, ToolCall>) -> String {
     let tokens = thousands(item.token_estimate);
     match item.kind {
         ItemKind::ToolCall => elided_calls(item, &handle),
+        ItemKind::Reasoning => {
+            super::reasoning::tail(&item.content, super::reasoning::TAIL_TOKENS).to_string()
+        }
         ItemKind::UserMessage => {
             let head = pinned_head(&item.content);
             let rest = item
@@ -383,12 +388,38 @@ impl std::ops::Deref for SentItem<'_> {
 
 /// The items that are sent, in view order.
 pub fn sent_items(view: &[ViewItem]) -> Vec<SentItem<'_>> {
-    view.iter()
+    let shown = |entry: &ViewItem| {
+        matches!(
+            entry.state,
+            ItemState::Live | ItemState::Pinned | ItemState::Truncated | ItemState::Reduced
+        )
+    };
+    // Steps whose reply is still shown: reasoning is sent only with its reply,
+    // so it leaves with a reply that is compacted, folded, or dropped.
+    let replied: HashSet<&str> = view
+        .iter()
+        .filter(|entry| shown(entry))
         .filter(|entry| {
-            matches!(
-                entry.state,
-                ItemState::Live | ItemState::Pinned | ItemState::Truncated | ItemState::Reduced
-            )
+            entry.item.kind == ItemKind::ToolCall
+                || (entry.item.kind == ItemKind::AssistantMessage && !entry.item.content.is_empty())
+        })
+        .map(|entry| entry.item.run_id.as_str())
+        .collect();
+    let answered: HashSet<&str> = view
+        .iter()
+        .filter(|entry| entry.item.kind == ItemKind::AssistantMessage)
+        .map(|entry| entry.item.run_id.as_str())
+        .collect();
+    view.iter()
+        .filter(|entry| shown(entry))
+        .filter(|entry| match entry.item.kind {
+            ItemKind::Reasoning => replied.contains(entry.item.run_id.as_str()),
+            // A note goes to the reply it was written for and stays with it.
+            ItemKind::Note => {
+                let run = entry.item.run_id.as_str();
+                replied.contains(run) || !answered.contains(run)
+            }
+            _ => true,
         })
         .filter(|entry| {
             matches!(
@@ -399,6 +430,8 @@ pub fn sent_items(view: &[ViewItem]) -> Vec<SentItem<'_>> {
                     | ItemKind::ToolCall
                     | ItemKind::ToolResult
                     | ItemKind::Summary
+                    | ItemKind::Reasoning
+                    | ItemKind::Note
             )
         })
         .map(|entry| match &entry.stub {
@@ -428,13 +461,17 @@ pub fn to_messages(items: &[SentItem<'_>]) -> Vec<Message> {
     for item in items {
         let content = item.content.as_ref();
         match item.kind {
-            ItemKind::UserMessage | ItemKind::Summary => {
+            ItemKind::UserMessage | ItemKind::Summary | ItemKind::Note => {
                 messages.push((Message::user(content), &item.item.run_id))
             }
             ItemKind::System => messages.push((Message::system(content), &item.item.run_id)),
-            ItemKind::AssistantMessage => {
-                messages.push((Message::assistant(content), &item.item.run_id))
-            }
+            ItemKind::AssistantMessage => match messages.last_mut() {
+                // The step's reasoning comes first and opened the message.
+                Some((last, run)) if last.reasoning.is_some() && *run == item.run_id => {
+                    last.content = content.to_string();
+                }
+                _ => messages.push((Message::assistant(content), &item.item.run_id)),
+            },
             ItemKind::ToolCall => {
                 let calls: Vec<ToolCall> = serde_json::from_str(content).unwrap_or_default();
                 match messages.last_mut() {
@@ -453,7 +490,12 @@ pub fn to_messages(items: &[SentItem<'_>]) -> Vec<Message> {
                     messages.push((Message::tool(call_id, content), &item.item.run_id));
                 }
             }
-            ItemKind::Reasoning | ItemKind::UsageReport => {}
+            ItemKind::Reasoning => {
+                let mut message = Message::assistant("");
+                message.reasoning = Some(content.to_string());
+                messages.push((message, &item.item.run_id));
+            }
+            ItemKind::UsageReport => {}
         }
     }
     let mut messages: Vec<Message> = messages.into_iter().map(|(m, _)| m).collect();
@@ -546,6 +588,7 @@ mod tests {
         ];
         let view = compute(&items, &[]);
         assert_eq!(view[1].state, ItemState::Live);
+        assert_eq!(sent_items(&view).len(), 1, "never sent without its reply");
     }
 
     #[test]

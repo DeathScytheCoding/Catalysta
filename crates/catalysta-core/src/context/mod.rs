@@ -23,6 +23,7 @@ pub mod folding;
 pub mod pipeline;
 pub mod policy;
 pub mod pressure;
+pub mod reasoning;
 pub mod segmentation;
 pub mod store;
 pub mod truncation;
@@ -54,6 +55,10 @@ pub enum ItemKind {
     /// (`CX-7`) or a folded branch (`CX-4`). Its refs are the ids of the items
     /// it replaced.
     Summary,
+    /// A short hint from the harness to the agent, such as that it is going in
+    /// circles (D-100). Sent as a user message after the tool results it is
+    /// about, and never pinned.
+    Note,
 }
 
 impl ItemKind {
@@ -68,6 +73,7 @@ impl ItemKind {
             ItemKind::ToolResult => "tool_result",
             ItemKind::UsageReport => "usage_report",
             ItemKind::Summary => "summary",
+            ItemKind::Note => "note",
         }
     }
 
@@ -82,6 +88,7 @@ impl ItemKind {
             "tool_result" => ItemKind::ToolResult,
             "usage_report" => ItemKind::UsageReport,
             "summary" => ItemKind::Summary,
+            "note" => ItemKind::Note,
             _ => return None,
         })
     }
@@ -158,7 +165,9 @@ impl NewItem {
     ) -> Self {
         let content = content.into();
         let provenance = match kind {
-            ItemKind::UserMessage | ItemKind::System | ItemKind::UsageReport => Provenance::Trusted,
+            ItemKind::UserMessage | ItemKind::System | ItemKind::UsageReport | ItemKind::Note => {
+                Provenance::Trusted
+            }
             _ => Provenance::Untrusted,
         };
         Self {

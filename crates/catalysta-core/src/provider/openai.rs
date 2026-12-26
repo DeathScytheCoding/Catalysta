@@ -855,6 +855,10 @@ fn wire_message(message: &Message) -> serde_json::Value {
     if let Some(id) = &message.tool_call_id {
         wire["tool_call_id"] = serde_json::json!(id);
     }
+    if let Some(reasoning) = &message.reasoning {
+        // The name llama.cpp, vLLM, SGLang and LM Studio read back (`PR-7`).
+        wire["reasoning_content"] = serde_json::json!(reasoning);
+    }
     wire
 }
 
@@ -1427,6 +1431,10 @@ mod tests {
             tool,
             serde_json::json!({"role": "tool", "content": "out", "tool_call_id": "c1"})
         );
+        let mut thinking = Message::assistant("text");
+        thinking.reasoning = Some("why".into());
+        assert_eq!(wire_message(&thinking)["reasoning_content"], "why");
+        assert!(wire.get("reasoning_content").is_none());
         let plain = wire_message(&Message::user("hi"));
         assert_eq!(plain, serde_json::json!({"role": "user", "content": "hi"}));
     }

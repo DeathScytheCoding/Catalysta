@@ -20,6 +20,7 @@
 use std::time::{Duration, Instant};
 
 pub mod context_tools;
+pub mod repeat_guard;
 
 use serde::Serialize;
 
@@ -224,6 +225,8 @@ pub struct RunReport {
     /// cut off at the output limit (K-042).
     pub append_writes: u32,
     pub cut_off_writes: u32,
+    /// Notes added because the run went in circles (K-064).
+    pub repeat_notes: u32,
     /// Whether the run ended because the server rejected a request as longer
     /// than its context window (`ProviderError::ContextOverflow`, EXP-1 M2).
     pub server_overflow: bool,
@@ -286,6 +289,7 @@ pub fn run_loop(
         rereads_of_elided: 0,
         append_writes: 0,
         cut_off_writes: 0,
+        repeat_notes: 0,
     };
     let finish = |mut report: RunReport, stop: StopReason| {
         report.stop = stop;
@@ -350,6 +354,9 @@ pub fn run_loop(
     };
     let mut input = StepInput::User(config.prompt);
     let mut empty_in_a_row = 0u32;
+    // What the repeat guard has to say with the next request.
+    let mut note: Option<String> = None;
+    let mut repeats = repeat_guard::RepeatGuard::default();
 
     loop {
         if cancel.is_cancelled() {
@@ -398,6 +405,7 @@ pub fn run_loop(
             config.conversation_id,
             std::mem::replace(&mut input, StepInput::ToolResults(Vec::new())),
             pipeline::StepOptions {
+                note: note.take().as_deref(),
                 tools: &tools,
                 seed: config.seed,
                 truncation: config.policy.truncation.as_ref(),
@@ -609,6 +617,7 @@ pub fn run_loop(
                 }
                 Some(_) => report.failed_tool_calls += 1,
             }
+            note = repeats.observe(call, &result).or(note);
             results.push(NewToolResult {
                 call_id: call.id.clone(),
                 tool: call.function_name.clone(),
@@ -619,6 +628,7 @@ pub fn run_loop(
                 result,
             });
         }
+        report.repeat_notes += u32::from(note.is_some());
         input = StepInput::ToolResults(results);
     }
 }
@@ -1077,7 +1087,6 @@ mod tests {
     /// Run a loop that sends `replies` in turn and then finishes; return the
     /// first call's result text and the run's report.
     fn run_calls(replies: Vec<crate::conversation::NormalizedResponse>) -> (String, RunReport) {
-        use crate::context::LedgerStore;
         let provider = Reactive(Box::new(move |messages| {
             let steps = messages
                 .iter()
@@ -1088,6 +1097,11 @@ mod tests {
                 .cloned()
                 .unwrap_or_else(|| crate::conversation::NormalizedResponse::text("done"))
         }));
+        run_with(provider)
+    }
+
+    fn run_with(provider: Reactive) -> (String, RunReport) {
+        use crate::context::LedgerStore;
         let dir = std::env::temp_dir().join(crate::context::new_id("agent-cutoff"));
         std::fs::create_dir_all(&dir).unwrap();
         let ledger = crate::context::MemoryLedgerStore::default();
@@ -1150,6 +1164,37 @@ mod tests {
         assert_eq!(report.malformed_tool_calls, 1, "still counted as malformed");
         assert_eq!(report.cut_off_writes, 0, "not a write");
         result
+    }
+
+    #[test]
+    fn a_repeating_run_gets_a_note_as_a_user_message_and_keeps_its_reasoning() {
+        use std::sync::{Arc, Mutex};
+        let sent: Arc<Mutex<Vec<Vec<crate::conversation::Message>>>> = Arc::default();
+        let seen = sent.clone();
+        let provider = Reactive(Box::new(move |messages| {
+            let mut sent = seen.lock().unwrap();
+            sent.push(messages.to_vec());
+            if sent.len() > 3 {
+                return crate::conversation::NormalizedResponse::text("done");
+            }
+            let mut reply = call_reply("list_dir", json!({"path": "."}));
+            reply.reasoning = format!("thought {}", sent.len());
+            reply
+        }));
+        let (_, report) = run_with(provider);
+        assert_eq!(report.repeat_notes, 1);
+        let sent = sent.lock().unwrap();
+        let last = &sent[3];
+        let thoughts: Vec<_> = last.iter().filter_map(|m| m.reasoning.as_deref()).collect();
+        assert_eq!(thoughts, vec!["thought 1", "thought 2", "thought 3"]);
+        let end = last.last().unwrap();
+        assert_eq!(end.role, crate::conversation::models::Role::User);
+        assert!(end.content.contains("3 times"), "{}", end.content);
+        assert_eq!(
+            last[last.len() - 2].role,
+            crate::conversation::models::Role::Tool
+        );
+        assert!(!sent[2].iter().any(|m| m.content.contains("Automatic note")));
     }
 
     #[test]
