@@ -60,3 +60,37 @@ fn every_subject_is_complete() {
         }
     }
 }
+
+/// The prompt size test (PB-070) compares three texts that differ in guidance
+/// only: the small one is the app's, and all state the same facts.
+#[test]
+fn the_prompt_size_test_sends_the_apps_small_prompt_and_equal_facts() {
+    use catalysta_core::prompts::{system_prompt, ToolEnvironment};
+    use catalysta_core::tools::command::Shell;
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../experiments/exp-1-rerun/prompt-size");
+    let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap();
+    let small = read("system-small.md").replace("\r\n", "\n");
+    let environment = ToolEnvironment {
+        workspace: "the current folder",
+        shell: &Shell::powershell(),
+    };
+    let app = system_prompt(Some(environment), None);
+    let app = app.replace("# Environment\n- Linux.", "# Environment\n- Windows.");
+    assert_eq!(small, app);
+    for name in ["system-medium.md", "system-large.md"] {
+        let text = read(name).replace("\r\n", "\n");
+        let facts = text.split("## Tools and environment\n").nth(1).unwrap();
+        assert_eq!(facts.lines().count(), 5);
+        for fact in facts.lines() {
+            assert!(small.contains(fact), "{name}: {fact}");
+        }
+        for missing in ["attempt_final", "ask_user", "context_", "memory_"] {
+            assert!(!text.contains(missing), "{name}: {missing}");
+        }
+    }
+    for name in ["system-small.md", "system-medium.md", "system-large.md"] {
+        let tokens = catalysta_core::context::estimate::text_tokens(&read(name));
+        println!("{name}: {tokens} tokens");
+    }
+}
