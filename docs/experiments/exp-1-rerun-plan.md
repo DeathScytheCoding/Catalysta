@@ -52,6 +52,19 @@ scores, compares it with the most that can be scored, applies the rule above, an
 its output. On EXP-1's own numbers ([`exp-1-scores.json`](../../experiments/exp-1-rerun/exp-1-scores.json)) it reports `AC-EX-2` (111 of 102)
 and `AC-EX-5` (108 of 102) on W2.
 
+**Restart (D-098, 2026-12-26).** After round 2 the user chose to fix the harness first and then to run the experiment again from the pilot.
+
+| Set | Subjects | Used for |
+| --- | --- | --- |
+| Development | everything piloted so far, and EXP-1's subjects | finding causes and trying fixes; never scored |
+| Judged | new ones, as hard as the `b` versions | the new pilot, then the scored runs |
+
+- The judged subjects are written without knowledge of the fixes, and stay outside this repository until the fixes' final commit is fixed. After that commit neither side changes
+  because of the other; a defect in a subject or a suite is corrected and reported.
+- As hard means: 20 requirements per app with a prompt and reference files of the same length as `a3b` to `a5b`, and per task a change in at least three files in two directories.
+- Order: the fixes and Sprint 11's prompts in one commit, one build, a check of the fixes on development subjects, then the new pilot (Arm R, then Arms A and D), the threshold check and the freeze.
+- The new pilot has one round. If it admits fewer than four tasks or two apps, the user decides on its evidence.
+
 If no app passes the rule after two rounds, the choice between a different bar and stopping goes to the user. A different bar would be a
 weakened threshold and needs its own decision.
 

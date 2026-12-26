@@ -162,6 +162,7 @@ An item may move from Proposed to Ready only when:
 | B-031 | Summaries that miss the task | fix | P1 | 3 | CX-4b; CX-7; SP-6; K-061 |
 | B-032 | Outdated entries in summaries | fix | P1 | 3 | CX-7; D-065; K-062 |
 | B-033 | Summary heading and recall wording | fix | P1 | 2 | CX-4d; CX-7; K-041 |
+| B-034 | Fresh subjects for the new pilot | test | P1 | 8 | §6.10; D-098 |
 
 ## Items
 
@@ -1441,3 +1442,14 @@ An item may move from Proposed to Ready only when:
 - **Description:** A summary says that the work is the model's own, and context_recall says when to use it.
 - **Acceptance criteria:** in [sprints/sprint-11.md](sprints/sprint-11.md), section "B-033 Summary heading and recall wording"
 - **Notes:** 2026-12-26: proposed with the Sprint 11 plan; waits for the user's approval.
+
+### B-034 Fresh subjects for the new pilot
+
+- **Type:** test
+- **Priority:** P1
+- **Estimate:** 8
+- **Requirements:** §6.10; D-098
+- **Depends on:** none to write them; the fixes' final commit before they are published
+- **Description:** Six repository tasks and three apps for the new pilot, on which no harness fix was tried, as hard as round 2's.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-034 Fresh subjects for the new pilot"
+- **Notes:** 2026-12-26: added to Sprint 10 after pilot round 2 (D-098).
