@@ -63,6 +63,13 @@ and `AC-EX-5` (108 of 102) on W2.
   because of the other; a defect in a subject or a suite is corrected and reported.
 - As hard means: 20 requirements per app with a prompt and reference files of the same length as `a3b` to `a5b`, and per task a change in at least three files in two directories.
 - Order: the fixes and Sprint 11's prompts in one commit, one build, a check of the fixes on development subjects, then the new pilot (Arm R, then Arms A and D), the threshold check and the freeze.
+- **Points to stop at.** The user wants to be told as soon as the work makes no headway or would show nothing special (2026-12-26). Before any scored night, the results go to
+  the user with a plain recommendation to stop if one of these holds:
+  1. With the fixes, Arm R still gets stuck on the development apps.
+  2. On development subjects, Arm C does no better than Arm A. The second Arm C check therefore runs Arm A beside it, and comes before the new pilot.
+  3. The new pilot admits fewer than four tasks or two apps, or Arms A and D do about as well as Arm R, so that a small window needs no special help.
+
+  These are few runs, so they can show a missing effect only roughly; the report says so.
 - The new pilot has one round. If it admits fewer than four tasks or two apps, the user decides on its evidence.
 
 If no app passes the rule after two rounds, the choice between a different bar and stopping goes to the user. A different bar would be a
