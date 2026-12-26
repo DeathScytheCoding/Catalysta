@@ -160,11 +160,17 @@ fn known_facts(modified: &[String], unresolved: &[String]) -> String {
             modified.join(", ")
         ));
     }
-    if !unresolved.is_empty() {
+    let mut failures: Vec<&str> = Vec::new();
+    for failure in unresolved {
+        if !failures.contains(&failure.as_str()) {
+            failures.push(failure);
+        }
+    }
+    if !failures.is_empty() {
         out.push_str(&format!(
             "- These calls failed and never succeeded later; record the failure in errors as \
              unresolved: {}\n",
-            unresolved.join("; ")
+            failures.join("; ")
         ));
     }
     if out.is_empty() {
@@ -720,6 +726,15 @@ mod tests {
             .unwrap_err()
             .contains("cap"));
         assert!(validate("no json here", &[], &[], 1_000).is_err());
+    }
+
+    #[test]
+    fn the_request_names_the_changed_files_and_each_open_failure_once() {
+        let failure = "run_command: exit code 1".to_string();
+        let known = known_facts(&["a.rs".into(), "b.rs".into()], &[failure.clone(), failure]);
+        assert!(known.contains("files_modified: a.rs, b.rs\n"));
+        assert_eq!(known.matches("run_command").count(), 1);
+        assert_eq!(known_facts(&[], &[]), "");
     }
 
     #[test]
