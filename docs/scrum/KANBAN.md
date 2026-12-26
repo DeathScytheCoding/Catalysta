@@ -12,11 +12,7 @@ Written by the agent, waiting for the user's approval.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-029 | Summary replay check | Sprint 11 plan; 3 points |
-| B-030 | Shared system prompt | Sprint 11 plan; 3 points |
-| B-031 | Summaries that miss the task | Sprint 11 plan; 3 points |
-| B-032 | Outdated entries in summaries | Sprint 11 plan; 3 points |
-| B-033 | Summary heading and recall wording | Sprint 11 plan; 2 points |
+| — | Nothing here | |
 
 ## Ready
 
@@ -68,6 +64,11 @@ In the current sprint plan, not started yet.
 | B-024 | Re-run subject freeze | Sprint 10 |
 | B-025 | Re-run scored runs | Sprint 10 |
 | B-026 | Re-run results and gate decision | Sprint 10 |
+| B-029 | Summary replay check | Sprint 11 plan; 3 points |
+| B-030 | Shared system prompt | Sprint 11 plan; 3 points |
+| B-031 | Summaries that miss the task | Sprint 11 plan; 3 points |
+| B-032 | Outdated entries in summaries | Sprint 11 plan; 3 points |
+| B-033 | Summary heading and recall wording | Sprint 11 plan; 2 points |
 
 ## In progress
 

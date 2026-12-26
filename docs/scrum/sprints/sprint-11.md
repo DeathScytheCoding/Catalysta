@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Planned |
+| Status | In progress |
 | Branch | planned on `claude/project-thread-paxf1x`, cut from `sprint/10-exp-1-rerun` at `78a5548`; the work goes into the re-run's next build (S11-Q1) |
 | Planned | 2026-12-26 |
-| Approved | not yet |
+| Approved | 2026-12-26 (D-097), S11-Q1 to S11-Q5 as recommended |
 | Review passed | not yet |
 | Version | decided with Sprint 10's: B-030 is a `feat`, so 0.9.0 in place of 0.8.1 |
 | Points | planned 14 (capacity about 24, shared with Sprint 10) |
