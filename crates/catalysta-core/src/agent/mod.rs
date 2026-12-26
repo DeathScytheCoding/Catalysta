@@ -20,7 +20,9 @@
 use std::time::{Duration, Instant};
 
 pub mod context_tools;
+pub mod own_changes;
 pub mod repeat_guard;
+pub mod review;
 
 use serde::Serialize;
 
@@ -153,6 +155,9 @@ pub struct RunConfig<'a> {
     /// The context machinery the run uses (truncation, ladder, compaction,
     /// context tools; the sliding window for EXP-1 Arm D).
     pub policy: crate::context::policy::ContextPolicy,
+    /// Remind the model to check its work against the request every this many
+    /// steps, and once before it finishes ([`review`]). `None`: never.
+    pub review_every: Option<u32>,
 }
 
 /// Progress reported while a run works.
@@ -227,6 +232,11 @@ pub struct RunReport {
     pub cut_off_writes: u32,
     /// Notes added because the run went in circles (K-064).
     pub repeat_notes: u32,
+    /// Reminders to check the work against the request (K-066).
+    pub review_notes: u32,
+    /// Changes accepted although their version was from before the run's own
+    /// last change (K-065).
+    pub versions_updated: u32,
     /// Whether the run ended because the server rejected a request as longer
     /// than its context window (`ProviderError::ContextOverflow`, EXP-1 M2).
     pub server_overflow: bool,
@@ -290,6 +300,8 @@ pub fn run_loop(
         append_writes: 0,
         cut_off_writes: 0,
         repeat_notes: 0,
+        review_notes: 0,
+        versions_updated: 0,
     };
     let finish = |mut report: RunReport, stop: StopReason| {
         report.stop = stop;
@@ -357,6 +369,8 @@ pub fn run_loop(
     // What the repeat guard has to say with the next request.
     let mut note: Option<String> = None;
     let mut repeats = repeat_guard::RepeatGuard::default();
+    let mut own_changes = own_changes::OwnChanges::default();
+    let mut review = config.review_every.map(review::Review::new);
 
     loop {
         if cancel.is_cancelled() {
@@ -525,7 +539,13 @@ pub fn run_loop(
         empty_in_a_row = 0;
         report.final_text = response.message.content.clone();
         if response.tool_calls.is_empty() {
-            return finish(report, StopReason::Completed);
+            note = review.as_mut().and_then(review::Review::at_end);
+            if note.is_none() {
+                return finish(report, StopReason::Completed);
+            }
+            report.review_notes += 1;
+            input = StepInput::ToolResults(Vec::new());
+            continue;
         }
 
         let mut results = Vec::with_capacity(response.tool_calls.len());
@@ -559,10 +579,17 @@ pub fn run_loop(
                                 cancel: &step_cancel,
                                 deadline,
                             };
-                            match executor.execute(&report.run_id, call, &ctx, &mut |t| {
+                            let updated = own_changes.current(call, deps.workspace);
+                            report.versions_updated += u32::from(updated.is_some());
+                            let before = own_changes.before(call, deps.workspace);
+                            let sent = updated.as_ref().unwrap_or(call);
+                            match executor.execute(&report.run_id, sent, &ctx, &mut |t| {
                                 on_event(AgentEvent::Tool(t.clone()))
                             }) {
-                                Ok(result) => result,
+                                Ok(result) => {
+                                    own_changes.done(call, before, &result, deps.workspace);
+                                    result
+                                }
                                 Err(e) => {
                                     return finish(
                                         report,
@@ -618,6 +645,9 @@ pub fn run_loop(
                 Some(_) => report.failed_tool_calls += 1,
             }
             note = repeats.observe(call, &result).or(note);
+            if let Some(review) = &mut review {
+                review.observe(call, &result);
+            }
             results.push(NewToolResult {
                 call_id: call.id.clone(),
                 tool: call.function_name.clone(),
@@ -629,6 +659,10 @@ pub fn run_loop(
             });
         }
         report.repeat_notes += u32::from(note.is_some());
+        if note.is_none() {
+            note = review.as_mut().and_then(|r| r.after_step(step));
+            report.review_notes += u32::from(note.is_some());
+        }
         input = StepInput::ToolResults(results);
     }
 }
@@ -969,6 +1003,7 @@ mod tests {
             workspace: &workspace,
         };
         let config = RunConfig {
+            review_every: None,
             conversation_id: &conversation.id,
             system_prompt: None,
             prompt: "do it",
@@ -1101,6 +1136,10 @@ mod tests {
     }
 
     fn run_with(provider: Reactive) -> (String, RunReport) {
+        run_reviewed(provider, None)
+    }
+
+    fn run_reviewed(provider: Reactive, review_every: Option<u32>) -> (String, RunReport) {
         use crate::context::LedgerStore;
         let dir = std::env::temp_dir().join(crate::context::new_id("agent-cutoff"));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1129,6 +1168,7 @@ mod tests {
             workspace: &workspace,
         };
         let config = RunConfig {
+            review_every,
             conversation_id: &conversation.id,
             system_prompt: None,
             prompt: "do it",
@@ -1195,6 +1235,41 @@ mod tests {
             crate::conversation::models::Role::Tool
         );
         assert!(!sent[2].iter().any(|m| m.content.contains("Automatic note")));
+    }
+
+    #[test]
+    fn an_edit_with_the_version_from_before_the_runs_own_edit_goes_through() {
+        let edit = |old: &str, new: &str| {
+            let version = crate::tools::fs::version_of(b"a b\n");
+            let arguments =
+                json!({"path": "f.txt", "old_text": old, "new_text": new, "version": version});
+            call_reply("edit_file", arguments)
+        };
+        let write = call_reply("write_file", json!({"path": "f.txt", "content": "a b\n"}));
+        let (_, report) = run_calls(vec![write, edit("a", "x"), edit("b", "y")]);
+        assert_eq!((report.versions_updated, report.failed_tool_calls), (1, 0));
+    }
+
+    #[test]
+    fn a_model_that_finishes_after_changes_is_asked_once_to_check() {
+        let provider = Reactive(Box::new(|messages| {
+            let replies = messages
+                .iter()
+                .filter(|m| m.role == crate::conversation::models::Role::Assistant)
+                .count();
+            match replies {
+                0 => call_reply("write_file", json!({"path": "f.txt", "content": "a"})),
+                1 => crate::conversation::NormalizedResponse::text("done"),
+                _ => {
+                    let last = messages.last().unwrap();
+                    assert!(last.content.contains("Before you finish"), "{last:?}");
+                    crate::conversation::NormalizedResponse::text("done, checked")
+                }
+            }
+        }));
+        let (_, report) = run_reviewed(provider, Some(40));
+        assert_eq!((report.review_notes, report.steps), (1, 3));
+        assert_eq!(report.final_text, "done, checked");
     }
 
     #[test]
@@ -1300,6 +1375,7 @@ mod tests {
             recall_hold_steps: 5,
         };
         let config = RunConfig {
+            review_every: None,
             conversation_id: &conversation.id,
             system_prompt: None,
             prompt: "do it",

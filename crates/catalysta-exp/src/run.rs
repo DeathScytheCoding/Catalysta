@@ -319,6 +319,7 @@ impl<'a> Runner<'a> {
             workspace: &workspace,
         };
         let config = RunConfig {
+            review_every: self.plan.review_every,
             conversation_id: &conversation.id,
             system_prompt: Some(&system_prompt),
             prompt: &prompt,

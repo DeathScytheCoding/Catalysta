@@ -88,6 +88,7 @@ mod tests {
             },
             system_prompt_file: None,
             prompt_date: None,
+            review_every: None,
             subjects: vec![subject("a"), subject("b")],
             base_dir: PathBuf::new(),
         }

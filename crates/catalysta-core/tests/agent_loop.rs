@@ -207,6 +207,7 @@ fn run_full(
         workspace: &workspace,
     };
     let config = RunConfig {
+        review_every: None,
         conversation_id: &conversation.id,
         system_prompt: Some("You are a coding agent. Use the tools."),
         prompt: "Do the task.",

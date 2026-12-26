@@ -78,6 +78,8 @@ Being worked on its task branch.
 | B-034 | Fresh subjects for the new pilot | Being written outside the repository until the fixes are fixed (D-098) |
 | B-035 | Reasoning lost during a run | Harness fix (D-098); two proof runs passed; waits for the prompt size test build |
 | B-036 | Note for repeated calls | Harness fix (D-098); tests pass; no live run has needed it yet |
+| B-037 | Edits refused after own changes | Harness fix (D-098); waits for a run on the user's PC |
+| B-038 | Check against the request | Harness fix (D-098); off, waits for a trial on the user's PC |
 | B-023 | Re-run build check and pilot | Round 2 done: four tasks admitted, no app; waits for the harness fixes and new subjects (D-098) |
 
 ## Blocked / needs decision
