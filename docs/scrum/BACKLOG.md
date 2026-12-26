@@ -157,6 +157,11 @@ An item may move from Proposed to Ready only when:
 | B-026 | Re-run results and gate decision | docs | P1 | 3 | §6.10; AC-EX-1 to AC-EX-7 |
 | B-027 | Fold summaries slightly too long | fix | P1 | 1 | CX-4c; AC-EX-6; D-093 |
 | B-028 | Unreachable items behind summaries | fix | P1 | 2 | CX-4d; CX-7; D-094 |
+| B-029 | Summary replay check | test | P1 | 3 | CX-4c; CX-7; TI-3 |
+| B-030 | Shared system prompt | feat | P1 | 3 | SP-1; SP-5; SP-8; §6.10 |
+| B-031 | Summaries that miss the task | fix | P1 | 3 | CX-4b; CX-7; SP-6; K-061 |
+| B-032 | Outdated entries in summaries | fix | P1 | 3 | CX-7; D-065; K-062 |
+| B-033 | Summary heading and recall wording | fix | P1 | 2 | CX-4d; CX-7; K-041 |
 
 ## Items
 
@@ -1376,3 +1381,63 @@ An item may move from Proposed to Ready only when:
 - **Description:** The model can list and recall every item that a fold or compaction summary replaced, and is told about recall only when it has the tool.
 - **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-028 Unreachable items behind summaries"
 - **Notes:** 2026-12-25: added to Sprint 10 at the user's decision.
+
+### B-029 Summary replay check
+
+- **Type:** test
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** CX-4c; CX-7; TI-3
+- **From idea:** the prompt review
+- **Depends on:** the model server
+- **Description:** Recorded compactions and folds from used-up subjects are summarized again with the old and the new wording, and judged by a rule fixed beforehand.
+- **Acceptance criteria:** in [sprints/sprint-11.md](sprints/sprint-11.md), section "B-029 Summary replay check"
+- **Notes:** 2026-12-26: proposed with the Sprint 11 plan; waits for the user's approval.
+
+### B-030 Shared system prompt
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** SP-1; SP-5; SP-8; §6.10
+- **From idea:** the user, 2026-12-26
+- **Depends on:** none
+- **Description:** The app and the experiments send one short system prompt from one file.
+- **Acceptance criteria:** in [sprints/sprint-11.md](sprints/sprint-11.md), section "B-030 Shared system prompt"
+- **Notes:** 2026-12-26: proposed with the Sprint 11 plan; waits for the user's approval.
+
+### B-031 Summaries that miss the task
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** CX-4b; CX-7; SP-6; K-061
+- **From idea:** K-061, found by the prompt review
+- **Depends on:** B-029
+- **Description:** The summarizers are shown the user's request and asked for the next steps.
+- **Acceptance criteria:** in [sprints/sprint-11.md](sprints/sprint-11.md), section "B-031 Summaries that miss the task"
+- **Notes:** 2026-12-26: proposed with the Sprint 11 plan; waits for the user's approval.
+
+### B-032 Outdated entries in summaries
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** CX-7; D-065; K-062
+- **From idea:** K-062, found by the prompt review
+- **Depends on:** B-029; B-031
+- **Description:** Entries that are done, wrong or repeated leave the summary and stay in the ledger.
+- **Acceptance criteria:** in [sprints/sprint-11.md](sprints/sprint-11.md), section "B-032 Outdated entries in summaries"
+- **Notes:** 2026-12-26: proposed with the Sprint 11 plan; waits for the user's approval.
+
+### B-033 Summary heading and recall wording
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** CX-4d; CX-7; K-041
+- **From idea:** the prompt review
+- **Depends on:** none
+- **Description:** A summary says that the work is the model's own, and context_recall says when to use it.
+- **Acceptance criteria:** in [sprints/sprint-11.md](sprints/sprint-11.md), section "B-033 Summary heading and recall wording"
+- **Notes:** 2026-12-26: proposed with the Sprint 11 plan; waits for the user's approval.
