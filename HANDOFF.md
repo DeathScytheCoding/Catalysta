@@ -25,8 +25,8 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 ## Next steps
 
-1. The pilot's stage R was started on 2026-12-25 at 07:08 (PC time) from `E:\Software Projects\Catalysta-rerun` at `1b2bd86` with the build in `Catalysta-pilot\bin-rerun` (`catalysta-exp.exe` SHA-256 `b6de24c3…764a`); records in `Catalysta-pilot\out-rerun-pilot`. `run-pilot.ps1 -Stage R` resumes it.
-2. Take the first four tasks and two apps that Arm R solves, write `pilot-ad.json`, and run stage AD (approved, D-091).
+1. Pilot round 1 admitted no candidate ([report](docs/experiments/exp-1-rerun-pilot.md)). Round 2: move the hidden halves of `t7b` to `t12b` and `a3b` to `a5b` to the user's PC, check them there, build from the sprint branch (B-028 changes Arms A to C), and run `run-pilot.ps1 -Stage R2` from `E:\Software Projects\Catalysta-rerun`.
+2. Take the first four tasks and two apps that Arm R solves, write `pilot-ad.json`, and run stage AD (approved, D-091). If fewer pass, the user decides.
 3. The second Arm C check on used-up subjects (D-093), then the threshold check, the pilot report and the freeze (B-024), which needs the user's approval. Settle K-059 there.
 
 ## Waiting on the user

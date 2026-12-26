@@ -255,6 +255,7 @@ One row per working session. Keep entries short and factual.
 | 2026-12-24 | B-020 to B-022 written and checked on Linux | Move the hidden half to the user's PC and check it on Windows | Connection to the PC; go-ahead for the smoke runs; merge of pull request 16 | Medium: the pilot shows whether the apps fit the band |
 | 2026-12-24 | Windows check done; the four smoke runs made and judged ([report](../../experiments/exp-1-rerun-smoke.md)): go on | The build, then the build check and the pilot | Merge of pull request 16; go-ahead for the build check and pilot; K-057 | Medium: compaction is fixed live; fold validity and the apps' difficulty are open |
 | 2026-12-25 | Build check made; B-027 done (D-093) | New build, pilot stage R | none | Medium: `AC-EX-4`'s decisions part looks hard (K-059) |
+| 2026-12-25 | B-028 done; pilot round 1: Arm R solved no candidate ([report](../../experiments/exp-1-rerun-pilot.md)); smaller versions written | New build, pilot round 2 | none | Low until round 2: the subjects have to fit the model |
 
 ## Review
 

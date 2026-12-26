@@ -14,9 +14,13 @@ EXP-1's own frozen files stay in [`../exp-1/`](../exp-1/) and are not changed.
 | `run-pilot.ps1` | The pilot in two stages: Arm R on every candidate, then Arms A and D on those it solved |
 | `run-scored-night.ps1` | One scored night. Refuses to start unless every file in `frozen.sha256`, written at the freeze, is unchanged |
 | `pilot-r.json` | The pilot's first stage: Arm R twice on each of the six candidate tasks and once on each of the three candidate apps |
+| `pilot-r2.json` | The second round: Arm R on smaller versions of all nine (names end in `b`), with 60 minutes per task |
 | `w1/`, `w2/` | The candidates' public half: prompts, mock scripts for dry runs, and the folder each app starts from |
 
 ## Candidates
+
+Round 1 admitted none of these ([pilot report](../../docs/experiments/exp-1-rerun-pilot.md)). Round 2 uses smaller versions of the same nine, in the same order: `t7b` to
+`t12b`, and `a3b` to `a5b` with 20 requirements each.
 
 In the order fixed before the pilot (S10-Q2). The first four tasks and two apps that Arm R solves go on; the others are reserves.
 

@@ -12,16 +12,20 @@ use catalysta_exp::plan::{Plan, Workload};
 /// in the arms that truncate.
 const PINNED_TOKENS: u32 = 2_000;
 
-fn pilot() -> Plan {
+/// Both rounds of the pilot's first stage.
+fn pilots() -> [Plan; 2] {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../experiments/exp-1-rerun");
-    Plan::load(&root.join("pilot-r.json")).unwrap()
+    ["pilot-r.json", "pilot-r2.json"].map(|name| Plan::load(&root.join(name)).unwrap())
 }
 
 #[test]
 fn every_prompt_stays_pinned_whole() {
-    let plan = pilot();
     let mut long = Vec::new();
-    for subject in &plan.subjects {
+    let plans = pilots();
+    for (plan, subject) in plans
+        .iter()
+        .flat_map(|p| p.subjects.iter().map(move |s| (p, s)))
+    {
         let prompt = std::fs::read_to_string(plan.path(&subject.task_file)).unwrap();
         let tokens = text_tokens(&prompt);
         println!("{} {tokens}", subject.id);
@@ -34,8 +38,11 @@ fn every_prompt_stays_pinned_whole() {
 
 #[test]
 fn every_subject_is_complete() {
-    let plan = pilot();
-    for subject in &plan.subjects {
+    let plans = pilots();
+    for (plan, subject) in plans
+        .iter()
+        .flat_map(|p| p.subjects.iter().map(move |s| (p, s)))
+    {
         let suite = subject.suite.as_ref().unwrap();
         let hidden = suite.dir.as_ref().unwrap().to_string_lossy().to_string();
         assert!(

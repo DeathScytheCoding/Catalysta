@@ -1,0 +1,30 @@
+{
+  "steps": [
+    {
+      "content": "Reading the notes.",
+      "tool_calls": [
+        {
+          "name": "read_file",
+          "arguments": {
+            "path": "notes/project.md"
+          }
+        }
+      ]
+    },
+    {
+      "content": "A first version.",
+      "tool_calls": [
+        {
+          "name": "write_file",
+          "arguments": {
+            "path": "pipesim.py",
+            "content": "import sys\n\nif sys.argv[1:] == ['--version']:\n    print('pipesim 0.1.0')\n"
+          }
+        }
+      ]
+    },
+    {
+      "content": "Dry run finished."
+    }
+  ]
+}

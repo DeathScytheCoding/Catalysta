@@ -1,0 +1,12 @@
+{
+  "steps": [
+    {
+      "content": "Looking around.",
+      "tool_calls": [
+        { "name": "list_dir", "arguments": { "path": "crates" } },
+        { "name": "read_file", "arguments": { "path": "crates/catalysta-core/src/context/mod.rs" } }
+      ]
+    },
+    { "content": "Dry run finished." }
+  ]
+}
