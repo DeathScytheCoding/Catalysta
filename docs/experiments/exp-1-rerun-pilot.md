@@ -24,6 +24,10 @@ Pilot runs are never scored. Records: `Catalysta-pilot\out-rerun-pilot` (round 1
 
 In ten of the twelve task runs the 40 minutes ran out; model time was 38 to 99% of them, at about 28 tokens per second.
 
+**Correction (2026-12-26):** one check in t8's hidden suite and one in t9's asked for more than the prompts say, against the design's rule. Both were loosened during
+round 2, between two scorings. One of them alone decided t8-timeline's second run, so its result is open (its existing suites never ran). No finished run of
+round 2 changes: each of the three that failed on such a check also failed on a clear one or on a different part.
+
 ## Changes for round 2
 
 - **Tasks:** t7b to t12b leave out a part each, but still need changes in three files in two directories. t7b warns of the lock that both runs fell for.
