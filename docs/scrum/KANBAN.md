@@ -71,7 +71,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-023 | Re-run build check and pilot | Build check done; new build, then the pilot |
+| B-023 | Re-run build check and pilot | Round 2 done: four tasks admitted, no app; the user decides on the apps |
 
 ## Blocked / needs decision
 

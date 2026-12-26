@@ -35,3 +35,33 @@ round 2 changes: each of the three that failed on such a check also failed on a 
 - **Apps:** a3b to a5b have 20 requirements in place of 26 (the least that §6.10 allows), and their reference files are shorter. Left out are, among others, row
   operations, dates and lookups (gridcalc), variables, variants, limits, groups and formatting (pipesim), and working time, undo and import (ticketdesk).
 - **Order and rules** stay: the first four tasks and two apps that Arm R solves go on. If round 2 does not admit enough, the user decides (design, section 3).
+
+## Round 2, Arm R (2026-12-25 to 2026-12-26)
+
+15 runs from build `368a194`, all with a record. **Four tasks are admitted: t7b, t8b, t11b and t12b. No app is.** Records: `Catalysta-pilot\out-rerun-pilot-2`.
+One graphics memory warning (a4b, the run went on); no context overflow, no hidden-material flag, no interrupted run.
+
+| Task (runs r0, r1) | Solved | Why the other run failed |
+| --- | --- | --- |
+| t7b-fork | 2 of 2 | |
+| t8b-timeline | 1 of 2 | r1: 3 of 4 hidden tests; a start time is wrong |
+| t9b-repeat-guard | 0 of 2 | 4 of 6 and 5 of 6 hidden tests |
+| t10b-outline | 0 of 2 | r0: 2 of 7 hidden tests, last lines and nesting of definitions are wrong. r1: does not compile, because only the core library's tests were run. Both ran out of time |
+| t11b-mock-faults | 1 of 2 | r1: 4 of 5 hidden tests; an attribute that the prompt gives (`deny_unknown_fields`) was not copied |
+| t12b-ledger-search | 1 of 2 | r1: 5 of 6 hidden tests; the one failed check went beyond the prompt (see the corrections) |
+
+| App | Requirements passed (needed: 17) | Main cause |
+| --- | --- | --- |
+| a3b-gridcalc | 2 of 20 | built, but with many separate faults; no change after step 34 of 400, one command repeated 112 times |
+| a4b-pipesim | 0 of 20 | reads a pipeline file but has no commands and no start of the program; no change after step 44 of 400, 305 slightly different trials of small helpers |
+| a5b-ticketdesk | 4 of 20 (5 with the corrected suite) | worked until its time limit; three faults break two requirements each |
+
+Two of the three apps got stuck early and spent the rest of the run without a change, so more time would not have helped them. A guard for identical calls
+would have caught a3b, but probably not a4b.
+
+**Corrections (2026-12-26):** four more checks asked for more than the prompts say and were loosened after they had been used: the wording for a bad turn range (t12b),
+the form of an argument, the order of links and the time form of the export (a5b). None changes who is admitted: t12b had already been solved in r0,
+and a5b stays far below 17.
+
+**What follows.** Section 3 of the design gives the choice to the user when no app passes after two rounds. The experiment's system prompt also changes before the
+freeze (D-097), so the Arm R runs of every admitted subject are repeated on the final build.

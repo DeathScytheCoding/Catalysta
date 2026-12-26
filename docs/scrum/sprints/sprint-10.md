@@ -256,6 +256,7 @@ One row per working session. Keep entries short and factual.
 | 2026-12-24 | Windows check done; the four smoke runs made and judged ([report](../../experiments/exp-1-rerun-smoke.md)): go on | The build, then the build check and the pilot | Merge of pull request 16; go-ahead for the build check and pilot; K-057 | Medium: compaction is fixed live; fold validity and the apps' difficulty are open |
 | 2026-12-25 | Build check made; B-027 done (D-093) | New build, pilot stage R | none | Medium: `AC-EX-4`'s decisions part looks hard (K-059) |
 | 2026-12-25 | B-028 done; pilot round 1: Arm R solved no candidate ([report](../../experiments/exp-1-rerun-pilot.md)); smaller versions written | New build, pilot round 2 | none | Low until round 2: the subjects have to fit the model |
+| 2026-12-26 | Pilot round 2: four tasks admitted, no app ([report](../../experiments/exp-1-rerun-pilot.md)) | The app decision, then the build with Sprint 11's system prompt | User's choice on the apps; Sprint 11's final commit | Medium for the tasks, low for the apps |
 
 ## Review
 
