@@ -131,7 +131,7 @@ impl Progress {
                 .saturating_duration_since(self.current_started)
                 .as_secs_f64();
         }
-        (steps > 0).then(|| secs / steps as f64)
+        (steps > 0).then_some(secs / steps as f64)
     }
 
     /// Expected wall clock of a whole run of `run`'s kind, if anything is known.
