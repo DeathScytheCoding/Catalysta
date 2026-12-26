@@ -64,10 +64,6 @@ In the current sprint plan, not started yet.
 | B-024 | Re-run subject freeze | Sprint 10 |
 | B-025 | Re-run scored runs | Sprint 10 |
 | B-026 | Re-run results and gate decision | Sprint 10 |
-| B-029 | Summary replay check | Sprint 11 plan; 3 points |
-| B-031 | Summaries that miss the task | Sprint 11 plan; 3 points |
-| B-032 | Outdated entries in summaries | Sprint 11 plan; 3 points |
-| B-033 | Summary heading and recall wording | Sprint 11 plan; 2 points |
 
 ## In progress
 
@@ -76,6 +72,10 @@ Being worked on its task branch.
 | ID | Backlog item | Detail |
 | --- | --- | --- |
 | B-023 | Re-run build check and pilot | Build check done; new build, then the pilot |
+| B-029 | Summary replay check | Sprint 11; waits for the replay on the user's PC |
+| B-031 | Summaries that miss the task | Sprint 11; waits for the replay on the user's PC |
+| B-032 | Outdated entries in summaries | Sprint 11; waits for the replay on the user's PC |
+| B-033 | Summary heading and recall wording | Sprint 11; waits for the replay on the user's PC |
 
 ## Blocked / needs decision
 

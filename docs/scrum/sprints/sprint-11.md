@@ -139,11 +139,11 @@ Work in this order.
 
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
-| B-029 | Summary replay check | test | 3 | `test/summary-replay-check` | |
+| B-029 | Summary replay check | test | 3 | `test/summary-replay-check` | `catalysta-exp replay-prepare`, `replay-send`, `replay-check`, with tests; 29 compactions and 17 folds prepared in both wordings. The replies wait for the model server |
 | B-030 | Shared system prompt | feat | 3 | `feat/shared-system-prompt` | `prompts/agent-small.md`, filled in by `prompts.rs`; seven tests there and one in `run.rs` (a plan without its own prompt sends the app's). The app's chat records it when a conversation starts; resumed conversations stay as they are. Not seen in the running app |
-| B-031 | Summaries that miss the task | fix | 3 | `fix/summaries-that-miss-the-task` | |
-| B-032 | Outdated entries in summaries | fix | 3 | `fix/outdated-entries-in-summaries` | |
-| B-033 | Summary heading and recall wording | fix | 2 | `fix/summary-heading-recall-wording` | |
+| B-031 | Summaries that miss the task | fix | 3 | `fix/summaries-that-miss-the-task` | Tests for the order of request, history and instruction, a long talk, old summaries, and what a fold request names. Arm A's recorded requests change from its compaction on, D's not at all. Waits for the replay |
+| B-032 | Outdated entries in summaries | fix | 3 | `fix/outdated-entries-in-summaries` | Tests that named entries leave, unknown numbers are ignored, and changed files and open errors stay. Waits for the replay |
+| B-033 | Summary heading and recall wording | fix | 2 | `fix/summary-heading-recall-wording` | Tests of both headings, and that a reader without recall is not told of it. Arm B's recorded requests differ only in the tool's description |
 
 ## Acceptance criteria
 
@@ -154,6 +154,14 @@ Work in this order.
 - [ ] For each, the facts and the open change that a good summary must keep are listed before any reply is read
 - [ ] The replies are judged without knowing which wording wrote them
 - [ ] **Rule:** a new wording is kept only if it states the work correctly more often, keeps at least as many listed facts, has at least as many valid first replies, and takes at most 20% more time. Otherwise the old one stays
+
+**How it is measured, fixed on 2026-12-26 before any reply existed:**
+
+- _Picked:_ from each of 16 ledgers (the smoke and build-check runs, and EXP-1's Arms A and C, repeat 0, on t3, t6, ledgerly and mdsite) up to two compactions and two folds, evenly spread. That gives 29 and 17.
+- _Listed facts:_ up to 12 names per case (functions, files, identifiers) that stand in the replaced history, not in the user's request, and that the agent used most in its tool calls of the next 30 steps.
+  They are taken from the ledger by a script, so they are what the work really needed. The score is the share that the reply names.
+- _States the work correctly:_ read with the wording hidden and the order mixed: does the reply fit the user's request, and say truly what is done and what comes next?
+- _Time:_ the server's time over all replies of one wording.
 
 ### B-030 Shared system prompt
 
@@ -228,3 +236,4 @@ cargo audit
 | --- | --- | --- | --- | --- |
 | 2026-12-26 | Review done, sprint planned | Waiting for approval | Plan approval, S11-Q1 to S11-Q5 | Not assessed |
 | 2026-12-26 | System prompt compared with the V3 prompts and extended; S11-Q5 added | Waiting for approval | The same | Not assessed |
+| 2026-12-26 | Approved (D-097); B-030 to B-033 built, B-029's tool built and its cases prepared | The replay on the user's PC, then one commit for the re-run's build | The model server, after the pilot's round 2 | Medium: whether the new wording is better is not known yet |
