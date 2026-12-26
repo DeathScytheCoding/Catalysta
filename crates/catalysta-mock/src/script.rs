@@ -101,7 +101,7 @@ impl Script {
 
 /// System prompts that mark a summarizer request (the core's compaction and
 /// folding prompts).
-pub const SUMMARIZER_PREFIXES: &[&str] = &["You compress", "You summarize"];
+pub const SUMMARIZER_PREFIXES: &[&str] = &["You write the handoff notes", "You summarize"];
 
 /// Whether `request` is a summarizer request: its system prompt starts with
 /// one of [`SUMMARIZER_PREFIXES`].
@@ -171,7 +171,7 @@ pub fn summary_reply(request: &serde_json::Value) -> Option<ScriptStep> {
         serde_json::json!([])
     };
     let digest = serde_json::json!({
-        "task": "continue the scripted task",
+        "next_steps": ["continue the scripted task"],
         "goal": "a scripted part of the task",
         "outcome": "finished",
         "key_findings": ["the mock summarized this part"],
@@ -298,7 +298,7 @@ mod tests {
         let digest: serde_json::Value = serde_json::from_str(&reply.content).unwrap();
         assert_eq!(digest["files_modified"], serde_json::json!(["app.py"]));
         assert_eq!(digest["errors"][0]["status"], "unresolved");
-        for key in ["task", "goal", "outcome", "key_findings", "facts"] {
+        for key in ["next_steps", "goal", "outcome", "key_findings", "facts"] {
             assert!(digest.get(key).is_some(), "{key}");
         }
         let normal = serde_json::json!({"messages": [{"role": "system", "content": "You are a coding agent."}]});

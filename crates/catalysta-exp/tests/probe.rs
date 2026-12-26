@@ -93,7 +93,7 @@ fn digest(transcript: &str) -> String {
         }
     }
     serde_json::json!({
-        "task": "read the files", "decisions": [], "files_read": [], "files_modified": files,
+        "next_steps": ["read the files"], "decisions": [], "files_read": [], "files_modified": files,
         "commands": [], "errors": [], "open_issues": [], "facts": []
     })
     .to_string()
@@ -145,7 +145,7 @@ impl Provider for Recorder {
         let chars: usize = messages.iter().map(|m| m.content.len()).sum();
         let summarizer = messages
             .first()
-            .is_some_and(|m| m.content.starts_with("You compress"));
+            .is_some_and(|m| m.content.starts_with("You write the handoff notes"));
         let mut response = if summarizer {
             NormalizedResponse::text(digest(&messages[1].content))
         } else {
@@ -176,7 +176,8 @@ impl Provider for Recorder {
 
 fn is_summarizer(messages: &[Message]) -> bool {
     messages.first().is_some_and(|m| {
-        m.content.starts_with("You compress") || m.content.starts_with("You summarize")
+        m.content.starts_with("You write the handoff notes")
+            || m.content.starts_with("You summarize")
     })
 }
 

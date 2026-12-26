@@ -104,22 +104,8 @@ pub fn min_savings(settings: &FoldSettings, level: u8) -> u32 {
     }
 }
 
-/// The fold summarizer's instructions.
-pub const FOLD_PROMPT: &str = "You summarize one finished part (a branch) of a coding agent's \
-work so the agent can continue without its details. Reply with one JSON object and nothing \
-else, with exactly these keys:\n\
-- \"goal\": string, what the branch set out to do\n\
-- \"outcome\": string, how it ended\n\
-- \"key_findings\": list of strings, what the agent learned\n\
-- \"decisions\": list of strings, each a decision made and why\n\
-- \"files_read\": list of file paths read\n\
-- \"files_modified\": list of every file path the branch changed (created, edited, deleted, moved, or copied)\n\
-- \"commands\": list of strings, each a command run and its result\n\
-- \"errors\": list of objects {\"error\": string, \"status\": \"resolved\" or \"unresolved\"}\n\
-- \"open_issues\": list of strings\n\
-- \"facts\": list of objects {\"fact\": string, \"label\": \"confirmed\" or \"assumed\"}\n\
-Keep every entry short. Keep names, values, and decisions exactly as written. Do not invent \
-anything that is not in the history.";
+/// The fold summarizer's instructions (`SP-6`), with places for the size.
+pub const FOLD_PROMPT: &str = include_str!("../../prompts/fold.md");
 
 /// The share of the real cap that a fold summary is asked for. Lower than
 /// compaction's: fold caps are small, and at 75% four of 24 first replies were
@@ -132,15 +118,10 @@ fn asked_tokens(cap_tokens: u32) -> u32 {
 }
 
 /// The fold summarizer's system prompt for a summary capped at `cap_tokens`:
-/// [`FOLD_PROMPT`] plus the limit, which validation enforces (the Arm C
+/// [`FOLD_PROMPT`] with the limit, which validation enforces (the Arm C
 /// smoke's summaries ran over a cap they were never told, S7-08).
 pub fn prompt(cap_tokens: u32) -> String {
-    let asked = asked_tokens(cap_tokens);
-    format!(
-        "{FOLD_PROMPT}\nThe whole summary must stay under {asked} tokens (about {} words): \
-         keep entries brief, and leave out the least important ones first.",
-        asked * 3 / 4
-    )
+    compaction::sized(FOLD_PROMPT, asked_tokens(cap_tokens))
 }
 
 /// The summarizer's request for the branch items `ids`, read as originals
@@ -153,16 +134,44 @@ pub fn request(
     cap_tokens: u32,
     item_cap_tokens: u32,
 ) -> Vec<Message> {
+    let history = compaction::transcript_of(items, view, ids, item_cap_tokens, true);
+    let known = known_facts(
+        &compaction::modified_files(items, ids),
+        &unresolved_failures(items, ids),
+    );
     vec![
         Message::system(prompt(cap_tokens)),
-        Message::user(compaction::transcript_of(
+        Message::user(compaction::summarizer_input(
             items,
-            view,
-            ids,
+            &history,
+            &known,
             item_cap_tokens,
-            true,
         )),
     ]
+}
+
+/// What validation will look for and the ledger already knows, told to the
+/// model (B-031).
+fn known_facts(modified: &[String], unresolved: &[String]) -> String {
+    let mut out = String::new();
+    if !modified.is_empty() {
+        out.push_str(&format!(
+            "- This part changed these files; list each in files_modified: {}\n",
+            modified.join(", ")
+        ));
+    }
+    if !unresolved.is_empty() {
+        out.push_str(&format!(
+            "- These calls failed and never succeeded later; record the failure in errors as \
+             unresolved: {}\n",
+            unresolved.join("; ")
+        ));
+    }
+    if out.is_empty() {
+        out
+    } else {
+        format!("# Known from the records\n\n{out}\n")
+    }
 }
 
 /// The largest summary of a branch of `original_tokens`, in tokens.
@@ -333,7 +342,7 @@ pub fn validate(
     // Reuse compaction's checks (files, labels, statuses), with the cap
     // applied to the branch rendering below instead.
     let mut as_compaction = value.clone();
-    as_compaction["task"] = Value::String(String::new());
+    as_compaction["next_steps"] = Value::Array(Vec::new());
     // A branch's own list must be complete: `AC-EX-6` counts first replies
     // strictly, so nothing is filled in here.
     let reported: Vec<String> =
@@ -353,14 +362,13 @@ pub fn validate(
         ));
     }
     let tokens = estimate::text_tokens(&render(&digest, "", "", "", 0));
-    let trimmed = compaction::check_size(tokens, cap_tokens)?;
+    let trimmed = compaction::check_size(tokens, cap_tokens, asked_tokens(cap_tokens))?;
     Ok(Checked { digest, trimmed })
 }
 
 /// The deterministic branch summary (`CX-4b` (3)).
 pub fn fallback(items: &[LedgerItem], ids: &[String], branch: &Branch) -> Digest {
     let mut digest = compaction::fallback(items, ids);
-    digest.task.clear();
     digest.goal = branch.label.clone();
     digest.outcome = branch
         .status
@@ -489,12 +497,7 @@ pub fn render(
             out.push_str(&format!("- {k}\n"));
         }
     }
-    // The shared fields as compaction renders them, without its task line.
-    let rest = compaction::render(digest, "", 0);
-    let rest = rest
-        .strip_prefix(&format!("Task: {}\n", digest.task))
-        .unwrap_or(&rest);
-    out.push_str(rest);
+    out.push_str(&compaction::render(digest, "", 0));
     out
 }
 
@@ -750,7 +753,6 @@ mod tests {
         assert_eq!(d.goal, "explore");
         assert_eq!(d.outcome, "resolved");
         assert_eq!(d.files_read, vec!["f1.rs", "f2.rs"]);
-        assert!(d.task.is_empty());
         let text = render(&d, &b.label, "resolved", &handles(&ids), ids.len());
         assert!(text.starts_with("[Folded branch \"explore\" (resolved): 6 items summarized."));
         assert!(text.contains(&handle_for(&ids[0])));
@@ -810,8 +812,9 @@ mod tests {
     #[test]
     fn the_prompt_states_the_cap() {
         let p = prompt(200);
-        assert!(p.starts_with(FOLD_PROMPT));
-        assert!(p.contains("under 120 tokens (about 90 words)"));
+        assert!(p.starts_with("You summarize one finished part"));
+        assert!(p.contains("at most 4 entries") && p.contains("under about 90 words"));
+        assert!(!p.contains("{{"));
     }
 
     #[test]

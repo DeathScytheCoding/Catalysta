@@ -137,7 +137,7 @@ fn digest(transcript: &str) -> String {
         }
     }
     serde_json::json!({
-        "task": "read the files", "decisions": [], "files_read": [], "files_modified": files,
+        "next_steps": ["read the files"], "decisions": [], "files_read": [], "files_modified": files,
         "commands": [], "errors": [], "open_issues": [], "facts": []
     })
     .to_string()
@@ -189,7 +189,7 @@ impl Provider for Recorder {
         let chars: usize = messages.iter().map(|m| m.content.len()).sum();
         let summarizer = messages
             .first()
-            .is_some_and(|m| m.content.starts_with("You compress"));
+            .is_some_and(|m| m.content.starts_with("You write the handoff notes"));
         let mut response = if summarizer {
             NormalizedResponse::text(digest(&messages[1].content))
         } else {
@@ -397,7 +397,7 @@ fn the_session_exercises_each_arms_machinery() {
     let d = session("D");
     let has =
         |rs: &[serde_json::Value], text: &str| rs.iter().any(|r| r.to_string().contains(text));
-    assert!(has(&a, "You compress"), "A compacted");
+    assert!(has(&a, "You write the handoff notes"), "A compacted");
     assert!(has(&b, "[elided:"), "B truncated");
     let first_user = |rs: &[serde_json::Value]| {
         rs.iter()

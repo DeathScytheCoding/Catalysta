@@ -31,6 +31,8 @@
 //! * **Reasoning (K-048):** the summarizer is shown the end of each replaced
 //!   step's reasoning, because a thinking model often says only there what it
 //!   found and decided. The reasoning itself stays out of the context.
+//! * **The user's request (K-061):** the summarizer is shown it and asked for
+//!   the next steps, because pinned messages are not among the replaced items.
 //! * **Validation (`CX-4c`):** the reply must be one JSON object with every
 //!   digest field; a file the replaced steps changed (from the ledger's
 //!   successful file-changing calls) that it leaves out is added; the rendered
@@ -100,21 +102,12 @@ impl Default for CompactionSettings {
     }
 }
 
-/// The summarizer's instructions.
-pub const SUMMARIZER_PROMPT: &str = "You compress the earlier part of a coding agent's working \
-history into a state digest so the agent can continue without it. Reply with one JSON object and \
-nothing else, with exactly these keys:\n\
-- \"task\": string, what the agent is working on\n\
-- \"decisions\": list of strings, each a decision made and why\n\
-- \"files_read\": list of file paths read\n\
-- \"files_modified\": list of every file path the history changed (created, edited, deleted, moved, or copied)\n\
-- \"commands\": list of strings, each a command run and its result\n\
-- \"errors\": list of objects {\"error\": string, \"status\": \"resolved\" or \"unresolved\"}\n\
-- \"open_issues\": list of strings\n\
-- \"facts\": list of objects {\"fact\": string, \"label\": \"confirmed\" or \"assumed\"}\n\
-Where the history shows the agent's reasoning, list as open issues every fault it found and \
-every change it decided on that no later step made.\n\
-Keep every entry short. Do not invent anything that is not in the history.";
+/// The most next steps a digest keeps.
+const MOST_NEXT_STEPS: usize = 3;
+
+/// The summarizer's instructions (`SP-6`), with `{{entries}}` and `{{words}}`
+/// for the size to stay under.
+pub const SUMMARIZER_PROMPT: &str = include_str!("../../prompts/compaction.md");
 
 /// The summarizer is asked for this share of the real cap: models write a
 /// little past the size they are given (median 16% over in EXP-1, K-040).
@@ -128,16 +121,35 @@ pub fn asked_tokens(cap_tokens: u32) -> u32 {
     (u64::from(cap_tokens) * u64::from(ASK_PERCENT) / 100) as u32
 }
 
+/// About how long one summary entry is, in tokens.
+const ENTRY_TOKENS: u32 = 30;
+
+/// The fewest entries a summary is asked for, however small its cap.
+const LEAST_ENTRIES: u32 = 3;
+
+/// The most entries a summary is asked for, however large its cap: the rest
+/// of the cap is for the earlier summaries' entries.
+const MOST_ENTRIES: u32 = 40;
+
+/// How many entries fit into `asked_tokens`. Models keep to a number of
+/// entries better than to a number of tokens (B-031).
+pub(crate) fn asked_entries(asked_tokens: u32) -> u32 {
+    (asked_tokens / ENTRY_TOKENS).clamp(LEAST_ENTRIES, MOST_ENTRIES)
+}
+
+/// `template` with the size that goes with `asked_tokens` filled in.
+pub(crate) fn sized(template: &str, asked_tokens: u32) -> String {
+    template
+        .trim_end()
+        .replace("{{entries}}", &asked_entries(asked_tokens).to_string())
+        .replace("{{words}}", &(asked_tokens * 3 / 4).to_string())
+}
+
 /// The compaction summarizer's system prompt for a digest capped at
-/// `cap_tokens`: [`SUMMARIZER_PROMPT`] plus the size to stay under
+/// `cap_tokens`: [`SUMMARIZER_PROMPT`] with the size to stay under
 /// ([`asked_tokens`]).
 pub fn prompt(cap_tokens: u32) -> String {
-    let asked = asked_tokens(cap_tokens);
-    format!(
-        "{SUMMARIZER_PROMPT}\nThe whole digest must stay under {asked} tokens (about {} \
-         words): keep entries brief, and leave out the least important ones first.",
-        asked * 3 / 4
-    )
+    sized(SUMMARIZER_PROMPT, asked_tokens(cap_tokens))
 }
 
 /// A summarizer reply that passed validation.
@@ -154,22 +166,21 @@ pub struct Checked {
 ///
 /// # Errors
 /// When it is too far over the cap to be trimmed.
-pub(crate) fn check_size(tokens: u32, cap_tokens: u32) -> Result<bool, String> {
+pub(crate) fn check_size(tokens: u32, cap_tokens: u32, asked_tokens: u32) -> Result<bool, String> {
     if u64::from(tokens) * 100 > u64::from(cap_tokens) * u64::from(TRIM_PERCENT) {
         return Err(format!(
-            "it is {tokens} tokens; the cap is {cap_tokens}, so keep it under {}",
-            asked_tokens(cap_tokens)
+            "it is too long ({tokens} tokens; the cap is {cap_tokens}): keep only the {} most \
+             important entries, each one short sentence",
+            asked_entries(asked_tokens)
         ));
     }
     Ok(tokens > cap_tokens)
 }
 
 /// A state digest (`CX-7`), or a branch summary (`CX-4`), which adds the
-/// branch's goal, outcome, and key findings and leaves `task` empty.
+/// branch's goal, outcome, and key findings and has no next steps.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Digest {
-    #[serde(default)]
-    pub task: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub goal: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -187,6 +198,10 @@ pub struct Digest {
     /// ([`work_in_progress`]), never from the model. Compaction digests only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub in_progress: Vec<String>,
+    /// What the agent should do next for the user's request, the very next
+    /// action first. Compaction digests only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub next_steps: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -309,6 +324,7 @@ const DIGEST_SECTIONS: &[&str] = &[
     "Facts:",
     "Key findings:",
     "Work in progress:",
+    "Next steps:",
 ];
 
 /// A rendered summary (a compaction's or a fold's) read back into its
@@ -349,6 +365,7 @@ pub fn parse(text: &str) -> Digest {
                 "Commands:" => d.commands.push(entry),
                 "Open issues:" => d.open_issues.push(entry),
                 "Work in progress:" => d.in_progress.push(entry),
+                "Next steps:" => d.next_steps.push(entry),
                 "Key findings:" => d.facts.push(Fact {
                     fact: entry,
                     label: "confirmed".into(),
@@ -364,8 +381,9 @@ pub fn parse(text: &str) -> Digest {
                 }
                 _ => last = Last::Nothing,
             }
-        } else if let Some(t) = line.strip_prefix("Task: ") {
-            d.task = t.trim().to_string();
+        } else if line.starts_with("Task: ") {
+            // Summaries from before B-031 guessed the task; the request itself
+            // is in the context.
             section = "";
             last = Last::Task;
         } else if let Some(g) = line.strip_prefix("Goal: ") {
@@ -388,7 +406,6 @@ pub fn parse(text: &str) -> Digest {
                 s.push_str(more);
             };
             match last {
-                Last::Task => add(&mut d.task),
                 Last::Goal => add(&mut goal),
                 Last::Outcome => add(&mut outcome),
                 Last::Entry => match section {
@@ -398,6 +415,7 @@ pub fn parse(text: &str) -> Digest {
                     "Commands:" => d.commands.last_mut().into_iter().for_each(add),
                     "Open issues:" => d.open_issues.last_mut().into_iter().for_each(add),
                     "Work in progress:" => d.in_progress.last_mut().into_iter().for_each(add),
+                    "Next steps:" => d.next_steps.last_mut().into_iter().for_each(add),
                     "Key findings:" | "Facts:" => {
                         d.facts
                             .last_mut()
@@ -411,7 +429,7 @@ pub fn parse(text: &str) -> Digest {
                         .for_each(|e| add(&mut e.error)),
                     _ => {}
                 },
-                Last::Nothing => {}
+                Last::Task | Last::Nothing => {}
             }
         }
     }
@@ -455,8 +473,9 @@ pub fn absorb(items: &[LedgerItem], replaced: &[String], fresh: Digest) -> Diges
     olds.sort_by_key(|i| std::cmp::Reverse(i.seq));
     for old in olds {
         let d = parse(&old.content);
-        if out.task.is_empty() {
-            out.task = d.task;
+        // A newer summary's next steps replace the older ones.
+        if out.next_steps.is_empty() {
+            out.next_steps = d.next_steps;
         }
         extend(&mut out.decisions, d.decisions);
         extend(&mut out.files_modified, d.files_modified);
@@ -665,10 +684,60 @@ pub fn request(
     item_cap_tokens: u32,
 ) -> Vec<Message> {
     let fresh = fresh_items(items, replaced);
+    let history = transcript(items, view, &fresh, item_cap_tokens);
     vec![
         Message::system(prompt(cap_tokens)),
-        Message::user(transcript(items, view, &fresh, item_cap_tokens)),
+        Message::user(summarizer_input(items, &history, "", item_cap_tokens)),
     ]
+}
+
+/// The most of the user's messages that a summarizer is shown, in tokens.
+const USER_REQUEST_TOKENS: u32 = 2_000;
+
+/// The most user messages shown: the first, which usually states the task, and
+/// the latest ones.
+const MOST_USER_MESSAGES: usize = 8;
+
+/// What the user asked for, so that a summary serves it (K-061). User messages
+/// are pinned and therefore never among the replaced items.
+fn user_request(items: &[LedgerItem], max_tokens: u32) -> String {
+    let messages: Vec<&str> = items
+        .iter()
+        .filter(|i| i.kind == ItemKind::UserMessage)
+        .map(|i| i.content.trim())
+        .collect();
+    let shown = messages.len().min(MOST_USER_MESSAGES);
+    let left_out = messages.len() - shown;
+    let each = max_tokens / shown.max(1) as u32;
+    let mut out = String::new();
+    for (at, message) in messages.iter().enumerate() {
+        if (1..=left_out).contains(&at) {
+            if at == 1 {
+                out.push_str(&format!("[{left_out} messages left out]\n\n"));
+            }
+            continue;
+        }
+        out.push_str(&cap_text(message, each));
+        out.push_str("\n\n");
+    }
+    out
+}
+
+/// The summarizer's user message: the user's request, the history, what else
+/// is `known`, and what to do. The instruction stands after the long text,
+/// because small models lose one that stands only before it (B-031).
+pub(crate) fn summarizer_input(
+    items: &[LedgerItem],
+    history: &str,
+    known: &str,
+    item_cap_tokens: u32,
+) -> String {
+    let request_tokens = USER_REQUEST_TOKENS.min(item_cap_tokens.saturating_mul(2));
+    format!(
+        "# The user's request\n\n{}# The agent's history to summarize\n\n{history}{known}# Your \
+         reply\n\nWrite the JSON object now, for the agent that continues the user's request.",
+        user_request(items, request_tokens)
+    )
 }
 
 /// The item cap a summarizer request starts with, in tokens.
@@ -870,7 +939,6 @@ pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Che
         serde_json::from_str(&text[start..=end]).map_err(|e| format!("invalid JSON: {e}"))?;
     let object = value.as_object().ok_or("the reply is not a JSON object")?;
     for key in [
-        "task",
         "decisions",
         "files_read",
         "files_modified",
@@ -878,6 +946,7 @@ pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Che
         "errors",
         "open_issues",
         "facts",
+        "next_steps",
     ] {
         if !object.contains_key(key) {
             return Err(format!("missing field \"{key}\""));
@@ -886,6 +955,7 @@ pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Che
     let mut digest: Digest =
         serde_json::from_value(value).map_err(|e| format!("a field has the wrong type: {e}"))?;
     digest.in_progress.clear();
+    digest.next_steps.truncate(MOST_NEXT_STEPS);
     for e in &digest.errors {
         if e.status != "resolved" && e.status != "unresolved" {
             return Err(format!(
@@ -902,7 +972,8 @@ pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Che
             ));
         }
     }
-    let trimmed = check_size(estimate::text_tokens(&render(&digest, "", 0)), cap_tokens)?;
+    let tokens = estimate::text_tokens(&render(&digest, "", 0));
+    let trimmed = check_size(tokens, cap_tokens, asked_tokens(cap_tokens))?;
     let missing = missing_files(&digest.files_modified, modified);
     digest.files_modified.extend(missing);
     Ok(Checked { digest, trimmed })
@@ -926,11 +997,6 @@ pub fn fallback(items: &[LedgerItem], replaced: &[String]) -> Digest {
     let set: HashSet<&str> = replaced.iter().map(String::as_str).collect();
     let calls = calls_by_id(items);
     let mut digest = Digest {
-        task: items
-            .iter()
-            .find(|i| i.kind == ItemKind::UserMessage)
-            .map(|i| first_line(&i.content, 200))
-            .unwrap_or_default(),
         files_modified: modified_files(items, replaced),
         ..Digest::default()
     };
@@ -980,10 +1046,9 @@ pub fn fallback(items: &[LedgerItem], replaced: &[String]) -> Digest {
 
 /// Remove the least needed entry of a digest: files read and commands first;
 /// then from the longest of the facts, open issues, resolved errors, key
-/// findings and decisions (findings and decisions last when equal); then half
-/// of a long task text. Changed files and unresolved errors go only when
-/// nothing else is left, and the work in progress last of all. False when the
-/// digest is empty. Lists hold the newest entries first, so the oldest go.
+/// findings and decisions (findings and decisions last when equal). Changed
+/// files and unresolved errors go only when nothing else is left, then the work
+/// in progress, and the next steps last of all. False when the digest is empty. Lists hold the newest entries first, so the oldest go.
 fn drop_least_needed(digest: &mut Digest) -> bool {
     if digest.files_read.pop().is_some() || digest.commands.pop().is_some() {
         return true;
@@ -1011,14 +1076,10 @@ fn drop_least_needed(digest: &mut Digest) -> bool {
         }
         return true;
     }
-    let length = digest.task.chars().count();
-    if length > 40 {
-        digest.task = digest.task.chars().take(length / 2).collect();
-        return true;
-    }
     digest.files_modified.pop().is_some()
         || digest.errors.pop().is_some()
         || digest.in_progress.pop().is_some()
+        || digest.next_steps.pop().is_some()
 }
 
 /// Shrink a digest, the least needed entries first, until `render` of it is
@@ -1067,7 +1128,6 @@ pub fn render(digest: &Digest, handles: &str, replaced_count: usize) -> String {
             originals_note(handles)
         ));
     }
-    out.push_str(&format!("Task: {}\n", digest.task));
     let list = |out: &mut String, title: &str, items: &[String]| {
         if !items.is_empty() {
             out.push_str(&format!("{title}:\n"));
@@ -1094,6 +1154,7 @@ pub fn render(digest: &Digest, handles: &str, replaced_count: usize) -> String {
         }
     }
     list(&mut out, "Work in progress", &digest.in_progress);
+    list(&mut out, "Next steps", &digest.next_steps);
     out
 }
 
@@ -1244,7 +1305,7 @@ mod tests {
             .map(|i| i.id.clone())
             .collect();
         let digest = Digest {
-            task: "fix the parser".into(),
+            next_steps: vec!["run the tests".into()],
             decisions: vec!["keep parse() pure, because callers share it".into()],
             files_modified: vec!["src/parse.rs".into()],
             errors: vec![DigestError {
@@ -1319,7 +1380,7 @@ mod tests {
     #[test]
     fn a_rendered_summary_parses_back_into_its_fields() {
         let digest = Digest {
-            task: "fix the parser".into(),
+            next_steps: vec!["run the tests".into()],
             decisions: vec!["keep parse() pure".into()],
             files_read: vec!["src/a.rs".into()],
             files_modified: vec!["src/b.rs".into()],
@@ -1360,7 +1421,6 @@ mod tests {
         // lines; reading it back must keep the second line in the entry, and
         // the entries after it, instead of taking it for a heading.
         let digest = Digest {
-            task: "Build the ledger.\nKeep it small.".into(),
             decisions: vec![
                 "Use JSON.\nKeep timestamps in UTC.".into(),
                 "Amounts are integer cents.".into(),
@@ -1377,7 +1437,6 @@ mod tests {
             ..Digest::default()
         };
         let back = parse(&render(&digest, "ctx_a..ctx_b", 3));
-        assert_eq!(back.task, digest.task);
         assert_eq!(back.decisions, digest.decisions);
         assert_eq!(back.files_modified, digest.files_modified);
         assert_eq!(back.errors, digest.errors);
@@ -1390,15 +1449,15 @@ mod tests {
         let view = compute(&items, &ops);
         let replaced = select(&items, &view, 2);
         let fresh = Digest {
-            task: String::new(),
             decisions: vec!["add new.rs".into()],
             commands: vec!["list_dir".into()],
             ..Digest::default()
         };
         let merged = absorb(&items, &replaced, fresh);
         assert_eq!(
-            merged.task, "fix the parser",
-            "carried from the old summary"
+            merged.next_steps,
+            vec!["run the tests"],
+            "carried, as the new digest names none"
         );
         assert_eq!(
             merged.decisions,
@@ -1501,8 +1560,8 @@ mod tests {
     #[test]
     fn the_prompt_states_the_cap() {
         let p = prompt(400);
-        assert!(p.starts_with(SUMMARIZER_PROMPT));
-        assert!(p.contains("under 300 tokens"), "75% of the cap: {p}");
+        assert!(p.contains("at most 10 entries"), "75% of the cap: {p}");
+        assert!(p.contains("under about 225 words"));
     }
 
     #[test]
@@ -1550,7 +1609,7 @@ mod tests {
 
     fn good_reply(files: &[&str]) -> String {
         json!({
-            "task": "fix the parser",
+            "next_steps": ["edit new.rs", "run the tests", "read the diff", "a fourth"],
             "decisions": ["use b instead of a, because the test expects it"],
             "files_read": ["src/parse.rs"],
             "files_modified": files,
@@ -1572,7 +1631,7 @@ mod tests {
         let checked = validate(&reply, &modified, 2_000).unwrap();
         assert!(!checked.trimmed);
         let digest = checked.digest;
-        assert_eq!(digest.task, "fix the parser");
+        assert_eq!(digest.next_steps.len(), MOST_NEXT_STEPS);
     }
 
     #[test]
@@ -1759,7 +1818,7 @@ mod tests {
         // 25% over is the most that is trimmed.
         assert!(size(tokens * 100 / 125 + 1).unwrap().trimmed);
         let refused = size(tokens * 100 / 125 - 1).unwrap_err();
-        assert!(refused.contains("cap") && refused.contains("keep it under"));
+        assert!(refused.contains("cap") && refused.contains("most important entries"));
     }
 
     #[test]
@@ -1778,6 +1837,7 @@ mod tests {
             errors: vec![error("resolved"), error("unresolved")],
             open_issues: list("issue"),
             in_progress: vec!["last note: joining the drafts".into()],
+            next_steps: vec!["join the drafts".into()],
             ..Digest::default()
         };
         let whole = digest.clone();
@@ -1795,6 +1855,9 @@ mod tests {
             if !digest.files_modified.is_empty() {
                 assert_eq!(digest.in_progress, whole.in_progress);
             }
+            if !digest.in_progress.is_empty() {
+                assert_eq!(digest.next_steps, whole.next_steps);
+            }
         }
         assert_eq!(digest, Digest::default());
     }
@@ -1804,7 +1867,6 @@ mod tests {
         let items = session();
         let all: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
         let d = fallback(&items, &all);
-        assert_eq!(d.task, "Fix the parser in src/parse.rs");
         assert_eq!(d.files_read, vec!["src/parse.rs"]);
         assert_eq!(d.files_modified, vec!["src/parse.rs", "src/new.rs"]);
         assert_eq!(d.commands, vec!["cargo test -> exit code 101"]);
@@ -1812,13 +1874,14 @@ mod tests {
         assert!(d.errors.iter().all(|e| e.status == "unresolved"));
         // A fallback always validates against its own changed files.
         let rendered = serde_json::to_string(&d).unwrap();
-        validate(&rendered, &d.files_modified, 5_000).unwrap();
+        let mut reply: Value = serde_json::from_str(&rendered).unwrap();
+        reply["next_steps"] = json!([]);
+        validate(&reply.to_string(), &d.files_modified, 5_000).unwrap();
     }
 
     #[test]
     fn fit_shrinks_a_digest_to_the_cap() {
         let mut d = Digest {
-            task: "t".repeat(400),
             commands: (0..200)
                 .map(|i| format!("command number {i} -> exit code 0"))
                 .collect(),
@@ -1828,6 +1891,46 @@ mod tests {
         let fitted = fit(d, 300);
         assert!(estimate::text_tokens(&render(&fitted, "", 0)) <= 300);
         assert!(!fitted.commands.is_empty());
+    }
+
+    #[test]
+    fn the_summarizer_sees_the_request_first_and_the_instruction_last() {
+        let items = session();
+        let view = compute(&items, &[]);
+        let replaced = select(&items, &view, 4);
+        let sent = request(&items, &view, &replaced, 2_000, ITEM_CAP_TOKENS);
+        let text = &sent[1].content;
+        let at = |part: &str| text.find(part).unwrap_or_else(|| panic!("no {part}"));
+        assert!(at("Fix the parser in src/parse.rs") < at("# The agent's history"));
+        assert!(at("# The agent's history") < at("### result of"));
+        assert!(at("### result of") < at("Write the JSON object now"));
+        assert!(!sent[0].content.contains("{{"));
+        assert!(sent[0].content.contains("at most 40 entries"));
+    }
+
+    #[test]
+    fn a_long_talk_shows_the_first_and_the_latest_messages_within_the_limit() {
+        let items: Vec<LedgerItem> = (0..20)
+            .map(|i| {
+                let text = format!("message {i}. {}", "word ".repeat(2_000));
+                item("r1", ItemKind::UserMessage, &text, &[])
+            })
+            .collect();
+        let text = user_request(&items, 1_000);
+        assert!(text.contains("message 0.") && text.contains("message 19."));
+        assert!(text.contains("[12 messages left out]") && !text.contains("message 12."));
+        assert!(text.contains("message 13."));
+        assert!(estimate::text_tokens(&text) < 1_300);
+        assert_eq!(user_request(&[], 1_000), "");
+    }
+
+    #[test]
+    fn summaries_from_before_the_next_steps_are_still_read() {
+        let old =
+            "[Context summary: 3 items]\nTask: read the\nwhole file\nDecisions:\n- use JSON\n";
+        let digest = parse(old);
+        assert_eq!(digest.decisions, vec!["use JSON"]);
+        assert_eq!(digest.next_steps, Vec::<String>::new());
     }
 
     #[test]
@@ -1848,7 +1951,7 @@ mod tests {
     fn render_names_the_range_and_recall() {
         let text = render(
             &Digest {
-                task: "t".into(),
+                next_steps: vec!["t".into()],
                 ..Digest::default()
             },
             "ctx_1..ctx_9",

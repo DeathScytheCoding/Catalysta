@@ -1681,7 +1681,7 @@ fn fold_one(
         let room = ctx
             .budget
             .input_budget
-            .saturating_sub(estimate::text_tokens(&folding::prompt(cap)))
+            .saturating_sub(summarizer_estimate(ctx, &request(&[], ITEM_CAP)))
             * 3
             / 4;
         folding::chunks(items, current, ids, ITEM_CAP, room)
@@ -2333,7 +2333,7 @@ mod tests {
         ) -> Result<NormalizedResponse, ProviderError> {
             let summarize = messages[0]
                 .content
-                .starts_with(compaction::SUMMARIZER_PROMPT);
+                .starts_with("You write the handoff notes");
             self.sent.lock().unwrap().push(messages);
             if let (true, Some(digest)) = (summarize, &self.digest) {
                 return Ok(NormalizedResponse::text(digest));
@@ -2486,7 +2486,7 @@ mod tests {
 
     fn valid_digest() -> String {
         serde_json::json!({
-            "task": "refactor the parser", "decisions": [], "files_read": ["src/f1.rs"],
+            "next_steps": ["refactor the parser"], "decisions": [], "files_read": ["src/f1.rs"],
             "files_modified": ["src/new.rs"], "commands": [], "errors": [],
             "open_issues": [], "facts": [{"fact": "f1 read", "label": "confirmed"}]
         })
@@ -2716,7 +2716,9 @@ mod tests {
         // branch's original items only.
         let sent = provider.sent.lock().unwrap();
         assert_eq!(sent.len(), 2);
-        assert!(sent[1][0].content.starts_with(folding::FOLD_PROMPT));
+        assert!(sent[1][0]
+            .content
+            .starts_with("You summarize one finished part"));
         assert!(sent[1][0].content.contains("must stay under"));
         assert!(sent[1][1].content.contains("fn parse()"));
         assert!(
@@ -2882,7 +2884,9 @@ mod tests {
             let raw =
                 estimate::request_tokens(request.iter().map(|m| estimate::item_tokens(&m.content)));
             assert!(raw <= budget.input_budget, "every chunk request fits");
-            assert!(request[0].content.starts_with(folding::FOLD_PROMPT));
+            assert!(request[0]
+                .content
+                .starts_with("You summarize one finished part"));
         }
         // Every read's original went to some chunk.
         let all: String = sent[1..].iter().map(|r| r[1].content.clone()).collect();
@@ -3220,7 +3224,7 @@ mod tests {
         assert_eq!(outcome.folds.iter().filter(|f| f.committed).count(), 1);
         assert!(provider.sent.lock().unwrap()[0][0]
             .content
-            .starts_with(folding::FOLD_PROMPT));
+            .starts_with("You summarize one finished part"));
         assert_hashes_kept(&ledger, &conv);
     }
 
@@ -3240,7 +3244,7 @@ mod tests {
             .map(|i| i.id.clone())
             .collect();
         let earlier = compaction::Digest {
-            task: "refactor the parser".into(),
+            next_steps: vec!["refactor the parser".into()],
             decisions: vec!["keep the lexer separate, because tests mock it".into()],
             files_read: vec!["src/f1.rs".into()],
             ..Default::default()
@@ -4026,7 +4030,7 @@ mod tests {
         let conv = build(&ledger);
         let queue = RequestQueue::default();
         let digest = serde_json::json!({
-            "task": "answer questions", "decisions": [], "files_read": [], "files_modified": [],
+            "next_steps": ["answer questions"], "decisions": [], "files_read": [], "files_modified": [],
             "commands": [], "errors": [], "open_issues": [], "facts": []
         })
         .to_string();
