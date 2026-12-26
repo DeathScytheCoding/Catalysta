@@ -93,6 +93,8 @@ the system prompt and the reasoning limit differ, so this is no ranking of the t
 
 So the model's own tests share its misreadings. In [Mingbird](https://arxiv.org/pdf/2610.02001), a harness for small local models, control over how a run finishes was the part that helped most (0.86 with it, 0.71 with text only).
 **Tried next (D-102):** a note to compare the real output with the request, rule by rule, every 40 steps while files change, and once before the run ends. Off until a trial shows that it helps.
+The rule, fixed before the trial: a4b and a3b once each with and once without the note, on one build. It stays only with at least 3 requirements more on average and neither app more than 2 worse.
+Single runs of one app have differed by 5 of 21 (EXP-1), so this can only show a large effect.
 
 | Written tokens | a4b | a3b |
 | --- | --- | --- |
