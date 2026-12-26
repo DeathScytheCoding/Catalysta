@@ -141,7 +141,7 @@ pub async fn chat_send(
             &*ledger,
             &conversation_id,
             &new_id("run"),
-            &prompts::system_prompt(None),
+            &prompts::system_prompt(None, Some(&prompts::today())),
         );
         if let Err(error) = opened {
             report_failure(&handle, entry_id, &TurnError::Storage(error.to_string()));

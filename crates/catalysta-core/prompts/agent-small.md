@@ -36,7 +36,7 @@ You are Catalysta, a coding assistant. This chat has no tools: you cannot see, c
 
 {{always}}
 # Environment
-- {{os}}. Date: {{date}}.
+- {{os}}.{{date}}
 {{with tools}}
 - Workspace: {{workspace}}
 - Shell: {{shell}}

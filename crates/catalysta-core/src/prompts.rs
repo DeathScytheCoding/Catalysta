@@ -6,7 +6,6 @@
 //! the lines after them are, so a chat without tools is not told about tools.
 //! The Environment section is filled in from the real system.
 
-use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::context::{ItemKind, LedgerStore, NewItem};
@@ -20,16 +19,39 @@ const SECONDS_PER_DAY: u64 = 86_400;
 /// What the prompt tells an agent that has tools about where it works.
 #[derive(Clone, Copy, Debug)]
 pub struct ToolEnvironment<'a> {
-    /// The workspace root, which relative paths start from.
-    pub workspace: &'a Path,
+    /// The workspace root, which relative paths start from, as shown to the
+    /// model.
+    pub workspace: &'a str,
     /// The shell that `run_command` uses.
     pub shell: &'a Shell,
 }
 
-/// The system prompt for a request made now: with `tools`, the coding agent's;
-/// without, the one for a chat that offers no tools.
-pub fn system_prompt(tools: Option<ToolEnvironment<'_>>) -> String {
-    render(tools, &today())
+/// The system prompt: with `tools`, the coding agent's; without, the one for a
+/// chat that offers no tools. `date` is left out when there is none, so that
+/// runs of an experiment on different days send the same text.
+pub fn system_prompt(tools: Option<ToolEnvironment<'_>>, date: Option<&str>) -> String {
+    let date = date.map_or_else(String::new, |date| format!(" Date: {date}."));
+    let mut shown = true;
+    let mut out = String::new();
+    for line in AGENT_SMALL.lines() {
+        match line {
+            "{{always}}" => shown = true,
+            "{{with tools}}" => shown = tools.is_some(),
+            "{{without tools}}" => shown = tools.is_none(),
+            _ if shown => {
+                out.push_str(line);
+                out.push('\n');
+            }
+            _ => {}
+        }
+    }
+    let out = out.replace("{{os}}", os_name()).replace("{{date}}", &date);
+    match tools {
+        Some(environment) => out
+            .replace("{{shell}}", &shell_note(environment.shell))
+            .replace("{{workspace}}", environment.workspace),
+        None => out,
+    }
 }
 
 /// Record `text` as the pinned system item that opens a conversation. A
@@ -56,45 +78,12 @@ pub fn open_conversation(
     Ok(())
 }
 
-fn render(tools: Option<ToolEnvironment<'_>>, date: &str) -> String {
-    let mut shown = true;
-    let mut out = String::new();
-    for line in AGENT_SMALL.lines() {
-        match line {
-            "{{always}}" => shown = true,
-            "{{with tools}}" => shown = tools.is_some(),
-            "{{without tools}}" => shown = tools.is_none(),
-            _ if shown => {
-                out.push_str(line);
-                out.push('\n');
-            }
-            _ => {}
-        }
-    }
-    let out = out.replace("{{os}}", os_name()).replace("{{date}}", date);
-    match tools {
-        Some(environment) => out
-            .replace("{{shell}}", &shell_note(environment.shell))
-            .replace("{{workspace}}", &plain_path(environment.workspace)),
-        None => out,
-    }
-}
-
 fn os_name() -> &'static str {
     match std::env::consts::OS {
         "windows" => "Windows",
         "macos" => "macOS",
         "linux" => "Linux",
         other => other,
-    }
-}
-
-/// A path without the `\\?\` prefix that Windows gives canonical paths.
-fn plain_path(path: &Path) -> String {
-    let text = path.display().to_string();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC") => rest.to_string(),
-        _ => text,
     }
 }
 
@@ -111,7 +100,7 @@ fn shell_note(shell: &Shell) -> String {
 }
 
 /// Today's date (UTC) as `YYYY-MM-DD`.
-fn today() -> String {
+pub fn today() -> String {
     let days = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs() / SECONDS_PER_DAY);
@@ -150,13 +139,19 @@ mod tests {
     use crate::tools::builtin_registry;
 
     fn agent_prompt(shell: &Shell) -> String {
-        let workspace = Path::new("/work/project");
-        render(Some(ToolEnvironment { workspace, shell }), "2026-12-26")
+        let workspace = "/work/project";
+        system_prompt(
+            Some(ToolEnvironment { workspace, shell }),
+            Some("2026-12-26"),
+        )
     }
 
     #[test]
     fn no_marker_or_blank_is_left_in_either_prompt() {
-        for text in [agent_prompt(&Shell::sh()), render(None, "2026-12-26")] {
+        for text in [
+            agent_prompt(&Shell::sh()),
+            system_prompt(None, Some("2026-12-26")),
+        ] {
             assert!(!text.contains("{{") && !text.contains("}}"), "{text}");
             assert!(!text.contains("\n\n\n"), "{text}");
             assert!(text.contains("Date: 2026-12-26."));
@@ -169,7 +164,8 @@ mod tests {
         assert!(text.contains("- Workspace: /work/project\n"));
         assert!(text.contains("PowerShell 5.1") && text.contains("Select-String"));
         assert!(!agent_prompt(&Shell::sh()).contains("PowerShell"));
-        assert_eq!(plain_path(Path::new(r"\\?\C:\work")), r"C:\work");
+        let undated = system_prompt(None, None);
+        assert!(!undated.contains("Date") && undated.contains(os_name()));
     }
 
     #[test]
@@ -189,7 +185,7 @@ mod tests {
 
     #[test]
     fn a_chat_without_tools_is_not_told_about_them() {
-        let text = render(None, "2026-12-26");
+        let text = system_prompt(None, Some("2026-12-26"));
         assert!(text.contains("This chat has no tools"));
         for word in ["edit_file", "write_file", "# Working", "Workspace", "Shell"] {
             assert!(!text.contains(word), "{word}");

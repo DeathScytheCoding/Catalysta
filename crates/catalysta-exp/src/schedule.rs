@@ -87,6 +87,7 @@ mod tests {
                 response_start_timeout_secs: 1,
             },
             system_prompt_file: None,
+            prompt_date: None,
             subjects: vec![subject("a"), subject("b")],
             base_dir: PathBuf::new(),
         }

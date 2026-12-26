@@ -32,6 +32,10 @@ pub struct Plan {
     /// name one; without it every arm sends what the app sends (D-095).
     #[serde(default)]
     pub system_prompt_file: Option<PathBuf>,
+    /// The date that the app's system prompt states in every run, fixed so
+    /// that runs on different days send the same text. Absent: no date.
+    #[serde(default)]
+    pub prompt_date: Option<String>,
     pub subjects: Vec<Subject>,
     /// The directory the plan was loaded from; paths resolve against it.
     #[serde(skip)]

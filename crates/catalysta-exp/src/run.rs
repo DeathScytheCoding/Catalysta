@@ -53,6 +53,9 @@ pub fn experiment_shell() -> Shell {
     }
 }
 
+/// What the system prompt calls a run's working copy.
+const NEUTRAL_WORKSPACE: &str = "the current folder";
+
 /// How the runner runs.
 #[derive(Clone, Debug)]
 pub struct RunnerOptions {
@@ -113,9 +116,14 @@ pub struct RunRecord {
 }
 
 /// The plan's own system prompt, or else the one that the app sends (D-095).
-fn system_prompt_for(own: Option<&str>, workspace: &Path, shell: &Shell) -> String {
+///
+/// The workspace gets a neutral name, because a copy's folder names the
+/// subject and the arm, and the date is the plan's: every run of a block sends
+/// the same text.
+fn system_prompt_for(own: Option<&str>, date: Option<&str>, shell: &Shell) -> String {
+    let workspace = NEUTRAL_WORKSPACE;
     own.map_or_else(
-        || prompts::system_prompt(Some(ToolEnvironment { workspace, shell })),
+        || prompts::system_prompt(Some(ToolEnvironment { workspace, shell }), date),
         str::to_string,
     )
 }
@@ -293,7 +301,7 @@ impl<'a> Runner<'a> {
         let conversation = ledger.create_conversation(&name)?;
         let system_prompt = system_prompt_for(
             self.system_prompt.as_deref(),
-            workspace.root(),
+            self.plan.prompt_date.as_deref(),
             &self.options.shell,
         );
         let deps = AgentDeps {
@@ -501,16 +509,17 @@ mod tests {
 
     #[test]
     fn a_plan_without_its_own_prompt_sends_the_apps() {
-        let (workspace, shell) = (Path::new("/copy"), experiment_shell());
+        let shell = experiment_shell();
         let environment = ToolEnvironment {
-            workspace,
+            workspace: NEUTRAL_WORKSPACE,
             shell: &shell,
         };
+        let date = Some("2026-12-26");
         assert_eq!(
-            system_prompt_for(None, workspace, &shell),
-            prompts::system_prompt(Some(environment))
+            system_prompt_for(None, date, &shell),
+            prompts::system_prompt(Some(environment), date)
         );
-        assert_eq!(system_prompt_for(Some("own"), workspace, &shell), "own");
+        assert_eq!(system_prompt_for(Some("own"), date, &shell), "own");
     }
 
     #[test]
