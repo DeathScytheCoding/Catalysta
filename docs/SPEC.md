@@ -518,7 +518,7 @@ Project memory is a structured, agent-maintained store of typed entries that rec
 - `SP-6` Internal prompts (fold summarizer, compaction digest; the escalation condenser is deferred) are separate versioned files with the same override mechanism.
 - `SP-7` Project instruction file (e.g., `AGENTS.md`) is loaded as a trusted, pinned item **only** when the workspace is trusted (`PI-4`).
 - `SP-8` The environment block (OS, shell, workspace root, path separators, current date) is injected automatically.
-- `SP-9` **Prompt size per profile** (D-055). Each provider profile (`PR-2`) stores its own system prompt size: Small, Medium, or Large.
+- `SP-9` **Prompt size per profile** (D-055). Each provider profile (`PR-2`) stores its own system prompt size: Small, Medium, or Large. Until PB-070 has tested the larger prompts, every profile uses Small (D-096).
   - Until the user picks one, the default follows the profile's context window: Small below 60k tokens, Medium from 60k up to 128k, Large at 128k and above.
   - The user may pick any size for any window. Once picked, the choice persists until the user changes it, and the app never overrides it silently. If it pushes fixed overhead over `CX-8`'s threshold, the app warns.
   - Choosing a size and mode in the System Prompts settings page (§4.10) only selects a prompt to view or edit; it does not change any profile.

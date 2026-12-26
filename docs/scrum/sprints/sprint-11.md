@@ -27,7 +27,7 @@ It also found that the app has no system prompt. The user decided on 2026-12-26 
 | S11-Q2 | Is the system prompt below right? | Yes, as the one text for the app and every arm |
 | S11-Q3 | What does the app's chat send while it has no tools? | The same prompt without the parts about tools, files and commands. The full text applies as soon as the app offers tools |
 | S11-Q4 | How is a new wording judged? | By replaying recorded compactions from used-up subjects, old wording against new, with the rule below fixed beforehand. Never on the re-run's subjects |
-| S11-Q5 | What becomes of the nine mode prompts? | They stay as they are, unused, and still go into use with PB-023. This prompt then becomes Small Code and grows only as its tools are built (submitting work, asking, memory). Small Plan and Small Debug become this prompt plus their own mode section from V3. Medium and Large are used only if a test shows that they beat Small (PB-070), which would change `SP-1` |
+| S11-Q5 | What becomes of the nine mode prompts? | They stay as they are, unused, and still go into use with PB-023. This prompt then becomes Small Code and grows only as its tools are built (submitting work, asking, memory). Small Plan and Small Debug become this prompt plus their own mode section from V3. Decided on 2026-12-26 (D-096): Medium and Large wait for a test against Small once their tools exist (PB-070) |
 
 ## Timing
 

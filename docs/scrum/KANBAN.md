@@ -45,7 +45,7 @@ Approved and waiting for a sprint, in priority order.
 | PB-067 | Completion protocol | P1; 5 points; old target: Unscheduled |
 | PB-068 | Prompt sizes and overrides | P1; 3 points; old target: Unscheduled |
 | PB-069 | System Prompts settings page | P2; 5 points; old target: Unscheduled |
-| PB-070 | Prompt experiment | P2; TBD points; old target: Unscheduled |
+| PB-070 | Prompt experiment | P2; TBD points; after the EXP-1 re-run, the tools it supports, and the updated Medium and Large prompts (D-096) |
 | PB-077 | Safe tool-call recovery | P1; 5 points; old target: After EXP-1 |
 | PB-078 | Evidence-gated completion experiment | P1; 5 points; old target: After EXP-1 |
 | PB-079 | Context and recovery profiles | P1; 3 points; old target: After EXP-1 |
