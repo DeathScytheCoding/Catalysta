@@ -63,5 +63,11 @@ would have caught a3b, but probably not a4b.
 the form of an argument, the order of links and the time form of the export (a5b). None changes who is admitted: t12b had already been solved in r0,
 and a5b stays far below 17.
 
+**Rescored (2026-12-26):** two runs that only such checks had failed were rebuilt from their ledgers on `3a9f1c4` and scored again with the corrected
+suites. Both pass all hidden and existing tests: t12b-ledger-search r1 (round 2) and t8-timeline r1 (round 1). The size of each rebuilt change equals the record;
+its contents cannot be compared, because the copies are deleted after scoring. The records stay as they are. With the corrected checks, t12b is solved in 2 of 2 runs,
+round 2 has 6 solved runs in place of 5, and round 1 has one in place of none. t8 would therefore have been admitted in round 1. Its smaller version t8b is kept,
+because it is the one that the current plans use; both met the rule.
+
 **What follows.** Section 3 of the design gives the choice to the user when no app passes after two rounds. The experiment's system prompt also changes before the
 freeze (D-097), so the Arm R runs of every admitted subject are repeated on the final build.
