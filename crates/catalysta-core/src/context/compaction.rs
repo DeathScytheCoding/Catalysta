@@ -20,7 +20,9 @@
 //!   newly replaced items; the absorbed summaries are parsed back into their
 //!   fields ([`parse`]) and merged in mechanically ([`absorb`]): the newest
 //!   entries first, every file changed anywhere in the stretch kept from the
-//!   ledger ([`expand`]). Fitting the cap drops the oldest commands and files
+//!   ledger ([`expand`]). The model sees the carried entries as a numbered
+//!   list and names those that are done, wrong or repeated (K-062); these are
+//!   left out. Fitting the cap drops the oldest commands and files
 //!   read before decisions, errors, issues, and facts. (A first version had
 //!   the model rewrite the carried digest on every compaction, which in the
 //!   A/C re-smoke cost about 4,400 tokens per compaction and half the run's
@@ -156,6 +158,8 @@ pub fn prompt(cap_tokens: u32) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Checked {
     pub digest: Digest,
+    /// The numbers of the earlier notes that the reply calls outdated.
+    pub outdated: Vec<usize>,
     /// Whether the reply was slightly over its cap, so that the summary has
     /// to be trimmed. It is usable, but does not count as valid on the first
     /// reply (`AC-EX-6`).
@@ -449,15 +453,24 @@ pub fn parse(text: &str) -> Digest {
     d
 }
 
-/// Merge the summaries among `replaced` into `fresh`, the digest of the newly
-/// replaced items: `fresh`'s entries first (newest), then each absorbed
-/// summary's, newest summary first, without duplicates; every file changed
-/// anywhere in the stretch (ledger truth) is listed. The caller fits the
-/// result to the cap, which drops from the ends of the lists: the oldest
-/// entries go first.
-pub fn absorb(items: &[LedgerItem], replaced: &[String], fresh: Digest) -> Digest {
+/// The entries of the summaries among `replaced`, newest summary first,
+/// without duplicates: what a new digest carries on.
+pub fn carried(items: &[LedgerItem], replaced: &[String]) -> Digest {
     let set: HashSet<&str> = replaced.iter().map(String::as_str).collect();
-    let mut out = fresh;
+    let mut olds: Vec<&LedgerItem> = items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Summary && set.contains(i.id.as_str()))
+        .collect();
+    olds.sort_by_key(|i| std::cmp::Reverse(i.seq));
+    let mut out = Digest::default();
+    for old in olds {
+        append(&mut out, parse(&old.content));
+    }
+    out
+}
+
+/// Add the entries of the older digest `old` to `into`, without duplicates.
+fn append(into: &mut Digest, old: Digest) {
     fn extend(into: &mut Vec<String>, from: Vec<String>) {
         for x in from {
             if !into.iter().any(|y| normalize(y) == normalize(&x)) {
@@ -465,49 +478,96 @@ pub fn absorb(items: &[LedgerItem], replaced: &[String], fresh: Digest) -> Diges
             }
         }
     }
-    out.in_progress = work_in_progress(items, replaced);
-    let mut olds: Vec<&LedgerItem> = items
-        .iter()
-        .filter(|i| i.kind == ItemKind::Summary && set.contains(i.id.as_str()))
-        .collect();
-    olds.sort_by_key(|i| std::cmp::Reverse(i.seq));
-    for old in olds {
-        let d = parse(&old.content);
-        // A newer summary's next steps replace the older ones.
-        if out.next_steps.is_empty() {
-            out.next_steps = d.next_steps;
-        }
-        extend(&mut out.decisions, d.decisions);
-        extend(&mut out.files_modified, d.files_modified);
-        extend(&mut out.open_issues, d.open_issues);
-        extend(&mut out.files_read, d.files_read);
-        extend(&mut out.commands, d.commands);
-        // Only what the newer stretch says nothing about is carried over.
-        for w in d.in_progress {
-            let kind = w.split_once(": ").map(|(kind, _)| kind);
-            if !out
-                .in_progress
-                .iter()
-                .any(|x| x.split_once(": ").map(|(kind, _)| kind) == kind)
-            {
-                out.in_progress.push(w);
-            }
-        }
-        for e in d.errors {
-            if !out.errors.iter().any(|x| x.error == e.error) {
-                out.errors.push(e);
-            }
-        }
-        for f in d.facts {
-            if !out.facts.iter().any(|x| x.fact == f.fact) {
-                out.facts.push(f);
-            }
+    extend(&mut into.decisions, old.decisions);
+    extend(&mut into.files_modified, old.files_modified);
+    extend(&mut into.open_issues, old.open_issues);
+    extend(&mut into.files_read, old.files_read);
+    extend(&mut into.commands, old.commands);
+    // A newer summary's next steps replace the older ones.
+    if into.next_steps.is_empty() {
+        into.next_steps = old.next_steps;
+    }
+    // Only what the newer stretch says nothing about is carried over.
+    for w in old.in_progress {
+        let kind = w.split_once(": ").map(|(kind, _)| kind);
+        if !into
+            .in_progress
+            .iter()
+            .any(|x| x.split_once(": ").map(|(kind, _)| kind) == kind)
+        {
+            into.in_progress.push(w);
         }
     }
-    extend(
-        &mut out.files_modified,
-        modified_files(items, &expand(items, replaced)),
-    );
+    for e in old.errors {
+        if !into.errors.iter().any(|x| x.error == e.error) {
+            into.errors.push(e);
+        }
+    }
+    for f in old.facts {
+        if !into.facts.iter().any(|x| x.fact == f.fact) {
+            into.facts.push(f);
+        }
+    }
+}
+
+/// Go through the entries of `digest` that the summarizer may retire, in the
+/// order of their numbers from 1, and drop those that `keep` refuses.
+/// Changed files, commands and unresolved errors are not among them.
+fn retain_notes(digest: &mut Digest, mut keep: impl FnMut(usize, &str) -> bool) {
+    let mut number = 0;
+    let mut next = |text: &str| {
+        number += 1;
+        keep(number, text)
+    };
+    digest.decisions.retain(|d| next(d));
+    digest.open_issues.retain(|i| next(i));
+    digest.facts.retain(|f| next(&f.fact));
+    digest
+        .errors
+        .retain(|e| e.status != "resolved" || next(&e.error));
+}
+
+/// The earlier summaries' entries as a numbered list, so that the summarizer
+/// can name those that are outdated (K-062). Empty when there are none.
+fn numbered_notes(items: &[LedgerItem], replaced: &[String]) -> String {
+    let mut lines = String::new();
+    retain_notes(&mut carried(items, replaced), |number, text| {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        lines.push_str(&format!("{number}. {text}\n"));
+        true
+    });
+    if lines.is_empty() {
+        lines
+    } else {
+        format!(
+            "# Earlier notes\n\nThese stay in the agent's notes unless you name their numbers in \
+             \"outdated\". Do not repeat them.\n\n{lines}\n"
+        )
+    }
+}
+
+/// Merge the summaries among `replaced` into `fresh`, the digest of the newly
+/// replaced items: `fresh`'s entries first (newest), then the [`carried`]
+/// ones without those whose numbers are in `outdated`; every file changed
+/// anywhere in the stretch (ledger truth) is listed. The caller fits the
+/// result to the cap, which drops from the ends of the lists: the oldest
+/// entries go first. What is dropped stays in the ledger.
+pub fn absorb(
+    items: &[LedgerItem],
+    replaced: &[String],
+    fresh: Digest,
+    outdated: &[usize],
+) -> Digest {
+    let mut old = carried(items, replaced);
+    retain_notes(&mut old, |number, _| !outdated.contains(&number));
+    let mut out = fresh;
+    out.in_progress = work_in_progress(items, replaced);
+    append(&mut out, old);
+    let changed = Digest {
+        files_modified: modified_files(items, &expand(items, replaced)),
+        ..Digest::default()
+    };
+    append(&mut out, changed);
     out
 }
 
@@ -687,7 +747,12 @@ pub fn request(
     let history = transcript(items, view, &fresh, item_cap_tokens);
     vec![
         Message::system(prompt(cap_tokens)),
-        Message::user(summarizer_input(items, &history, "", item_cap_tokens)),
+        Message::user(summarizer_input(
+            items,
+            &history,
+            &numbered_notes(items, replaced),
+            item_cap_tokens,
+        )),
     ]
 }
 
@@ -952,6 +1017,15 @@ pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Che
             return Err(format!("missing field \"{key}\""));
         }
     }
+    // Only a hint: a reply without it, or with something else in it, is as
+    // good as one that names nothing.
+    let outdated = value["outdated"]
+        .as_array()
+        .map(|numbers| {
+            let numbers = numbers.iter().filter_map(Value::as_u64);
+            numbers.map(|n| n as usize).collect()
+        })
+        .unwrap_or_default();
     let mut digest: Digest =
         serde_json::from_value(value).map_err(|e| format!("a field has the wrong type: {e}"))?;
     digest.in_progress.clear();
@@ -976,7 +1050,11 @@ pub fn validate(reply: &str, modified: &[String], cap_tokens: u32) -> Result<Che
     let trimmed = check_size(tokens, cap_tokens, asked_tokens(cap_tokens))?;
     let missing = missing_files(&digest.files_modified, modified);
     digest.files_modified.extend(missing);
-    Ok(Checked { digest, trimmed })
+    Ok(Checked {
+        digest,
+        outdated,
+        trimmed,
+    })
 }
 
 fn first_line(text: &str, max_chars: usize) -> String {
@@ -1453,7 +1531,7 @@ mod tests {
             commands: vec!["list_dir".into()],
             ..Digest::default()
         };
-        let merged = absorb(&items, &replaced, fresh);
+        let merged = absorb(&items, &replaced, fresh, &[]);
         assert_eq!(
             merged.next_steps,
             vec!["run the tests"],
@@ -1753,7 +1831,7 @@ mod tests {
     fn a_digest_carries_the_work_in_progress_until_a_newer_one_replaces_it() {
         let mut items = rebuild_session();
         let ids: Vec<String> = items[1..].iter().map(|i| i.id.clone()).collect();
-        let first = absorb(&items, &ids, fallback(&items, &ids));
+        let first = absorb(&items, &ids, fallback(&items, &ids), &[]);
         assert_eq!(
             first.in_progress,
             [
@@ -1796,7 +1874,7 @@ mod tests {
             it.seq = i as u64 + 1;
         }
         let ids: Vec<String> = items[from..].iter().map(|i| i.id.clone()).collect();
-        let second = absorb(&items, &ids, Digest::default());
+        let second = absorb(&items, &ids, Digest::default(), &[]);
         assert_eq!(
             second.in_progress,
             [
@@ -1906,6 +1984,40 @@ mod tests {
         assert!(at("### result of") < at("Write the JSON object now"));
         assert!(!sent[0].content.contains("{{"));
         assert!(sent[0].content.contains("at most 40 entries"));
+    }
+
+    #[test]
+    fn outdated_notes_leave_the_summary_but_changed_files_and_open_errors_stay() {
+        let (items, ops, _) = session_with_summary();
+        let view = compute(&items, &ops);
+        let replaced = select(&items, &view, 2);
+        let sent = request(&items, &view, &replaced, 2_000, ITEM_CAP_TOKENS);
+        let text = &sent[1].content;
+        assert!(text.contains("1. keep parse() pure"));
+        assert!(text.contains("2. tests still fail\n3. codename Bluefinch\n"));
+        assert!(!text.contains("4. "), "the open error is not offered");
+
+        let merged = |outdated: &[usize]| absorb(&items, &replaced, Digest::default(), outdated);
+        let whole = merged(&[]);
+        let rest = merged(&[2, 99, 0]);
+        assert!(rest.open_issues.is_empty() && whole.open_issues.len() == 1);
+        assert_eq!(rest.decisions, whole.decisions);
+        assert_eq!(rest.facts, whole.facts);
+        let none = merged(&[1, 2, 3, 4]);
+        assert_eq!(none.files_modified, whole.files_modified);
+        assert_eq!(none.errors, whole.errors);
+        assert!(none.decisions.is_empty() && none.facts.is_empty());
+    }
+
+    #[test]
+    fn a_reply_may_name_outdated_notes() {
+        let mut reply: Value = serde_json::from_str(&good_reply(&[])).unwrap();
+        let named = |reply: &Value| validate(&reply.to_string(), &[], 2_000).unwrap().outdated;
+        assert!(named(&reply).is_empty());
+        reply["outdated"] = json!([3, "4", 7, -1]);
+        assert_eq!(named(&reply), [3, 7]);
+        reply["outdated"] = json!("none");
+        assert!(named(&reply).is_empty());
     }
 
     #[test]

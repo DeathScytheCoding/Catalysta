@@ -363,7 +363,11 @@ pub fn validate(
     }
     let tokens = estimate::text_tokens(&render(&digest, "", "", "", 0));
     let trimmed = compaction::check_size(tokens, cap_tokens, asked_tokens(cap_tokens))?;
-    Ok(Checked { digest, trimmed })
+    Ok(Checked {
+        digest,
+        outdated: Vec::new(),
+        trimmed,
+    })
 }
 
 /// The deterministic branch summary (`CX-4b` (3)).

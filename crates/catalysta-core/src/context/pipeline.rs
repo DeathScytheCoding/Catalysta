@@ -1416,6 +1416,7 @@ fn compact_now(
         reasoning_budget: thinking_budget(&thinking, ctx.budget),
     };
     let mut digest = None;
+    let mut outdated = Vec::new();
     // Only summaries to merge: nothing for the model to summarize.
     let attempts = if fresh.is_empty() { 0 } else { 2 };
     for attempt in 0..attempts {
@@ -1459,6 +1460,7 @@ fn compact_now(
             Ok(valid) => {
                 report.first_pass_valid = attempt == 0 && !valid.trimmed;
                 report.trimmed = valid.trimmed;
+                outdated = valid.outdated;
                 digest = Some(valid.digest);
                 break;
             }
@@ -1480,6 +1482,7 @@ fn compact_now(
             items,
             &replaced,
             digest.unwrap_or_else(|| compaction::fallback(items, &fresh)),
+            &outdated,
         ),
         cap,
     );
@@ -3229,9 +3232,9 @@ mod tests {
     }
 
     #[test]
-    fn a_compaction_absorbs_an_earlier_summary_without_sending_it_to_the_model() {
+    fn a_compaction_absorbs_an_earlier_summary_that_the_model_only_reviews() {
         // D-065: the earlier summary is replaced and merged in mechanically;
-        // the summarizer sees only the newly replaced items.
+        // the summarizer sees its entries only as numbered notes (K-062).
         let window = compaction_window();
         let ledger = MemoryLedgerStore::default();
         let conv = long_history(&ledger);
@@ -3301,8 +3304,9 @@ mod tests {
         assert!(outcome.compaction.is_some());
         let sent = provider.sent.lock().unwrap();
         assert!(
-            !sent[0][1].content.contains("keep the lexer separate"),
-            "the model never sees it"
+            sent[0][1].content.contains("# Earlier notes\n\nThese stay")
+                && sent[0][1].content.contains("1. keep the lexer separate"),
+            "only as a note to review"
         );
         drop(sent);
         let items = ledger.items(&conv).unwrap();

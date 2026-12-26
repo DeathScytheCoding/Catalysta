@@ -8,6 +8,7 @@ Reply with one JSON object and nothing else, with exactly these keys:
 - "errors": list of objects {"error": string, "status": "resolved" or "unresolved"}
 - "open_issues": list of strings, every fault found and every change decided on, also in the agent's reasoning, that no later step made
 - "facts": list of objects {"fact": string, "label": "confirmed" or "assumed"}, the exact names, values and line numbers that the work ahead needs
+- "outdated": list of numbers, the earlier notes (when some are shown) that are now done, wrong, or repeated by a new entry or by another note; an empty list otherwise
 - "next_steps": list of at most 3 strings, what the agent should do next for the user's request, the very next action first
 
 Never write a planned action as done, or a guess as confirmed. Do not invent anything that is not in the history.
