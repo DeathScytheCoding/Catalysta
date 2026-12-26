@@ -62,7 +62,40 @@ and `AC-EX-5` (108 of 102) on W2.
 - The judged subjects are written without knowledge of the fixes, and stay outside this repository until the fixes' final commit is fixed. After that commit neither side changes
   because of the other; a defect in a subject or a suite is corrected and reported.
 - As hard means: 20 requirements per app with a prompt and reference files of the same length as `a3b` to `a5b`, and per task a change in at least three files in two directories.
-- Order: the fixes and Sprint 11's prompts in one commit, one build, a check of the fixes on development subjects, then the new pilot (Arm R, then Arms A and D), the threshold check and the freeze.
+- Order: the fixes and Sprint 11's prompts in one commit, one build, **the harness check**, the new pilot with Arm R, the second Arm C check with Arm A beside it, the pilot with Arms A and D,
+  the threshold check and the freeze. No arm with a small window runs before Arm R has passed the first two steps: the user finds it unfair to test folding and
+  compaction on a harness that does not yet produce good code reasonably efficiently (2026-12-26).
+
+**The harness check.** Arm R (128k) on the development subjects: `a3b`, `a4b` and `a5b`, and `t7b` to `t12b`, twice each, with round 2's caps. The harness is good enough when all of these hold:
+
+| | Measure | Needed | Round 2 |
+| --- | --- | --- | --- |
+| Quality | Apps that pass 17 of 20 requirements on average | at least 2 of 3 | 0 of 3 |
+| Quality | Task runs solved | at least 9 of 12 | 6 of 12, with the corrected checks |
+| Efficiency | Runs that go 30 steps or more without a changed file while the work is unfinished | at most 1 of 18 | at least 2 of the 3 app runs |
+| Efficiency | Runs that end by themselves, not at a time, step or context limit | at least 14 of 18 | not yet counted |
+| Yardstick | The same model in an established coding agent, on at least one of the apps | Catalysta passes as many requirements and takes at most 25% longer | not run |
+
+The yardstick tells whether the harness or the model is the limit. If the other agent fails too, the harness is not the only cause, and the user hears that first.
+
+**The prompt size test** (asked for by the user, 2026-12-26). Small, Medium and Large system prompts with the 128k window, on `a3b`, `a4b` and `a5b`; everything else is the same.
+Launcher: `run-prompt-size.ps1`; it needs `prompt-size/system-small.md`, `-medium.md` and `-large.md`.
+
+| Step | Runs | Time at most | Goes on when |
+| --- | --- | --- | --- |
+| 1 | each prompt once per app: 9 | 11.5 h, about 8 to 10 h expected | a longer prompt passes at least 3 requirements more per app on average than Small, or gets an app to 17 of 20 that Small does not |
+| 2 | the same again: 9 more | 11.5 h | |
+
+If step 1 shows no such lead, Small stays and step 2 is dropped. One run per app is a screen, not a proof: single runs of the same app have differed by 5 of 21 requirements in EXP-1.
+Small's runs also count for the harness check when they come from the same build. Medium and Large name tools that do not exist yet (D-096), so the test judges the versions without those parts.
+
+- **Points to stop at.** The user wants to be told as soon as the work makes no headway or would show nothing special (2026-12-26). Before any scored night, the results go to
+  the user with a plain recommendation if one of these holds:
+  1. The harness check fails after the fixes, or it passes and another agent does clearly better with the same model.
+  2. The new pilot with Arm R admits fewer than four tasks or two apps: the fixes helped only on the subjects they were tried on.
+  3. Arm C does no better than Arm A in the second Arm C check, or Arms A and D do about as well as Arm R, so that a small window needs no special help.
+
+  These are few runs, so they can show a missing effect only roughly; the report says so.
 - The new pilot has one round. If it admits fewer than four tasks or two apps, the user decides on its evidence.
 
 If no app passes the rule after two rounds, the choice between a different bar and stopping goes to the user. A different bar would be a

@@ -237,3 +237,4 @@ cargo audit
 | 2026-12-26 | Review done, sprint planned | Waiting for approval | Plan approval, S11-Q1 to S11-Q5 | Not assessed |
 | 2026-12-26 | System prompt compared with the V3 prompts and extended; S11-Q5 added | Waiting for approval | The same | Not assessed |
 | 2026-12-26 | Approved (D-097); B-030 to B-033 built, B-029's tool built and its cases prepared | The replay on the user's PC, then one commit for the re-run's build | The model server, after the pilot's round 2 | Medium: whether the new wording is better is not known yet |
+| 2026-12-26 | Replay stopped at the user's request with 35 of 92 replies kept; the three texts for the prompt size test written | The size test, then the rest of the replay | The model server, after the size test | Medium: the replay is still open |
