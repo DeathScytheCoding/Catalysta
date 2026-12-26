@@ -24,7 +24,27 @@ thinking, and without thinking it repeats itself.
 - EXP-1's 32k arms kept thinking, except Arm D's collapsed mdsite run (last at step 10). Their histories are cut short, so there is less to copy. This is a likely reading, not a tested one.
 - It does not happen in every run: t7b r0 had reasoning in 35 of 61 steps, to the end.
 
-These are correlations and a fault in the code. Whether the change below ends the stalls has to be shown by running the apps again.
+## Tested
+
+**Replay.** 8 points in three recorded runs, 8 replies each, the same request without and with the earlier reasoning: 23 of 64 replies had reasoning without it, 50 of 64 with it. At two
+points of a4b, where the run had already gone 6 and 14 steps without reasoning, sending it back made no difference (6 of 16 both ways). So it has to be kept from the start. All of it
+added 4,700 to 12,500 tokens per request.
+
+**Proof runs** (Arm R, 128k, build `8b29533`, records in `Catalysta-pilot\harness-check\out-proof`). The criteria were fixed before: reasoning still appears after step 50, and no 30 steps in a
+row pass without a changed file. Both runs met them.
+
+| | a4b before | a4b with the fix | a3b before | a3b with the fix |
+| --- | --- | --- | --- | --- |
+| Requirements (17 needed) | 0 of 20 | 11 of 20 | 2 of 20 | 12 of 20 |
+| Stopped by | 400 steps | 75 minutes, at step 140 | 400 steps | 75 minutes, at step 96 |
+| Steps with reasoning, last one | 5, step 5 | 55, step 140 | 6, step 10 | 89, step 95 |
+| Longest stretch without a changed file | 356 | 5 | 366 | 5 |
+| Exact repeated calls | 97 | 7, each after a change | 330 | 6, each after a change |
+| Prompt tokens in total | 20.1 M | 8.9 M | 24.6 M | 5.1 M |
+| Kept reasoning in the last request | | about 15,600 of 102,061 | | about 15,300 of 81,130 |
+
+**Limits.** One run of each. The system prompt and two sentences of the task changed as well, and a4b's seed, so the gain in the scores is not the fix's alone. Both runs were still editing when
+the time ran out, and a4b's request was close to the full window. The note for repeated calls was never needed, so it has no live proof. Nothing here was run at 32k.
 
 ## What to do with earlier reasoning
 
