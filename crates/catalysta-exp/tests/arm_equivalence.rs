@@ -49,6 +49,12 @@
 //! which changes Arm A from request 14 on, and the tool's description says that
 //! a summary's handle lists what it replaced, which changes Arm B's options.
 //! D is unchanged. Both goldens were re-recorded.
+//!
+//! **Since D-097** (Sprint 11) the compaction request shows the user's request
+//! and has new wording, and a summary has a new heading and next steps, which
+//! changes Arm A from request 13 on. `context_recall`'s description says when
+//! to use it, which changes Arm B's options only. D is unchanged. The goldens
+//! of A and B were re-recorded.
 #![cfg(windows)]
 
 use std::path::PathBuf;
