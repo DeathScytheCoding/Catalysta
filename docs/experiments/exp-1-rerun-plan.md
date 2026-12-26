@@ -78,6 +78,17 @@ and `AC-EX-5` (108 of 102) on W2.
 
 The yardstick tells whether the harness or the model is the limit. If the other agent fails too, the harness is not the only cause, and the user hears that first.
 
+**The prompt size test** (asked for by the user, 2026-12-26). Small, Medium and Large system prompts with the 128k window, on `a3b`, `a4b` and `a5b`; everything else is the same.
+Launcher: `run-prompt-size.ps1`; it needs `prompt-size/system-small.md`, `-medium.md` and `-large.md`.
+
+| Step | Runs | Time at most | Goes on when |
+| --- | --- | --- | --- |
+| 1 | each prompt once per app: 9 | 11.5 h, about 8 to 10 h expected | a longer prompt passes at least 3 requirements more per app on average than Small, or gets an app to 17 of 20 that Small does not |
+| 2 | the same again: 9 more | 11.5 h | |
+
+If step 1 shows no such lead, Small stays and step 2 is dropped. One run per app is a screen, not a proof: single runs of the same app have differed by 5 of 21 requirements in EXP-1.
+Small's runs also count for the harness check when they come from the same build. Medium and Large name tools that do not exist yet (D-096), so the test judges the versions without those parts.
+
 - **Points to stop at.** The user wants to be told as soon as the work makes no headway or would show nothing special (2026-12-26). Before any scored night, the results go to
   the user with a plain recommendation if one of these holds:
   1. The harness check fails after the fixes, or it passes and another agent does clearly better with the same model.
