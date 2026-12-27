@@ -226,6 +226,7 @@ fn soak(window: u32, folding: bool) -> Measured {
         policy.folding = Some(FoldSettings::default());
     }
     let config = RunConfig {
+        review_every: None,
         conversation_id: &conversation.id,
         system_prompt: Some("You are a coding agent. Use the tools."),
         prompt: "Fix every module in src, checking as you go.",

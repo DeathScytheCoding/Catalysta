@@ -79,9 +79,40 @@ The ledger keeps everything.
 the results so far tell you about the cause? Then take one different step: put the fix into the file if you know it, read the code that the results point to, or go on with the next unfinished
 part of the request. If every part works, finish."_
 
+## What still keeps the apps below 17
+
+**Compared with OpenCode** (1.19.6, same model and server, 75 minutes, a4b): 0 of 20. It kept all reasoning, thought in each of its 36 steps, reached 122,877 tokens and had begun to summarize. Its
+program has no command line yet, so every requirement fails for that one reason. Both agents wrote about 101,000 tokens: that is what 75 minutes on this PC allow. One run each, and the shell,
+the system prompt and the reasoning limit differ, so this is no ranking of the two.
+
+**In both proof runs every requirement had code by the end.** What failed was wrong, not missing. The causes were found with new checks written from the prompts, so the link to each requirement is likely, not proven.
+
+- a4b: one rule from the notes file on the form of an output line was missed, and most failures follow from it. The model never mentioned the rule, and its own tests expect the wrong output.
+- a3b: one line splits cell names wrongly, and five failures follow from it. The model checked that line with one easy name.
+- Round 2's t8b r1 and t11b r1 are alike: the model declared itself done with a stated detail wrong.
+
+So the model's own tests share its misreadings. In [Mingbird](https://arxiv.org/pdf/2610.02001), a harness for small local models, control over how a run finishes was the part that helped most (0.86 with it, 0.71 with text only).
+**Tried next (D-102):** a note to compare the real output with the request, rule by rule, every 40 steps while files change, and once before the run ends. Off until a trial shows that it helps.
+The rule, fixed before the trial: a4b and a3b once each with and once without the note, on one build. It stays only with at least 3 requirements more on average and neither app more than 2 worse.
+Single runs of one app have differed by 5 of 21 (EXP-1), so this can only show a large effect.
+
+_2026-12-27: the trial is dropped, and the note stays off._ In the prompt size test (build `cffeafe`, with the reasoning fix, without this note) the small prompt reached 17 of 20 on a4b, 17 on a3b and 18 on a5b, the pass mark
+or above on all three. No repeat note was needed in nine runs, and no run went more than 8 steps without a changed file. With the proof runs, a4b has 11 and 17 and a3b 12 and 17: that spread is
+larger than the effect the trial could have shown.
+
+| Written tokens | a4b | a3b |
+| --- | --- | --- |
+| Reasoning | 48% | 67% |
+| Of that, thoughts cut off at the limit of 4,096 | 16,500 | 32,900 |
+| Refused calls | 5,500 | 2,500 |
+
+**Refused edits (D-101).** Round 2 had 53, the proof runs 8. The version was out of date only because of the model's own previous edit. Such a version is now brought up to date; a change from outside
+the run is refused as before (`AC-ED-6`), and so is replacing a whole file with an old version.
+
+**Not done:** a lower limit for each thought (2,000 tokens) could save more, but it could also make the code worse, so it needs its own test.
+
 ## Seen, not changed
 
-- `edit_file` refused 53 edits in round 2 because the version was out of date after the model's own previous edit. The spec asks for that check (`AC-ED-6`), so it stays.
 - The server's defaults match the model card's sampling settings (temperature 1.0, top_p 0.95, top_k 20), so sampling is not the cause.
 
 I read the papers through a page summarizer, not in full.

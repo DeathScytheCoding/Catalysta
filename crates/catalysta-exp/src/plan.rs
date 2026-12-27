@@ -36,6 +36,10 @@ pub struct Plan {
     /// that runs on different days send the same text. Absent: no date.
     #[serde(default)]
     pub prompt_date: Option<String>,
+    /// Remind the model to check its work against the request every this many
+    /// steps, in every arm (D-102). Absent: never.
+    #[serde(default)]
+    pub review_every: Option<u32>,
     pub subjects: Vec<Subject>,
     /// The directory the plan was loaded from; paths resolve against it.
     #[serde(skip)]

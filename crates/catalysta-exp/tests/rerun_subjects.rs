@@ -12,10 +12,11 @@ use catalysta_exp::plan::{Plan, Workload};
 /// in the arms that truncate.
 const PINNED_TOKENS: u32 = 2_000;
 
-/// Both rounds of the pilot's first stage.
-fn pilots() -> [Plan; 2] {
+/// Both rounds of the pilot's first stage, and the harness check.
+fn pilots() -> [Plan; 3] {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../experiments/exp-1-rerun");
-    ["pilot-r.json", "pilot-r2.json"].map(|name| Plan::load(&root.join(name)).unwrap())
+    ["pilot-r.json", "pilot-r2.json", "harness-check/plan.json"]
+        .map(|name| Plan::load(&root.join(name)).unwrap())
 }
 
 #[test]

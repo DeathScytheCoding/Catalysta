@@ -124,8 +124,8 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-026 | Re-run results and gate decision | docs | 3 | `docs/re-run-results-gate-decision` | |
 | B-027 | Fold summaries slightly too long | fix | 1 | `fix/fold-summaries-slightly-too-long` | The fold prompt test (120 of 200 tokens); 169 context tests; the recorded requests of Arms A, B and D unchanged on Linux with the Windows guard lifted |
 | B-028 | Unreachable items behind summaries | fix | 2 | `fix/unreachable-items-behind-summaries` | Tests that list a summary's items, recall one from the middle, and follow a summary of a summary; a compaction without tools names no recall; the recorded requests of Arm D unchanged, of A and B changed only as described |
-| B-034 | Fresh subjects for the new pilot | test | 8 | `test/fresh-subjects-new-pilot` | Written and on the user's PC, outside this repository. On Linux each reference passes its hidden suite and the existing tests (without the keyring test, which fails there unchanged), 20 of 20 per app, and an empty folder passes none. Windows is not checked yet |
-| B-050 | Command output that never ends | fix | 2 | `fix/command-output-wait` | Three tests on Linux with a process that the killer cannot reach; Windows is still to be tested |
+| B-034 | Fresh subjects for the new pilot | test | 8 | `test/fresh-subjects-new-pilot` | Written and on the user's PC, outside this repository. On Linux each reference passes its hidden suite and the existing tests (without the keyring test, which fails there unchanged), 20 of 20 per app, and an empty folder passes none. Windows, 2026-12-27: the same for all nine |
+| B-050 | Command output that never ends | fix | 2 | `fix/command-output-wait` | Three tests on Linux with a process that the killer cannot reach. Windows, 2026-12-27: 57 tool tests and clippy pass, and an endless Store Python with a 5-second limit is ended after 5.1 seconds; the old build hung on it |
 
 _2026-12-26: B-034 added (D-098)._
 
@@ -215,7 +215,7 @@ IDs B-017 to B-019, D-083 to D-089 and K-049 to K-054 are left free for the depe
 
 - [x] A call returns within seconds after its command ended or ran out of time, whatever the command left running
 - [x] The result says that a process is still running
-- [ ] On Windows, a time limit also ends a process outside the Job Object
+- [x] On Windows, a time limit also ends a process outside the Job Object
 
 ## Needed from you
 

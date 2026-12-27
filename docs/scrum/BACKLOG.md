@@ -166,6 +166,8 @@ An item may move from Proposed to Ready only when:
 | B-050 | Command output that never ends | fix | P0 | 2 | TL-5; K-067 |
 | B-035 | Reasoning lost during a run | fix | P0 | 3 | PR-7; CX-5; D-099 |
 | B-036 | Note for repeated calls | feat | P0 | 2 | D-100 |
+| B-037 | Edits refused after own changes | fix | P0 | 2 | ED-6; D-101 |
+| B-038 | Check against the request | feat | P0 | 2 | RX-4; D-102 |
 
 ## Items
 
@@ -1480,6 +1482,30 @@ An item may move from Proposed to Ready only when:
 - **Description:** The model is told when it goes in circles, and what to do next.
 - **Acceptance criteria:** A note after the third identical call and after every 15 commands without a changed file; a changed file starts the count again; reading different places never triggers it; the run report counts the notes.
 - **Notes:** 2026-12-26: asked for directly by the user, as the harness fixes of D-098.
+
+### B-037 Edits refused after own changes
+
+- **Type:** fix
+- **Priority:** P0
+- **Estimate:** 2
+- **Requirements:** ED-6; AC-ED-6; D-101
+- **From idea:** the user, 2026-12-26; K-065
+- **Depends on:** none
+- **Description:** An edit with the version from before the run's own last change goes through.
+- **Acceptance criteria:** The edit and the append go through; a change from outside the run, an unknown version and the replacement of a whole file are treated as before; the run report counts the updated versions.
+- **Notes:** 2026-12-26: part of the harness fixes of D-098.
+
+### B-038 Check against the request
+
+- **Type:** feat
+- **Priority:** P0
+- **Estimate:** 2
+- **Requirements:** RX-4; D-102
+- **From idea:** the user, 2026-12-26; K-066
+- **Depends on:** none
+- **Description:** The model is reminded to compare its real output with the request.
+- **Acceptance criteria:** A plan can turn it on; it comes at its interval and once before the end, only after changed files; a trial with and without it on development subjects decides whether it stays.
+- **Notes:** 2026-12-26: part of the harness fixes of D-098.
 
 ### B-050 Command output that never ends
 
