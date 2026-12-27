@@ -13,7 +13,7 @@
 | Server time, seconds | 2,293 | **4,319 (+88%)** | 1,045 | 1,091 (+4%) |
 | Written tokens, thinking included | 47,873 | 107,164 | 20,100 | 24,723 |
 
-- **The task:** every one of the 29 new compaction replies names next steps that serve the user's request. With the old wording 8 of 29 describe exploring or reviewing without naming the change that was asked for
+- **The task:** every one of the 29 new compaction replies names next steps that serve the user's request. With the old wording 9 of 29 describe exploring or reviewing without naming the change that was asked for
   (one: "Exact target change inferred from reads: likely a new/adjusted delete tool"; the task was to add move and copy tools).
   This was read with the wording hidden, but the replies' form gives it away, so it was not truly blind. It is a judgment by reading.
 - **Compaction fails on time:** 88% more, against 20% allowed.

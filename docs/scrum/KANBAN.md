@@ -196,5 +196,4 @@ Will not be done. Kept so the ID is never reused.
 
 | ID | Backlog item | Reason |
 | --- | --- | --- |
-| — | Nothing here | |
 | B-032 | Outdated entries in summaries | Missed its criterion in the replay of 2026-12-27; PB-074 and PB-075 take up the problem |
