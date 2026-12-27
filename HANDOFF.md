@@ -16,7 +16,7 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 ## In flight
 
-- The prompt size test (`run-prompt-size.ps1`, first round, nine runs) on the user's PC, until about 05:45 on 2026-12-27. Run nothing heavy there.
+- The user's PC: Windows checks of the six new tasks and of K-067's fix, then the harness thread's trial of a reminder (B-038), then Sprint 11's replay of summaries. One job at a time.
 
 ## Tried and rejected
 
