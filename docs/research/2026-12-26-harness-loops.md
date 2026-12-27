@@ -96,6 +96,10 @@ So the model's own tests share its misreadings. In [Mingbird](https://arxiv.org/
 The rule, fixed before the trial: a4b and a3b once each with and once without the note, on one build. It stays only with at least 3 requirements more on average and neither app more than 2 worse.
 Single runs of one app have differed by 5 of 21 (EXP-1), so this can only show a large effect.
 
+_2026-12-27: the trial is dropped, and the note stays off._ In the prompt size test (build `cffeafe`, with the reasoning fix, without this note) the small prompt reached 17 of 20 on a4b, 17 on a3b and 18 on a5b, the pass mark
+or above on all three. No repeat note was needed in nine runs, and no run went more than 8 steps without a changed file. With the proof runs, a4b has 11 and 17 and a3b 12 and 17: that spread is
+larger than the effect the trial could have shown.
+
 | Written tokens | a4b | a3b |
 | --- | --- | --- |
 | Reasoning | 48% | 67% |
