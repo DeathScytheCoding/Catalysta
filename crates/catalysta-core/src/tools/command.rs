@@ -243,6 +243,8 @@ mod group {
 #[allow(unsafe_code)]
 mod job {
     use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
@@ -257,6 +259,20 @@ mod job {
     #[derive(Default)]
     pub struct JobKiller {
         job: Option<HANDLE>,
+    }
+
+    /// Ends `pid` and everything below it by parent process, which also reaches
+    /// a process that Windows started outside the job, as it can happen with
+    /// Python from the Microsoft Store (K-067). Works only while the parents live.
+    fn end_descendants(pid: u32) {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
     }
 
     // SAFETY: a job handle is a kernel handle usable from any thread.
@@ -298,6 +314,7 @@ mod job {
         }
 
         fn kill(&mut self, child: &mut std::process::Child) {
+            end_descendants(child.id());
             if let Some(job) = self.job {
                 // SAFETY: `job` is a valid job handle owned by `self`.
                 unsafe { TerminateJobObject(job, 1) };

@@ -71,3 +71,18 @@ because it is the one that the current plans use; both met the rule.
 
 **What follows.** Section 3 of the design gives the choice to the user when no app passes after two rounds. The experiment's system prompt also changes before the
 freeze (D-097), so the Arm R runs of every admitted subject are repeated on the final build.
+
+## After round 2: the harness fixes (2026-12-26)
+
+Development subjects, never scored. The cause of the stalls and the fixes are in [`2026-12-26-harness-loops.md`](../research/2026-12-26-harness-loops.md).
+
+| Same model, 128k, 75 minutes | a4b-pipesim | a3b-gridcalc |
+| --- | --- | --- |
+| Round 2 | 0 of 20 | 2 of 20 |
+| Proof runs with the fixes (build `8b29533`) | 11 of 20 | 12 of 20 |
+| OpenCode, the yardstick | 0 of 20 | not run |
+
+One run each. OpenCode wrote 101,091 tokens in 36 steps and was stopped at the time limit before it wrote the command-line part, so its 0 says nothing about its other code; Catalysta's run
+wrote about as much (101,107). Both proof runs were still editing at the limit.
+
+The prompt size test started on 2026-12-26 at 18:14 (PC time) on build `cffeafe`, with the same limit.
