@@ -858,7 +858,11 @@ pub fn transcript_of(
     };
     let mut out = String::new();
     for v in view {
-        if v.item.kind == ItemKind::Reasoning && steps.contains(v.item.run_id.as_str()) {
+        // A compaction shows the reasoning behind each replaced reply; a fold
+        // the branch's own.
+        let explains = steps.contains(v.item.run_id.as_str())
+            || (originals && replaced.contains(v.item.id.as_str()));
+        if v.item.kind == ItemKind::Reasoning && explains {
             let end = tail_text(
                 &v.item.content,
                 item_cap_tokens * REASONING_CAP_PERCENT / 100,
@@ -1820,6 +1824,12 @@ mod tests {
         // Folding reads branches as before.
         let fold = transcript_of(&items, &view, &replaced, 1_500, true);
         assert!(!fold.contains("### reasoning"));
+        // Reasoning that is part of the branch is shown by its end.
+        let mut branch = replaced.clone();
+        branch.push(items[at].id.clone());
+        let fold = transcript_of(&items, &view, &branch, 1_500, true);
+        assert!(fold.contains("### reasoning\n[...] "));
+        assert!(fold.contains("rendered.append must take index.html. Fix."));
         // The section read from the ledger has the last words of it too.
         let section = work_in_progress(&items, &replaced);
         let thought = section.last().unwrap();
