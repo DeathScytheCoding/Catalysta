@@ -73,7 +73,6 @@ Being worked on its task branch.
 | --- | --- | --- |
 | B-029 | Summary replay check | Sprint 11; waits for the replay on the user's PC |
 | B-031 | Summaries that miss the task | Sprint 11; waits for the replay on the user's PC |
-| B-032 | Outdated entries in summaries | Sprint 11; waits for the replay on the user's PC |
 | B-033 | Summary heading and recall wording | Sprint 11; waits for the replay on the user's PC |
 | B-050 | Command output that never ends | Done on Linux and Windows; leftovers of a command that ends normally stay open (K-067) |
 | B-034 | Fresh subjects for the new pilot | Written and checked on Linux and Windows; published when the final commit is fixed (D-098) |
@@ -198,3 +197,4 @@ Will not be done. Kept so the ID is never reused.
 | ID | Backlog item | Reason |
 | --- | --- | --- |
 | — | Nothing here | |
+| B-032 | Outdated entries in summaries | Missed its criterion in the replay of 2026-12-27; PB-074 and PB-075 take up the problem |

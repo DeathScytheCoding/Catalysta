@@ -112,6 +112,9 @@ pub const FOLD_PROMPT: &str = include_str!("../../prompts/fold.md");
 /// still slightly over (K-058, D-093).
 const ASK_PERCENT: u32 = 60;
 
+/// About what a fold's goal and outcome take, in tokens.
+const GOAL_TOKENS: u32 = 50;
+
 /// The size to ask for when validation allows `cap_tokens`.
 fn asked_tokens(cap_tokens: u32) -> u32 {
     (u64::from(cap_tokens) * u64::from(ASK_PERCENT) / 100) as u32
@@ -121,7 +124,7 @@ fn asked_tokens(cap_tokens: u32) -> u32 {
 /// [`FOLD_PROMPT`] with the limit, which validation enforces (the Arm C
 /// smoke's summaries ran over a cap they were never told, S7-08).
 pub fn prompt(cap_tokens: u32) -> String {
-    compaction::sized(FOLD_PROMPT, asked_tokens(cap_tokens))
+    compaction::sized(FOLD_PROMPT, asked_tokens(cap_tokens), GOAL_TOKENS)
 }
 
 /// The summarizer's request for the branch items `ids`, read as originals
@@ -368,12 +371,12 @@ pub fn validate(
         ));
     }
     let tokens = estimate::text_tokens(&render(&digest, "", "", "", 0));
-    let trimmed = compaction::check_size(tokens, cap_tokens, asked_tokens(cap_tokens))?;
-    Ok(Checked {
-        digest,
-        outdated: Vec::new(),
-        trimmed,
-    })
+    let trimmed = compaction::check_size(
+        tokens,
+        cap_tokens,
+        asked_tokens(cap_tokens).saturating_sub(GOAL_TOKENS),
+    )?;
+    Ok(Checked { digest, trimmed })
 }
 
 /// The deterministic branch summary (`CX-4b` (3)).
@@ -833,7 +836,7 @@ mod tests {
     fn the_prompt_states_the_cap() {
         let p = prompt(200);
         assert!(p.starts_with("You summarize one finished part"));
-        assert!(p.contains("at most 4 entries") && p.contains("under about 90 words"));
+        assert!(p.contains("at most 2 entries") && p.contains("under about 90 words"));
         assert!(!p.contains("{{"));
     }
 
