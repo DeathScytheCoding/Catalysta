@@ -75,6 +75,7 @@ Being worked on its task branch.
 | B-031 | Summaries that miss the task | Sprint 11; waits for the replay on the user's PC |
 | B-032 | Outdated entries in summaries | Sprint 11; waits for the replay on the user's PC |
 | B-033 | Summary heading and recall wording | Sprint 11; waits for the replay on the user's PC |
+| B-050 | Command output that never ends | Fixed; Windows test open |
 | B-034 | Fresh subjects for the new pilot | Being written outside the repository until the fixes are fixed (D-098) |
 | B-035 | Reasoning lost during a run | Harness fix (D-098); two proof runs passed; waits for the prompt size test build |
 | B-036 | Note for repeated calls | Harness fix (D-098); tests pass; no live run has needed it yet |

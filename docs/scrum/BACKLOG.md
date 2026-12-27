@@ -163,6 +163,7 @@ An item may move from Proposed to Ready only when:
 | B-032 | Outdated entries in summaries | fix | P1 | 3 | CX-7; D-065; K-062 |
 | B-033 | Summary heading and recall wording | fix | P1 | 2 | CX-4d; CX-7; K-041 |
 | B-034 | Fresh subjects for the new pilot | test | P1 | 8 | §6.10; D-098 |
+| B-050 | Command output that never ends | fix | P0 | 2 | TL-5; K-067 |
 | B-035 | Reasoning lost during a run | fix | P0 | 3 | PR-7; CX-5; D-099 |
 | B-036 | Note for repeated calls | feat | P0 | 2 | D-100 |
 
@@ -1479,3 +1480,14 @@ An item may move from Proposed to Ready only when:
 - **Description:** The model is told when it goes in circles, and what to do next.
 - **Acceptance criteria:** A note after the third identical call and after every 15 commands without a changed file; a changed file starts the count again; reading different places never triggers it; the run report counts the notes.
 - **Notes:** 2026-12-26: asked for directly by the user, as the harness fixes of D-098.
+
+### B-050 Command output that never ends
+
+- **Type:** fix
+- **Priority:** P0
+- **Estimate:** 2
+- **Requirements:** TL-5; K-067
+- **Depends on:** none
+- **Description:** A process that survives its command cannot hold up the tool call or the run.
+- **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-050 Command output that never ends"
+- **Notes:** 2026-12-27: found when the prompt size test hung.
