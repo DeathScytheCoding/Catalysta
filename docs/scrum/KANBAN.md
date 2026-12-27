@@ -76,7 +76,7 @@ Being worked on its task branch.
 | B-032 | Outdated entries in summaries | Sprint 11; waits for the replay on the user's PC |
 | B-033 | Summary heading and recall wording | Sprint 11; waits for the replay on the user's PC |
 | B-050 | Command output that never ends | Done on Linux and Windows; leftovers of a command that ends normally stay open (K-067) |
-| B-034 | Fresh subjects for the new pilot | Being written outside the repository until the fixes are fixed (D-098) |
+| B-034 | Fresh subjects for the new pilot | Written and checked on Linux and Windows; published when the final commit is fixed (D-098) |
 | B-035 | Reasoning lost during a run | Harness fix (D-098); proof runs and the prompt size test passed; next, the harness check on fresh subjects |
 | B-036 | Note for repeated calls | Harness fix (D-098); tests pass; no run has needed it since the fix of B-035 |
 | B-037 | Edits refused after own changes | Harness fix (D-098); tests pass on Linux; next, the harness check on fresh subjects |
