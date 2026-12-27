@@ -85,4 +85,22 @@ Development subjects, never scored. The cause of the stalls and the fixes are in
 One run each. OpenCode wrote 101,091 tokens in 36 steps and was stopped at the time limit before it wrote the command-line part, so its 0 says nothing about its other code; Catalysta's run
 wrote about as much (101,107). Both proof runs were still editing at the limit.
 
-The prompt size test started on 2026-12-26 at 18:14 (PC time) on build `cffeafe`, with the same limit.
+### The prompt size test
+
+Nine runs on build `cffeafe`, 128k, 75 minutes, 2026-12-26 18:14 to 2026-12-27 07:45 (PC time). Records: `Catalysta-pilot\out-prompt-size-small`, `-medium` and `-large`.
+
+| Requirements passed (17 needed) | Small (591 tokens) | Medium (3,211) | Large (5,935) |
+| --- | ---: | ---: | ---: |
+| a4b-pipesim | 17 | 16 | 17 |
+| a3b-gridcalc | 17 | 19 | 9 |
+| a5b-ticketdesk | 18 | 19 | 14 |
+| Total of 60 | 52 | 54 | 40 |
+
+**Decision by the rule fixed before the test:** no longer prompt leads by 3 requirements per app, and none gets an app to 17 that Small does not. Small stays, and the second round is dropped.
+
+- **Every app reaches the pass mark with Small, for the first time.** It is one run each. The two proof runs had the same code, prompt and limit and reached 11 and 12, so single runs differ by 5 to 6
+  requirements. The harness check, with two runs each, has to confirm it.
+- No run got stuck: the longest stretch without a changed file was 8 steps, reasoning went on to the last or second last step in every run, and no repeat note was needed.
+- Seven of nine runs ended at the time limit, after 91,000 to 104,000 written tokens. The largest prompt was 98,729 tokens.
+- Medium's pipesim run lost 3 to 4 minutes to K-067 and may be scored slightly low. The first attempt at it hung for two hours and was started over; its files are in `abandoned-prompt-size-20261226`.
+- Medium and Large were tested without the parts on tools that do not exist yet, so this says nothing about them with those tools.
