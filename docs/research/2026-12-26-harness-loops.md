@@ -123,8 +123,8 @@ differences it found. After the other two it went on as before, and once the las
 **Thoughts cut off at the limit.** In the run with 2 of 20, all ten longest thoughts and 18 of 52 in all ended at the limit of 4,096 tokens, in the middle of a sentence: up to 74,000 of about 113,000 written tokens. The program first ran in minute
 73 of 75. The other run had 6, and eight older runs 3 to 13. A cut-off thought costs the most and decides the least.
 
-**Next test, fixed beforehand (2026-12-28):** reasoning effort `low` in place of `high`, nothing else changed (`prompt-size/small-low.json`, a4b three times, a3b twice). [One test of this model](https://github.com/momoha29294324/qwen4-local-bench)
-in another agent found the two about equal (57.7 and 58.4, one run each). It helps if a4b averages 15 or more and a3b 15 or more, by the recorded scores, and if fewer thoughts are cut off.
+**Next test:** reasoning effort `low` in place of `high`, nothing else changed. [One test of this model](https://github.com/momoha29294324/qwen4-local-bench) in another agent found the two about equal (57.7 and 58.4, one run each). The re-run's
+own documents hold its plan and its rule.
 
 **Repeated thoughts (2026-12-28).** Kept reasoning has a cost of its own: in 3 of 23 runs the model opened a thought with the words of an earlier one and went over the same ground (K-068). The shared opening is now taken out (D-103).
 
