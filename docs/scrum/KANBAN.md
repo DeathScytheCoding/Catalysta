@@ -168,7 +168,7 @@ Kept for later, deliberately not planned (for example **[LATER]** spec items). M
 | --- | --- | --- |
 | PB-073 | Model-declared branches | gated by the EXP-1 re-run (D-071) |
 | PB-035 | Project memory store | gated by the EXP-1 re-run (D-071) |
-| B-038 | Check against the request | built, off by default; a trial is proposed again (D-102) |
+| B-038 | Check against the request | built, off by default; its trial on 2026-12-28 failed (D-102) |
 | PB-045 | Memory tools and context digest | gated by the EXP-1 re-run (D-071) |
 | PB-046 | Project Memory panel | gated by the EXP-1 re-run (D-071) |
 | PB-085 | LongMemEval-V2 memory suite | gated by the EXP-1 re-run (D-071) |
