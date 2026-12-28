@@ -104,3 +104,43 @@ Nine runs on build `cffeafe`, 128k, 75 minutes, 2026-12-26 18:14 to 2026-12-27 0
 - Seven of nine runs ended at the time limit, after 91,000 to 104,000 written tokens. The largest prompt was 98,729 tokens.
 - Medium's pipesim run lost 3 to 4 minutes to K-067 and may be scored slightly low. The first attempt at it hung for two hours and was started over; its files are in `abandoned-prompt-size-20261226`.
 - Medium and Large were tested without the parts on tools that do not exist yet, so this says nothing about them with those tools.
+
+### The harness check
+
+18 runs of Arm R (128k) on build `515f30c`, 2026-12-27 10:52 to 2026-12-28 05:03 (PC time), development subjects, never scored. Records: `Catalysta-pilot\out-harness-check`.
+**The tasks pass, the apps do not.**
+
+| Measure (fixed on 2026-12-26) | Needed | Result | |
+| --- | --- | --- | --- |
+| Apps that average 17 of 20 | 2 of 3 | 0 of 3 | fails |
+| Task runs solved | 9 of 12 | 10 of 12 | passes |
+| Runs with 30 or more quiet steps | at most 1 of 18 | 0 (longest: 24, reading at the start) | passes |
+| Runs that end by themselves | 14 of 18 | 8 of 18 | fails |
+| Yardstick, OpenCode on a4b | as many requirements, at most 25% slower | OpenCode 0, Catalysta 10 and 11, both at the limit | passes, one run |
+
+| App | r0 | r1 | Average | With the size test's and the proof runs |
+| --- | ---: | ---: | ---: | --- |
+| a3b-gridcalc | 17 | 16 | 16.5 | 12, 17, 17, 16 |
+| a4b-pipesim | 10 | 11 | 10.5 | 11, 17, 10, 11 |
+| a5b-ticketdesk | 12 | 14 | 13.0 | 18, 12, 14 |
+
+- Tasks: t7b, t8b, t9b, t11b and t12b are solved in both runs, t10b in none (5 and 6 of 7 hidden tests).
+- Five of six app runs ended at 75 minutes; ticketdesk r1 filled the context (110,625 tokens). The first-round scores of the size test (17, 17, 18) were at the lucky end.
+- Repeated reasoning (K-068) appeared in gridcalc r1. No repeat note and no leftover process in any run.
+
+By the plan's first point to stop at, the result went to the user with a recommendation.
+
+**Why the points were lost.** Small faults, not missing parts: with them fixed in scratch copies, all five app results below 17 reach 20 of 20. Nearly every fault breaks a rule that the prompt or a notes file
+states. Event lines without their last tab cost 7 requirements in each pipesim run; the exception for a reporter who is also the assignee is missing in both ticketdesk runs.
+
+**Correction (2026-12-28).** Three pipesim checks and one of t10b's went beyond their texts or settled a wording that can be read in two ways. They were loosened after the runs had been seen, so the old
+scores stay and the new ones stand beside them. The verdict of the harness check does not change.
+
+| a4b-pipesim | Recorded | Corrected |
+| --- | ---: | ---: |
+| Harness check r0, r1 | 10, 11 | 13, 12 |
+| Size test: Small, Medium, Large | 17, 16, 17 | 20, 18, 19 |
+| Proof run | 11 | 13 |
+
+t10b's r1 failed only on such a check (what "at this depth or above" means); it still has to be scored again. The suites of the fresh subjects were read once more for the same kind of fault, and five
+checks were loosened before any run was made on them.
