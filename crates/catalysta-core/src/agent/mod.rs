@@ -370,7 +370,9 @@ pub fn run_loop(
     let mut note: Option<String> = None;
     let mut repeats = repeat_guard::RepeatGuard::default();
     let mut own_changes = own_changes::OwnChanges::default();
-    let mut review = config.review_every.map(review::Review::new);
+    let mut review = config
+        .review_every
+        .map(|every| review::Review::new(every, config.prompt));
 
     loop {
         if cancel.is_cancelled() {
@@ -539,7 +541,7 @@ pub fn run_loop(
         empty_in_a_row = 0;
         report.final_text = response.message.content.clone();
         if response.tool_calls.is_empty() {
-            note = review.as_mut().and_then(review::Review::at_end);
+            note = review.as_mut().and_then(|r| r.at_end(step));
             if note.is_none() {
                 return finish(report, StopReason::Completed);
             }
@@ -548,6 +550,7 @@ pub fn run_loop(
             continue;
         }
 
+        note = repeats.observe_thought(&response.reasoning);
         let mut results = Vec::with_capacity(response.tool_calls.len());
         for call in &response.tool_calls {
             if step_cancel.is_cancelled() {
@@ -646,7 +649,7 @@ pub fn run_loop(
             }
             note = repeats.observe(call, &result).or(note);
             if let Some(review) = &mut review {
-                review.observe(call, &result);
+                review.observe(call, &result, step);
             }
             results.push(NewToolResult {
                 call_id: call.id.clone(),

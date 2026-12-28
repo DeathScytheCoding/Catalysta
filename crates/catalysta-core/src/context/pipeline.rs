@@ -940,18 +940,30 @@ pub fn run_step_in_slot(
     // then its reasoning stays, within its share of the budget (`PR-7`).
     let complete = response.tool_calls.is_empty() && !response.message.content.trim().is_empty();
     let items_now = deps.ledger.items(conversation_id).map_err(storage)?;
-    let operations_now = deps.ledger.operations(conversation_id).map_err(storage)?;
-    let batch = if complete {
-        reasoning::end_turn(&items_now, &operations_now)
-            .into_iter()
-            .collect()
-    } else {
-        reasoning::plan(&items_now, &operations_now, budget.input_budget)
+    let record = |batch: Vec<super::NewOperation>| -> Result<(), TurnError> {
+        if !batch.is_empty() {
+            deps.ledger
+                .append_operations(conversation_id, &batch)
+                .map_err(storage)?;
+        }
+        Ok(())
     };
-    if !batch.is_empty() {
-        deps.ledger
-            .append_operations(conversation_id, &batch)
-            .map_err(storage)?;
+    let operations_now = || deps.ledger.operations(conversation_id).map_err(storage);
+    if complete {
+        record(
+            reasoning::end_turn(&items_now, &operations_now()?)
+                .into_iter()
+                .collect(),
+        )?;
+    } else {
+        if !response.reasoning.is_empty() {
+            record(reasoning::unrepeat(&items_now, &operations_now()?))?;
+        }
+        record(reasoning::plan(
+            &items_now,
+            &operations_now()?,
+            budget.input_budget,
+        ))?;
     }
 
     if options.truncation.is_some() || options.segmentation.is_some() {

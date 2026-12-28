@@ -80,6 +80,7 @@ Being worked on its task branch.
 | B-035 | Reasoning lost during a run | Harness fix (D-098); proof runs and the prompt size test passed; next, the harness check on fresh subjects |
 | B-036 | Note for repeated calls | Harness fix (D-098); tests pass; no run has needed it since the fix of B-035 |
 | B-037 | Edits refused after own changes | Harness fix (D-098); tests pass on Linux; next, the harness check on fresh subjects |
+| B-039 | Repeated thoughts | Harness fix (D-098); tests pass; waits for the next runs on the user's PC |
 | B-023 | Re-run build check and pilot | Round 2 done: four tasks admitted, no app; waits for the harness fixes and new subjects (D-098) |
 
 ## Blocked / needs decision
@@ -167,7 +168,7 @@ Kept for later, deliberately not planned (for example **[LATER]** spec items). M
 | --- | --- | --- |
 | PB-073 | Model-declared branches | gated by the EXP-1 re-run (D-071) |
 | PB-035 | Project memory store | gated by the EXP-1 re-run (D-071) |
-| B-038 | Check against the request | built, off by default; the apps reach the pass mark without it (D-102) |
+| B-038 | Check against the request | built, off by default; a trial is proposed again (D-102) |
 | PB-045 | Memory tools and context digest | gated by the EXP-1 re-run (D-071) |
 | PB-046 | Project Memory panel | gated by the EXP-1 re-run (D-071) |
 | PB-085 | LongMemEval-V2 memory suite | gated by the EXP-1 re-run (D-071) |

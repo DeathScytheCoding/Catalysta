@@ -11,6 +11,10 @@
 //! [`TAIL_TOKENS`] tokens (where a thought says what it decided), and drops
 //! the oldest that still do not fit. Going down to about half means that the
 //! prefix changes once in many steps, not at every one (`CX-10`).
+//!
+//! A kept thought can also be copied: the model opens the next one with the
+//! same words and goes over the same ground, at worst word for word (K-068).
+//! [`unrepeat`] takes the shared opening out of the context when that happens.
 
 use super::store::NewOperation;
 use super::view::{self, ItemState};
@@ -21,6 +25,11 @@ pub const SHARE_PERCENT: u32 = 15;
 
 /// What is left of a shortened thought, in tokens.
 pub const TAIL_TOKENS: u32 = 120;
+
+/// Two thoughts that agree in this many characters from the start, white space
+/// aside, are the same thought started again. In 23 recorded runs only the
+/// three that went over the same ground again reached it.
+pub const SAME_OPENING: usize = 80;
 
 /// Who decided these operations, as recorded.
 pub const DECIDER: &str = "harness:PR-7";
@@ -41,6 +50,68 @@ pub fn tail(text: &str, tokens: u32) -> &str {
         .min()
         .filter(|&i| i <= end.len() * 3 / 4);
     end[boundary.unwrap_or(0)..].trim_start()
+}
+
+/// Whether `a` starts over what `b` said ([`SAME_OPENING`]).
+pub fn same_opening(a: &str, b: &str) -> bool {
+    let letters = |text| str::chars(text).filter(|c| !c.is_whitespace());
+    let shared = letters(a)
+        .zip(letters(b))
+        .take_while(|(x, y)| x == y)
+        .take(SAME_OPENING)
+        .count();
+    shared == SAME_OPENING
+}
+
+/// When the newest thought of the turn starts over an earlier one, what to
+/// change so that the opening is not there to be copied again: long thoughts
+/// are shortened to their end, and of short ones only the newest stays.
+pub fn unrepeat(items: &[LedgerItem], operations: &[ContextOperation]) -> Vec<NewOperation> {
+    let mut thoughts = items.iter().filter(|i| i.kind == ItemKind::Reasoning).rev();
+    let Some(newest) = thoughts.next() else {
+        return Vec::new();
+    };
+    let earlier: Vec<&LedgerItem> = thoughts
+        .filter(|i| i.turn == newest.turn && same_opening(&i.content, &newest.content))
+        .collect();
+    if earlier.is_empty() {
+        return Vec::new();
+    }
+    let current = view::compute(items, operations);
+    let state = |item: &LedgerItem| {
+        current
+            .iter()
+            .find(|v| v.item.id == item.id)
+            .map(|v| v.state)
+    };
+    let long =
+        |item: &LedgerItem| tail(&item.content, TAIL_TOKENS).len() < item.content.trim().len();
+    let ids = |chosen: Vec<&LedgerItem>| chosen.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+    let shorten = ids(std::iter::once(newest)
+        .chain(earlier.iter().copied())
+        .filter(|i| long(i) && state(i) == Some(ItemState::Live))
+        .collect());
+    let drop = ids(earlier
+        .iter()
+        .copied()
+        .filter(|i| !long(i) && state(i) == Some(ItemState::Live))
+        .collect());
+    [
+        (
+            OperationKind::Truncate,
+            shorten,
+            "reasoning that starts over an earlier thought, shortened to its end",
+        ),
+        (
+            OperationKind::Drop,
+            drop,
+            "reasoning that a later thought repeats",
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, ids, _)| !ids.is_empty())
+    .map(|(kind, ids, reason)| NewOperation::new(kind, ids, reason, DECIDER))
+    .collect()
 }
 
 /// Drops every reasoning item that is still shown: the turn is over.
@@ -216,6 +287,57 @@ mod tests {
         assert!(!sent.is_empty() && sent.len() < 200);
         assert!(sent.last().unwrap().0.contains("step 199"));
         assert!(!sent.iter().any(|(text, _)| text.contains("step 0 ")));
+    }
+
+    /// Steps whose thoughts are `texts`.
+    fn thinking(texts: &[String]) -> Vec<LedgerItem> {
+        let mut items = Vec::new();
+        for (n, text) in texts.iter().enumerate() {
+            let run = format!("r{n}");
+            let seq = items.len() as u64;
+            items.push(item(seq + 1, &run, ItemKind::Reasoning, text));
+            items.push(item(seq + 2, &run, ItemKind::AssistantMessage, "ok"));
+        }
+        items
+    }
+
+    #[test]
+    fn a_long_thought_started_again_leaves_only_the_ends() {
+        let opening = "Wait, I need to check the list of functions in the notes. ".repeat(3);
+        let long = |end: &str| format!("{opening}{}\n{end}", "And so on. ".repeat(200));
+        let other = format!("Something else first. {}", long("Other."));
+        let items = thinking(&[long("Use a table."), other.clone(), long("Write it now.")]);
+        let ops = apply(unrepeat(&items, &[]));
+        let sent = sent_reasoning(&items, &ops);
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[1].0, other, "a different thought is left alone");
+        for (n, end) in [(0, "Use a table."), (2, "Write it now.")] {
+            assert!(!sent[n].0.contains("list of functions"));
+            assert!(sent[n].0.ends_with(end));
+        }
+        assert!(unrepeat(&items, &ops).is_empty(), "nothing left to do");
+    }
+
+    #[test]
+    fn of_short_repeated_thoughts_only_the_newest_stays() {
+        let opening = "The test expects the old order, so I will change the expected order in it: ";
+        let texts: Vec<String> = (0..3).map(|n| format!("{opening}{opening}{n}")).collect();
+        let items = thinking(&texts);
+        let sent = sent_reasoning(&items, &apply(unrepeat(&items, &[])));
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, texts[2]);
+    }
+
+    #[test]
+    fn openings_count_from_the_start_and_white_space_does_not() {
+        let text = "Let me look at the parser again, because the second test still fails there, \
+                    and then go on with the commands.";
+        assert!(same_opening(text, &text.replace(' ', "\n  ")));
+        assert!(!same_opening(text, &format!("Now {text}")));
+        assert!(
+            !same_opening("Let me check.", "Let me check."),
+            "too short to tell"
+        );
     }
 
     #[test]
