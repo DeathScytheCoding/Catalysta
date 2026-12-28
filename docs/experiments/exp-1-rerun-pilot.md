@@ -147,8 +147,9 @@ checks were loosened before any run was made on them.
 
 ### After the harness check
 
-- **The reminder (D-102) failed its trial:** a4b passed 2 and 5 requirements with it, against 12.3 on average without. It stays off.
-- **Next, unless the user decides otherwise: low instead of high reasoning.** In the first of those runs, about 74,000 of 113,000 written tokens went into thoughts that were cut off at their limit, and
+- **The reminder (D-102) failed its trial:** a4b passed 2, 5 and 18 requirements with it, 8.3 on average against 12.3 without. It stays off. The spread is larger than any effect three runs could
+  show, and the run with 2 had gone wrong before its first reminder. The gridcalc runs were stopped when the user needed the PC.
+- **Next, chosen by the user on 2026-12-28: low instead of high reasoning.** In the first of those runs, about 74,000 of 113,000 written tokens went into thoughts that were cut off at their limit, and
   written tokens are what the apps run out of. The harness check's six app runs are made again on the same build (`515f30c`) with the same seeds and prompts; only the effort differs.
   Rule, fixed before the runs: low goes in if at least 2 of 3 apps average 17 by the corrected checks and the average of all six runs is above high's 14.0 (corrected). Also counted: thoughts cut off at
   the limit, the share of steps with reasoning, and quiet stretches.
