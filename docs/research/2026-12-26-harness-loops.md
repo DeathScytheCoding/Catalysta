@@ -117,8 +117,9 @@ them twice, in steps 2 to 4, and got 17; the other three small-prompt runs got 1
 The trial, fixed beforehand (`prompt-size/small-review.json`, a reminder every 40 steps): a4b three times and a3b twice. It helps if a4b averages 15 or more (12.3 over the four small-prompt runs without it) and the
 output-line rule holds in at least two of three runs, while a3b stays at 15 or more on average. At most 6.5 hours.
 
-**Result: it failed.** The first two a4b runs (build `68a4b89`) got 2 and 5 of 20, so the average was out of reach, and both missed REQ-05 to 11. One of the three reminders worked as meant: the model opened two notes files again and fixed two
-differences it found. After the other two it went on as before, and once the last rewrite was unfinished when the time ran out. The reminder stays off.
+**Result: it failed its rule, but it settles little.** Three a4b runs (build `68a4b89`) got 2, 5 and 18 of 20, an average of 8.3; REQ-05 to 11 passed in one of three. a3b was not run to the end, because the user needed the PC.
+In the run with 18 the model opened the notes files again after both reminders and tested the rules one by one. In the run with 5 it did so after the first of two, in the run with 2 not at all, and that run was in trouble before its first
+reminder at step 40. The reminder stays off. One setup gives anything from 2 to 18, so two or three runs per app cannot show an effect of a few points in either direction.
 
 **Thoughts cut off at the limit.** In the run with 2 of 20, all ten longest thoughts and 18 of 52 in all ended at the limit of 4,096 tokens, in the middle of a sentence: up to 74,000 of about 113,000 written tokens. The program first ran in minute
 73 of 75. The other run had 6, and eight older runs 3 to 13. A cut-off thought costs the most and decides the least.
