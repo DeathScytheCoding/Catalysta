@@ -129,3 +129,18 @@ Nine runs on build `cffeafe`, 128k, 75 minutes, 2026-12-26 18:14 to 2026-12-27 0
 - Repeated reasoning (K-068) appeared in gridcalc r1. No repeat note and no leftover process in any run.
 
 By the plan's first point to stop at, the result went to the user with a recommendation.
+
+**Why the points were lost.** Small faults, not missing parts: with them fixed in scratch copies, all five app results below 17 reach 20 of 20. Nearly every fault breaks a rule that the prompt or a notes file
+states. Event lines without their last tab cost 7 requirements in each pipesim run; the exception for a reporter who is also the assignee is missing in both ticketdesk runs.
+
+**Correction (2026-12-28).** Three pipesim checks and one of t10b's went beyond their texts or settled a wording that can be read in two ways. They were loosened after the runs had been seen, so the old
+scores stay and the new ones stand beside them. The verdict of the harness check does not change.
+
+| a4b-pipesim | Recorded | Corrected |
+| --- | ---: | ---: |
+| Harness check r0, r1 | 10, 11 | 13, 12 |
+| Size test: Small, Medium, Large | 17, 16, 17 | 20, 18, 19 |
+| Proof run | 11 | 13 |
+
+t10b's r1 failed only on such a check (what "at this depth or above" means); it still has to be scored again. The suites of the fresh subjects were read once more for the same kind of fault, and five
+checks were loosened before any run was made on them.
