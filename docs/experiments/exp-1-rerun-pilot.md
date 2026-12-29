@@ -184,8 +184,9 @@ much, so one task alone would compact about once. The first run therefore puts s
 **With the harness tools** (D-104 to D-107), in both arms alike: the todo list and `attempt_final`, and one goal for every run: "Every requirement in the request holds, and every rule in the documents
 it names." A run ends when `attempt_final` is accepted; an unmet goal sends the agent back at most five times. The time limits are 10 to 15 minutes longer than first planned, because each goal check takes time.
 
-**First, a short step without agent runs:** the goal check judges the final state of recorded runs whose scores are known, so that its errors are known before it steers the runs. It is written in
-the tools' thread; its time on the PC is added here when it is known.
+**First, a short step without agent runs:** the goal check judges the final state of recorded runs whose scores are known, so that its errors are known before it steers the runs. 24 checks
+(eight app runs, three tries each) with `catalysta-exp goal-check`, about 1 to 2 hours at the 22 written tokens per second that this PC reached in the app runs. When the check counts as unfit is fixed in
+the tools' research note. An unfit check is left out of the folding check, in both arms.
 
 **What counts as a win** (the user's words: it meets the targets, equals compaction without folding, and does fewer full compactions):
 
@@ -194,10 +195,11 @@ the tools' thread; its time on the PC is added here when it is known.
 | Meets the targets | C solves at least 4 of 5 | C averages at least 17 of 20 |
 | Equal results | C solves as many as A or more | C's average is at most 1 point below A's |
 | Fewer full compactions | C has at most two thirds of A's, all runs added up | the same |
-| No hidden price | C uses at most 150% of A's tokens; at least 80% of folds valid on the first reply; no ledger item lost | the same |
+| No hidden price | C uses at most 150% of A's tokens, without the goal reviewer's in both; at least 80% of folds valid on the first reply; no ledger item lost | the same |
 
 - **How full compactions are counted:** `m5_compactions` of each run, which goes up by one each time the older part of the conversation is replaced by one summary. Folds of single branches are not counted there; they are
   reported beside it, because each costs a model call too. Runs differ in length, so compactions per 100 steps are shown as well.
+- **The todo list** is kept outside the conversation and sent at the end of every request, in both arms. The prompt time per step is looked at early in run 1, in case this server loses its prompt cache over it (K-070).
 - **The check says nothing about folding if A compacts fewer than 4 times in a run's work added up:** the window was then not under pressure.
 - **Run 1, other outcomes.** C solves 2 or more fewer than A, or has as many compactions as A or more: no gain, and I recommend stopping. Anything between that and a win: open, and the apps decide.
 - **Run 2 is repeated once** when it is neither a win nor clear against folding: C's average 1 to 4 points below A's, or C between two thirds and all of A's compactions, or only the target of 17 is missed
