@@ -153,3 +153,16 @@ checks were loosened before any run was made on them.
   written tokens are what the apps run out of. The harness check's six app runs are made again on the same build (`515f30c`) with the same seeds and prompts; only the effort differs.
   Rule, fixed before the runs: low goes in if at least 2 of 3 apps average 17 by the corrected checks and the average of all six runs is above high's 14.0 (corrected). Also counted: thoughts cut off at
   the limit, the share of steps with reasoning, and quiet stretches.
+
+**Result of the low effort test** (six runs, build `515f30c`, 2026-12-28 22:56 to 2026-12-29 02:49 PC time; `Catalysta-pilot\out-low-effort`). **The rule is not met:** no app averages 17.
+
+| Corrected checks | High r0, r1 | Low r0, r1 | Low's average |
+| --- | ---: | ---: | ---: |
+| a4b-pipesim | 13, 12 | 14, 11 | 12.5 |
+| a5b-ticketdesk | 12, 14 | 16, 16 | 16.0 |
+| a3b-gridcalc | 17, 16 | 19, 13 | 16.0 |
+| Average of six | 14.0 | 14.8 | |
+
+- Low took 39 minutes and 41,300 written tokens per run on average, high 75 minutes and 96,600. All six low runs ended by themselves, none of the high ones did. The difference in the score is within the noise.
+- Every low run stopped with 1 to 9 requirements missing and time left. No repeated reasoning, no repeat note, no leftover process.
+- No further fixes are proposed for the apps. The user has the choice between testing folding on the tasks, smaller apps, and stopping.
