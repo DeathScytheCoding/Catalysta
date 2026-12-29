@@ -135,6 +135,20 @@ impl ToolResult {
     }
 }
 
+impl ToolResult {
+    /// A recorded result read back from what [`Self::to_model_text`] gave.
+    pub fn from_model_text(text: &str) -> Self {
+        let failed = text
+            .strip_prefix("error (")
+            .and_then(|rest| rest.split_once("): "))
+            .and_then(|(kind, message)| {
+                let kind = serde_json::from_value(Value::String(kind.to_string())).ok()?;
+                Some(Self::error(kind, message))
+            });
+        failed.unwrap_or_else(|| Self::ok(text))
+    }
+}
+
 impl From<ConfineError> for ToolResult {
     fn from(e: ConfineError) -> Self {
         let kind = match e {
@@ -323,6 +337,17 @@ mod tests {
     use super::*;
     use crate::workspace::test_support::TempDir;
     use serde_json::json;
+
+    #[test]
+    fn a_recorded_result_is_read_back() {
+        for result in [
+            ToolResult::ok("fine"),
+            ToolResult::ok("error (mine): not a kind"),
+            ToolResult::error(ErrorKind::NonZeroExit, "exit code 1): x"),
+        ] {
+            assert_eq!(ToolResult::from_model_text(&result.to_model_text()), result);
+        }
+    }
 
     struct Echo;
 

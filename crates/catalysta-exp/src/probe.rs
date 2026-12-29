@@ -37,7 +37,7 @@ use catalysta_core::context::calibration::CalibrationStore;
 use catalysta_core::context::pipeline::{
     calibration_key, preflight, profile_budget, thinking_budget, thinking_plan,
 };
-use catalysta_core::context::{estimate, view, ContextOperation, ItemKind, LedgerItem};
+use catalysta_core::context::{estimate, todo, view, ContextOperation, ItemKind, LedgerItem};
 use catalysta_core::conversation::models::ToolCall;
 use catalysta_core::conversation::Message;
 use catalysta_core::provider::traits::{ChatOptions, Provider};
@@ -284,6 +284,21 @@ fn is_input(kind: ItemKind) -> bool {
     )
 }
 
+/// The todo list that step `step` (0-based) was sent with, or the last step's
+/// for `None`. It is no item, so its text stands in the step's usage report.
+pub fn todo_sent(items: &[LedgerItem], step: Option<usize>) -> Option<String> {
+    let steps = steps(items);
+    let run = match step {
+        Some(step) => steps.get(step),
+        None => steps.last(),
+    }?;
+    items
+        .iter()
+        .filter(|i| i.run_id == *run && i.kind == ItemKind::UsageReport)
+        .filter_map(|i| serde_json::from_str::<serde_json::Value>(&i.content).ok())
+        .find_map(|v| v["todo_list"].as_str().map(str::to_string))
+}
+
 /// The ledger and operations as step `step` (0-based) sent them; `None` for
 /// the conversation as it ended.
 pub fn as_sent(
@@ -444,11 +459,16 @@ pub fn probe_checkpoint(
     }
     for step in candidates {
         let (kept, ops) = as_sent(items, operations, step);
+        let todo = todo_sent(items, step);
+        let new_tokens = todo.as_deref().map_or(0, estimate::item_tokens) + new_tokens;
         if preflight(&kept, &ops, new_tokens, &calibration, margin, &budget).is_err() {
             continue;
         }
         let view = view::compute(&kept, &ops);
         let mut messages = view::to_messages(&view::sent_items(&view));
+        if let Some(block) = &todo {
+            todo::attach(&mut messages, block);
+        }
         let in_context = needles
             .iter()
             .map(|n| messages.iter().any(|m| holds_answer(&m.content, n)))
@@ -842,5 +862,25 @@ mod tests {
         let m = probe_message(&needles);
         assert!(m.contains("1. question N01?\n2. question N02?\n"));
         assert!(m.contains("Do not call any tools"));
+    }
+
+    #[test]
+    fn a_steps_todo_list_is_read_from_its_usage_report() {
+        use catalysta_core::context::{LedgerStore, MemoryLedgerStore, NewItem};
+        let ledger = MemoryLedgerStore::default();
+        let id = ledger.create_conversation("c").unwrap().id;
+        for (run, report) in [
+            ("r1", serde_json::json!({"todo_list": null})),
+            ("r2", serde_json::json!({"todo_list": "- [ ] retries"})),
+            ("r2", serde_json::json!({"purpose": "goal check"})),
+        ] {
+            let kind = ItemKind::UsageReport;
+            let item = NewItem::new(&id, run, 1, kind, report.to_string());
+            ledger.append_item(item).unwrap();
+        }
+        let items = ledger.items(&id).unwrap();
+        assert_eq!(todo_sent(&items, Some(0)), None);
+        assert_eq!(todo_sent(&items, Some(1)).unwrap(), "- [ ] retries");
+        assert_eq!(todo_sent(&items, None).unwrap(), "- [ ] retries");
     }
 }

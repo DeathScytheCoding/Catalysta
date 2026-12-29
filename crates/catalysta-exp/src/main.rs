@@ -15,6 +15,7 @@
 //! catalysta-exp replay-prepare --plan PLAN --out FILE --ledger FILE... [--per-kind N]
 //! catalysta-exp replay-send    --plan PLAN --requests FILE --out FILE
 //! catalysta-exp replay-check   --requests FILE --replies FILE --out FILE
+//! catalysta-exp goal-check --plan PLAN --cases FILE --out FILE [--tries N] [--window N]
 //! catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]
 //! ```
 
@@ -24,6 +25,7 @@ use anyhow::{bail, Context, Result};
 use catalysta_core::context::pipeline::profile_budget;
 use catalysta_core::settings::ProviderProfile;
 use catalysta_core::tools::command::Shell;
+use catalysta_exp::goal_check;
 use catalysta_exp::metrics::{read_metrics, write_outputs};
 use catalysta_exp::plan::{arm, Plan};
 use catalysta_exp::progress::Progress;
@@ -45,6 +47,7 @@ const USAGE: &str = "usage:
   catalysta-exp replay-prepare --plan PLAN --out FILE --ledger FILE... [--per-kind N]
   catalysta-exp replay-send    --plan PLAN --requests FILE --out FILE
   catalysta-exp replay-check   --requests FILE --replies FILE --out FILE
+  catalysta-exp goal-check --plan PLAN --cases FILE --out FILE [--tries N] [--window N]
   catalysta-exp measure   --repo REPO [--commit REV] [--exclude PATH]... [--window N]";
 
 #[derive(Default)]
@@ -68,6 +71,8 @@ struct Args {
     rescore: bool,
     scores: Option<PathBuf>,
     ledgers: Vec<PathBuf>,
+    cases: Option<PathBuf>,
+    tries: Option<u32>,
     per_kind: Option<usize>,
     requests: Option<PathBuf>,
     replies: Option<PathBuf>,
@@ -97,6 +102,8 @@ fn parse(mut rest: impl Iterator<Item = String>) -> Result<Args> {
             "--rescore" => args.rescore = true,
             "--scores" => args.scores = Some(value()?.into()),
             "--ledger" => args.ledgers.push(value()?.into()),
+            "--cases" => args.cases = Some(value()?.into()),
+            "--tries" => args.tries = Some(value()?.parse()?),
             "--per-kind" => args.per_kind = Some(value()?.parse()?),
             "--requests" => args.requests = Some(value()?.into()),
             "--replies" => args.replies = Some(value()?.into()),
@@ -417,6 +424,19 @@ fn main() -> Result<()> {
             replay::write_lines(&args.out.context("--out is required")?, &verdicts)?;
             let valid = verdicts.iter().filter(|v| v.valid).count();
             println!("{valid} of {} valid on the first reply", verdicts.len());
+        }
+        "goal-check" => {
+            // What the goal check says about finished runs (K-069). Reads
+            // ledgers and folders; asks the model server.
+            let plan = Plan::load(&args.plan.context("--plan is required")?)?;
+            let goal = plan.goal.clone().context("the plan has no goal")?;
+            let mut arm = plan.arm("A")?;
+            arm.window = args.window.unwrap_or(arm.window);
+            let profile = profile_for(&plan.endpoint, &arm, &plan.endpoint.base_url);
+            let cases = goal_check::load(&args.cases.context("--cases is required")?)?;
+            let out = args.out.context("--out is required")?;
+            let added = goal_check::run(&profile, &cases, &goal, args.tries.unwrap_or(3), &out)?;
+            eprintln!("wrote {added} answer(s)");
         }
         "measure" => {
             let repo = args.repo.context("--repo is required")?;

@@ -634,7 +634,7 @@ pub fn run_loop(
                     Err(problem) => problem,
                 }
             } else if finish_tool {
-                finish::todo_write(call)
+                finish::todo_write(deps.turn.ledger, config.conversation_id, call)
             } else {
                 match deps.registry.get(&call.function_name) {
                     Some(spec) => match deps.policy.decide(spec, call) {
@@ -732,7 +732,6 @@ pub fn run_loop(
         }
         report.finish.todo_updates = finishing.report.todo_updates;
         if let Some(message) = submitted {
-            // A list written in the same turn counts: its call is in the ledger.
             report.final_text = message.clone();
             match judge(
                 &mut finishing,

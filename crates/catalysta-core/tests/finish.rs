@@ -348,7 +348,7 @@ fn an_unfinished_list_sends_the_model_back_a_limited_number_of_times() {
     assert_eq!(run.report.finish.todo_open, 1);
     let notes = run.notes();
     assert_eq!(notes.len(), MOST_TODO_REFUSALS as usize);
-    assert!(notes[0].contains("- [ ] the retry rule") && !notes[0].contains("parser"));
+    assert!(notes[0].contains("- the retry rule") && !notes[0].contains("parser"));
 }
 
 #[test]
@@ -419,7 +419,35 @@ fn a_separate_check_sees_the_work_and_sends_back_what_is_missing() {
     let second = &run.reviews[1].0[1].content;
     assert!(second.contains("a.py prints a space") && second.contains("print('x\\tn')"));
     assert!(run.report.finish.review_prompt_tokens > 0);
+    assert!(run.report.finish.review_time > Duration::ZERO);
     assert!(run.report.prompt_tokens > run.report.finish.review_prompt_tokens);
+}
+
+#[test]
+fn a_met_goal_is_submitted_without_a_second_check() {
+    let run = Case::new(goal("All rules hold.")).run(
+        vec![write("a.py", "x"), say("Done."), submit("For the user.")],
+        &[MET],
+    );
+    assert!(run.report.finish.submitted);
+    assert_eq!(run.report.final_text, "For the user.");
+    assert_eq!((run.reviews.len(), run.report.steps), (1, 3));
+    assert!(run.notes()[0].contains("The goal is met"));
+
+    // Work after the check asks for a new one.
+    let missing = finding("Every line ends with a tab and the name", "not any more");
+    let run = Case::new(goal("All rules hold.")).run(
+        vec![
+            say("Done."),
+            write("a.py", "x"),
+            submit("Done."),
+            write("a.py", "y"),
+            submit("Done again."),
+        ],
+        &[MET, &missing, MET],
+    );
+    assert_eq!(run.reviews.len(), 3);
+    assert_eq!(run.report.finish.goal, Some(GoalStatus::Met));
 }
 
 #[test]
@@ -474,9 +502,9 @@ fn without_the_tools_nothing_is_offered_or_questioned() {
     assert_eq!(offered(&with), offered(&run) + 2);
 }
 
-/// The list is in every request, whichever way old steps leave the context.
+/// The saved list ends every request, whatever was cut from the context.
 #[test]
-fn the_list_stays_in_sight_when_the_context_is_cut() {
+fn every_request_ends_with_the_saved_list() {
     let compact = ContextPolicy {
         compaction: Some(CompactionSettings::default()),
         ..ContextPolicy::none()
@@ -525,20 +553,101 @@ fn the_list_stays_in_sight_when_the_context_is_cut() {
             "{:?}",
             run.report
         );
-        let shown_again = run
-            .notes()
-            .iter()
-            .filter(|n| n.contains("- [ ] the retry rule"))
-            .count();
-        assert!(shown_again >= 1, "{policy:?}: the list was never cut");
-        for (messages, _) in run.steps.iter().skip(1).filter(|(_, tools)| *tools > 0) {
-            let shown = messages.iter().any(|m| {
-                m.content.contains("the retry rule")
-                    || m.tool_calls
-                        .iter()
-                        .any(|c| c.arguments.to_string().contains("the retry rule"))
-            });
-            assert!(shown, "{policy:?}: the list is gone");
+        assert!(run.notes().is_empty(), "the list is no item");
+        let agent: Vec<_> = run.steps.iter().filter(|(_, tools)| *tools > 0).collect();
+        assert!(!agent[0].0.iter().any(|m| m.content.contains("todo list")));
+        let mut call_was_cut = false;
+        for (messages, _) in &agent[1..] {
+            let last = &messages.last().unwrap().content;
+            assert!(
+                last.ends_with(
+                    "{\"text\":\"the parser part\",\"status\":\"completed\"},\n\
+                     {\"text\":\"the retry rule\",\"status\":\"pending\"}\n]}"
+                ),
+                "{policy:?}: {last}"
+            );
+            let copies = messages
+                .iter()
+                .filter(|m| m.content.contains("[Your todo list"))
+                .count();
+            assert_eq!(copies, 1, "copies do not pile up");
+            call_was_cut |= !messages
+                .iter()
+                .flat_map(|m| &m.tool_calls)
+                .any(|c| c.function_name == TODO_WRITE);
         }
+        assert!(call_was_cut, "{policy:?}: the call never left the context");
     }
+}
+
+/// A recorded run is judged on the same material as the live one (K-069).
+#[test]
+fn a_recorded_run_is_checked_on_the_same_material() {
+    use catalysta_core::agent::finish::recheck;
+    let text = "Every rule of the request holds.";
+    let run = Case::new(goal(text)).run(
+        vec![
+            calls(&[("read_file", json!({"path": "notes/format.md"}))]),
+            write("a.py", "print(1)"),
+            command("echo ran"),
+            submit("Finished."),
+        ],
+        &[MET],
+    );
+    let live = &run.reviews[0].0;
+
+    let dir = std::env::temp_dir().join(format!("catalysta-recheck-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("notes")).unwrap();
+    std::fs::write(dir.join("a.py"), "print(1)").unwrap();
+    let rule = "Every line ends with a tab and the name.\n";
+    std::fs::write(dir.join("notes/format.md"), rule).unwrap();
+    let provider = Scripted {
+        steps: Mutex::default(),
+        reviews: Mutex::new(vec![MET.to_string()]),
+        requests: Mutex::default(),
+    };
+    let ledger = MemoryLedgerStore::default();
+    let conversation = ledger.create_conversation("again").unwrap().id;
+    let queue = RequestQueue::default();
+    let mut profile = ProviderProfile::with_id("p");
+    profile.model.context_window = Some(32_768);
+    profile.model.max_output_tokens = Some(256);
+    profile.model.thinking_enabled = false;
+    let registry = builtin_registry(Shell::platform_default());
+    let workspace = Workspace::new(&dir).unwrap();
+    let deps = AgentDeps {
+        turn: TurnDeps {
+            ledger: &ledger,
+            calibration: &ledger,
+            queue: &queue,
+            provider: &provider,
+            profile: &profile,
+        },
+        blobs: &ledger,
+        executions: &ledger,
+        registry: &registry,
+        policy: &AllowAll,
+        workspace: &workspace,
+    };
+    let cancel = CancellationHandle::new();
+    let review = recheck(
+        &deps,
+        &conversation,
+        &run.items,
+        &goal(text).unwrap(),
+        &cancel,
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(review.findings, Some(Vec::new()));
+    let again = &provider.requests.lock().unwrap()[0].0;
+    // Only the request differs: the recorded one has the goal in front.
+    let after = |m: &[Message]| {
+        m[1].content
+            .split_once("# Documents")
+            .unwrap()
+            .1
+            .to_string()
+    };
+    assert_eq!(after(again), after(live));
 }

@@ -9,14 +9,17 @@
 //! 1. An unfinished todo list sends the model back, at most
 //!    [`MOST_TODO_REFUSALS`] times.
 //! 2. A goal is checked ([`super::goal`]). What is missing goes to the model
-//!    as a note and the run goes on, at most [`MOST_GOAL_REFUSALS`] times.
+//!    as a note and the run goes on, at most [`MOST_GOAL_REFUSALS`] times. When
+//!    it is met after a bare reply, the model is asked to submit; the check is
+//!    not repeated unless something changed or ran since.
 //! 3. Without either, a bare reply after changed files is questioned once:
 //!    it often announces work instead of ending it.
 //!
 //! The limits end the refusals, never the run's own limits: a run that cannot
 //! meet its goal ends as finished with the goal `unmet`, and its report says so.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -26,6 +29,7 @@ use super::AgentDeps;
 use crate::context::compaction::cap_text;
 use crate::context::pipeline::TurnError;
 use crate::context::todo::{self, TODO_WRITE};
+use crate::context::{ItemKind, LedgerItem, LedgerStore};
 use crate::conversation::models::ToolCall;
 use crate::request_queue::CancellationHandle;
 use crate::tools::{ErrorKind, ToolContext, ToolResult};
@@ -72,7 +76,7 @@ pub struct FinishReport {
     /// Entries open in the todo list when the model last wanted to finish.
     pub todo_open: u32,
     /// Times the model wanted to finish and was sent back: by the todo list,
-    /// by the goal, and by the question after a bare reply.
+    /// by the goal, and by the request to submit after a bare reply.
     pub todo_refusals: u32,
     pub goal_refusals: u32,
     pub reply_questions: u32,
@@ -81,6 +85,9 @@ pub struct FinishReport {
     pub goal_reviews: u32,
     pub review_prompt_tokens: u64,
     pub review_completion_tokens: u64,
+    /// The time the goal took: its commands and the separate checks.
+    #[serde(with = "super::duration_secs")]
+    pub review_time: Duration,
     /// `None` when the run has no goal.
     pub goal: Option<GoalStatus>,
     /// What the last check found missing.
@@ -99,7 +106,8 @@ pub fn tool_definitions() -> Vec<Value> {
         define(
             TODO_WRITE,
             "Write your todo list for work with three or more parts. Each call replaces the \
-             whole list, so always send every entry. Keep one entry in_progress, and mark an \
+             whole list, so always send every entry; the saved list is shown to you with \
+             every request. Keep one entry in_progress, and mark an \
              entry completed only after a check of it has passed. Add what you discover, and \
              leave out what is no longer needed. Not for a question or a single small change.",
             todo::parameters(),
@@ -134,11 +142,15 @@ pub fn is_finish_tool(name: &str) -> bool {
     matches!(name, TODO_WRITE | ATTEMPT_FINAL)
 }
 
-/// Run `todo_write`. The list itself is the call in the ledger.
-pub fn todo_write(call: &ToolCall) -> ToolResult {
-    match todo::parse(&call.arguments) {
-        Ok(entries) => ToolResult::ok(todo::summary(&entries)),
-        Err(problem) => ToolResult::error(ErrorKind::InvalidArguments, problem),
+/// Run `todo_write`: save the list in place of the earlier one.
+pub fn todo_write(ledger: &dyn LedgerStore, conversation_id: &str, call: &ToolCall) -> ToolResult {
+    let entries = match todo::parse(&call.arguments) {
+        Ok(entries) => entries,
+        Err(problem) => return ToolResult::error(ErrorKind::InvalidArguments, problem),
+    };
+    match ledger.save_todo_list(conversation_id, &entries) {
+        Ok(()) => ToolResult::ok(todo::summary(&entries)),
+        Err(e) => ToolResult::error(ErrorKind::Io, format!("the list was not saved: {e}")),
     }
 }
 
@@ -210,6 +222,7 @@ impl<'a> Finish<'a> {
                 goal_reviews: 0,
                 review_prompt_tokens: 0,
                 review_completion_tokens: 0,
+                review_time: Duration::ZERO,
                 goal: goal.map(|_| GoalStatus::NotChecked),
                 findings: Vec::new(),
             },
@@ -284,9 +297,25 @@ impl<'a> Finish<'a> {
             }
         }
         if let Some(goal) = self.options.goal.as_ref().filter(|g| !g.is_empty()) {
-            let judged = self.check_goal(deps, conversation_id, goal, message, timeout, cancel)?;
+            let started = Instant::now();
+            let judged = self.check_goal(deps, conversation_id, goal, message, timeout, cancel);
+            self.report.review_time += started.elapsed();
+            let judged = judged?;
             if judged != Judgement::Accept {
                 return Ok(judged);
+            }
+            // The goal holds: `attempt_final` ends the work. A model that
+            // stops once more without it is done all the same.
+            if bare
+                && self.options.tools
+                && self.report.goal == Some(GoalStatus::Met)
+                && self.report.reply_questions == 0
+            {
+                self.report.reply_questions += 1;
+                return Ok(Judgement::GoOn(format!(
+                    "{SENDER} The goal is met. Call {ATTEMPT_FINAL} now with your message for \
+                     the user."
+                )));
             }
         } else if self.options.tools
             && bare
@@ -310,14 +339,12 @@ impl<'a> Finish<'a> {
         deps: &AgentDeps<'_>,
         conversation_id: &str,
     ) -> Result<Option<String>, TurnError> {
-        let items = deps
+        let saved = deps
             .turn
             .ledger
-            .items(conversation_id)
+            .todo_list(conversation_id)
             .map_err(|e| TurnError::Storage(e.to_string()))?;
-        let open: Vec<todo::Entry> = todo::current(&items)
-            .map(|list| list.open().cloned().collect())
-            .unwrap_or_default();
+        let open = todo::open(&saved);
         self.report.todo_open = open.len() as u32;
         if open.is_empty() || self.report.todo_refusals >= MOST_TODO_REFUSALS {
             return Ok(None);
@@ -340,6 +367,10 @@ impl<'a> Finish<'a> {
         timeout: Duration,
         cancel: &CancellationHandle,
     ) -> Result<Judgement, TurnError> {
+        // A goal that was met stays met until something changes or runs.
+        if !self.worked && self.report.goal == Some(GoalStatus::Met) {
+            return Ok(Judgement::Accept);
+        }
         if !self.worked {
             self.idle += 1;
             if self.idle >= MOST_IDLE {
@@ -366,8 +397,7 @@ impl<'a> Finish<'a> {
             return Ok(self.unmet("The goal is not met yet:".to_string()));
         }
         if goal.text.trim().is_empty() {
-            self.report.goal = Some(GoalStatus::Met);
-            return Ok(Judgement::Accept);
+            return Ok(self.met());
         }
         let review = goal::review(
             deps,
@@ -383,10 +413,7 @@ impl<'a> Finish<'a> {
                 self.report.goal = Some(GoalStatus::Unverified);
                 Ok(Judgement::Accept)
             }
-            Some(findings) if findings.is_empty() => {
-                self.report.goal = Some(GoalStatus::Met);
-                Ok(Judgement::Accept)
-            }
+            Some(findings) if findings.is_empty() => Ok(self.met()),
             Some(findings) => {
                 self.report.findings = findings;
                 Ok(self.unmet(
@@ -395,6 +422,12 @@ impl<'a> Finish<'a> {
                 ))
             }
         }
+    }
+
+    fn met(&mut self) -> Judgement {
+        self.report.goal = Some(GoalStatus::Met);
+        self.worked = false;
+        Judgement::Accept
     }
 
     /// Send the model back with what is missing, or give up on the goal.
@@ -451,6 +484,59 @@ impl<'a> Finish<'a> {
             message: message.to_string(),
         }
     }
+}
+
+/// What the separate check of a goal says about a finished run, made again from
+/// its ledger and its folder (K-069). `items` give the request, the files
+/// changed, the documents read, the last commands and the last message; `deps`
+/// give the folder and the model, and a ledger that takes the new usage.
+///
+/// # Errors
+/// When the ledger holds no request, is not readable, or the run is cancelled.
+pub fn recheck(
+    deps: &AgentDeps<'_>,
+    conversation_id: &str,
+    items: &[LedgerItem],
+    goal: &Goal,
+    cancel: &CancellationHandle,
+) -> Result<goal::Review, TurnError> {
+    let request = items
+        .iter()
+        .find(|i| i.kind == ItemKind::UserMessage)
+        .map(|i| i.content.clone())
+        .ok_or_else(|| TurnError::Storage("the ledger holds no request".to_string()))?;
+    let options = FinishOptions::default();
+    let mut finish = Finish::new(&options, &request);
+    let results: HashMap<&str, &str> = items
+        .iter()
+        .filter(|i| i.kind == ItemKind::ToolResult)
+        .filter_map(|i| Some((i.refs.first()?.as_str(), i.content.as_str())))
+        .collect();
+    let mut message = String::new();
+    for item in items {
+        match item.kind {
+            ItemKind::AssistantMessage if !item.content.trim().is_empty() => {
+                message.clone_from(&item.content);
+            }
+            ItemKind::ToolCall => {
+                let calls: Vec<ToolCall> = serde_json::from_str(&item.content)
+                    .map_err(|e| TurnError::Storage(format!("a tool call: {e}")))?;
+                for call in &calls {
+                    if call.function_name == ATTEMPT_FINAL {
+                        if let Ok(submitted) = final_message(call) {
+                            message = submitted;
+                        }
+                    }
+                    if let Some(result) = results.get(call.id.as_str()) {
+                        finish.observe(call, &ToolResult::from_model_text(result));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let material = finish.material(deps, goal, &message, Vec::new(), cancel);
+    goal::review(deps, conversation_id, &material, cancel)
 }
 
 /// How much of a failed command's output the model is shown, in tokens.

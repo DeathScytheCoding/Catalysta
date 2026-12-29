@@ -172,6 +172,8 @@ An item may move from Proposed to Ready only when:
 | B-060 | Todo list | feat | P0 | 3 | TL-8; D-104 |
 | B-061 | Submitting finished work | feat | P0 | 3 | TL-7; D-105 |
 | B-062 | Goal check | feat | P0 | 5 | TL-9; RX-4; D-106 |
+| B-063 | Reviewer model setting | feat | P2 | 3 | TL-9; D-110 |
+| B-064 | Todo list in the app | feat | P1 | 3 | TL-8; D-110 |
 
 ## Items
 
@@ -1543,7 +1545,7 @@ An item may move from Proposed to Ready only when:
 - **From idea:** the user, 2026-12-29
 - **Depends on:** none
 - **Description:** The agent plans long work in a list that it cannot lose.
-- **Acceptance criteria:** One call writes the list; a refused call leaves the earlier one; every request holds an open list in every kind of context handling; its size counts before the guard decides.
+- **Acceptance criteria:** One call saves the list; a refused call leaves the earlier one; every request ends with the saved list in every kind of context handling; the list outlasts a restart; its size counts before the guard decides.
 - **Notes:** 2026-12-29: built at the user's direct request, after [research](../research/2026-12-29-todo-goal-finish.md).
 
 ### B-061 Submitting finished work
@@ -1569,3 +1571,27 @@ An item may move from Proposed to Ready only when:
 - **Description:** Work with a goal goes on until the goal is met, or ends with the goal reported as unmet.
 - **Acceptance criteria:** The harness runs the goal's commands; a separate request without tools judges the words; what is missing goes back to the agent; the refusals are limited; an unusable answer is reported as unverified; a command that names the hidden suite is refused. Waits for a try on recorded runs with the real model (K-069).
 - **Notes:** 2026-12-29: built at the user's direct request, after [research](../research/2026-12-29-todo-goal-finish.md).
+
+### B-063 Reviewer model setting
+
+- **Type:** feat
+- **Priority:** P2
+- **Estimate:** 3
+- **Requirements:** TL-9; D-110
+- **From idea:** the user, 2026-12-29
+- **Depends on:** B-062
+- **Description:** The user chooses which model checks a goal: the same one, or one of another provider profile.
+- **Acceptance criteria:** The same model stays the default, so one model server is enough; another profile can be chosen; its budget and guard apply to the check; a failing reviewer leaves the goal unverified.
+- **Notes:** 2026-12-29: written down, not started.
+
+### B-064 Todo list in the app
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** TL-8; D-110
+- **From idea:** the user, 2026-12-29
+- **Depends on:** PB-016
+- **Description:** The app shows the saved todo list of a chat while the agent works, and the user can change it.
+- **Acceptance criteria:** The list shows after a restart; it follows each change by the agent; what the user changes is in the next request.
+- **Notes:** 2026-12-29: written down, not started.

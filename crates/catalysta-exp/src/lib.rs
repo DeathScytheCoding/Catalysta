@@ -19,6 +19,7 @@
 
 pub mod analyze;
 pub mod copy;
+pub mod goal_check;
 pub mod hidden;
 pub mod measure;
 pub mod metrics;

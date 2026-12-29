@@ -30,19 +30,44 @@ Our own runs show why the submit tool alone is too narrow: the agent often stops
 | --- | --- | --- |
 | Planning took a 30B model from 13.6% to 25.2% on SWE-bench. Larger models got cheaper, not better | [Harness Design](https://arxiv.org/pdf/2609.20804), four models | Worth having for our 35B model |
 | One call replaces the whole list; three states; one entry in progress | [Codex](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/plan_spec.rs), [Roo Code](https://roocodeinc.github.io/Roo-Code/features/task-todo-list/) | The same |
+| Claude Code's tools take structured entries, and an app can draw the list from them. Its [documentation](https://code.claude.com/docs/en/agent-sdk/todo-tracking) does not say when the model is shown the list again. Since 2.1.268 its newer models no longer get the tools by default: they plan without a list | Claude Code | Structured JSON. Smaller models still gain from a list (first row) |
 | Pushy wording ("when in doubt, use it") made a Qwen model argue with itself | [OpenCode issue](https://github.com/anomalyco/opencode/issues/48111), one report | A short description that says when not to use it |
 | Rewriting a list all the time took about 30% of Manus's tokens | [Manus, part 2](https://www.philschmid.de/context-engineering-part-2) | At most 30 short entries, and no request to update at every step |
-| Roo Code shows the list with every request, and can refuse to finish with open entries (off by default) | Roo Code's documentation | Shown again only when it left the context or after 25 steps. Open entries refuse twice at most |
+| Roo Code, and Zoo Code which continues it, keep the list on the task and add it as a table at the end of the newest message with every request. They can refuse to finish with open entries (off by default) | [their code](https://github.com/RooCodeInc/Roo-Code/blob/main/src/core/environment/getEnvironmentDetails.ts) | Shown with every request, as Roo Code does. Open entries refuse twice at most |
 
 ## What was built
 
-- **`todo_write(todos)`.** The list is the last valid call in the ledger. When folding, compaction, truncation or the sliding window takes it out of sight, the pipeline sends it again with that very request, and counts it before the guard decides. The same in every arm.
+- **`todo_write(todos)`.** The app saves the list in its database, apart from the conversation, so folding, compaction and the rest cannot touch it, and it outlasts a restart. Code puts the saved list, as JSON in the form
+  the tool takes, at the end of every request and counts it before the guard decides. It joins the last message: a user message with every request would make some chat templates drop the agent's earlier reasoning (K-063). The same in every arm. _(First version, the same day: sent again only when missing. Changed after the user's review, D-110.)_
 - **`attempt_final(message)`.** It ends the run. Beside other calls nothing runs, because the model has not seen their results; only a last `todo_write` may go with it.
 - **The goal.** Words, commands, or both. Only the user sets it. It stands in front of the request, in a message that is never compacted.
-- **The order when the agent wants to finish,** by `attempt_final` or a plain reply: open todo entries (2 refusals at most), the goal's commands, then the separate check. An unmet goal sends the agent back at most 5 times, and only once more if it did nothing in between. The run then ends with the goal recorded as `unmet`.
-- **The separate check** sees the goal, the request, the documents they name, the changes, the commands run since the last change with their output, and its earlier findings. A finding counts only if it quotes the goal, the request or a document. After two unusable answers the goal is recorded as `unverified`.
+- **The order when the agent wants to finish,** by `attempt_final` or a plain reply: open todo entries (2 refusals at most), the goal's commands, then the separate check. An unmet goal sends the agent back at most 5 times, and only once more if it did nothing in between. The run then ends with the goal recorded as `unmet`. When a goal is met after a plain reply, the agent is asked for `attempt_final`, without a second check.
+- **The separate check** sees the goal, the request, the documents they name, the changes, the commands run since the last change with their output, and its earlier findings. It has a system prompt of its own (`prompts/goal-review.md`). A finding counts only if it quotes the goal, the request or a document. After two unusable answers the goal is recorded as `unverified`.
 
 **Left out:** `ask_user` (nobody answers in a headless run, and the app has no agent yet), a tool for the model to set goals, branches that the model declares (PB-073, waits for the gate), web search (its own idea).
+
+## Where the list stands in the prompt
+
+A server reuses the part of a prompt that is the same as last time, from the start up to the first change. So the place decides the cost:
+
+- **Just below the system prompt:** each change of the list makes the server read the whole history again. At 50,000 tokens that is about 40 seconds on the user's PC (1,200 tokens a second, as measured there).
+- **At the end (chosen):** only the end is read again.
+
+A model like Qwen's cannot step back to any point, only to states that the server kept. The [source of llama.cpp's server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/server-context.cpp) keeps one 516 tokens before the end of each prompt with its default batch size. A list below that size
+costs about 500 tokens a step, under a second; a longer one can cost thousands. So completed entries are only counted once the list passes 400 tokens. Whether PolyStrata works like llama.cpp is not checked (K-070).
+
+## Trying the check on recorded runs
+
+`catalysta-exp goal-check --plan PLAN --cases FILE --out FILE [--tries 3] [--window 65536]` asks the check about finished runs. `FILE` is a list of `{"id", "ledger", "folder"}`; the goal is the plan's. It sees what the live check would see, runs no command, reads a copy of the ledger,
+and refuses a folder with a hidden suite. Each answer is a line of JSON: the verdict, the findings, tokens and seconds.
+
+**The rule, fixed before the first answer.** Eight app runs with known scores, three tries each; a case counts by most of its tries, and `unverified` counts as accepted, because the run would end. The check is unfit for the folding test if it
+
+1. accepts two or more of the five runs with 12 to 14 of 20, or
+2. refuses the run with 20 of 20, or
+3. names a real miss in fewer than half of its refusals of those five runs.
+
+The two runs with 19 of 20 are reported and decide nothing: one missed rule is hard to see by reading.
 
 ## What is not known
 

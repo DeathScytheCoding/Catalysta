@@ -170,6 +170,15 @@ BEGIN SELECT RAISE(ABORT, 'tool executions are append-only'); END;
         // Migration 9 (Sprint 7, PB-021): the branch a branch or fold
         // operation is about (`CX-3`).
         M::up("ALTER TABLE context_operations ADD COLUMN branch_id TEXT;"),
+        // 10: the agent's todo list, apart from the conversation's items, so
+        // that nothing done to the context can touch it (D-104).
+        M::up(
+            "CREATE TABLE todo_lists (
+                conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
+                entries         TEXT NOT NULL,
+                updated_at      INTEGER NOT NULL
+            );",
+        ),
     ])
 }
 

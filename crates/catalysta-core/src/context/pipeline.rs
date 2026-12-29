@@ -48,7 +48,7 @@ pub struct StepOptions<'a> {
     /// A hint for the model, recorded after the step's tool results
     /// ([`ItemKind::Note`]).
     pub note: Option<&'a str>,
-    /// Keep the agent's todo list in sight ([`super::todo::due`]).
+    /// Show the saved todo list with the request ([`super::todo::attach`]).
     pub todo_list: bool,
     /// Tool definitions offered to the model (the OpenAI `tools` array). They
     /// count toward the guard's estimate.
@@ -822,32 +822,19 @@ pub fn run_step_in_slot(
                 .map(|note| NewItem::new(conversation_id, &run_id, turn, ItemKind::Note, note)),
         )
         .collect();
+    // What every request carries beside the conversation's items: the tool
+    // definitions and the saved todo list.
+    let todo_block = if options.todo_list {
+        todo::block(&deps.ledger.todo_list(conversation_id).map_err(storage)?)
+    } else {
+        None
+    };
+    let fixed_tokens = estimate::tools_tokens(tools)
+        .saturating_add(todo_block.as_deref().map_or(0, estimate::item_tokens));
     let new_tokens = new_items
         .iter()
         .map(|item| item.token_estimate)
-        .fold(estimate::tools_tokens(tools), u32::saturating_add);
-    // Relief may take the todo list out of the view, and it is then sent
-    // again with this very request, so its size counts from the start.
-    let todo_note = options
-        .todo_list
-        .then(|| todo::current(&items))
-        .flatten()
-        .filter(|list| list.open().next().is_some())
-        .map(|list| {
-            let mut item = NewItem::new(
-                conversation_id,
-                &run_id,
-                turn,
-                ItemKind::Note,
-                todo::note(&list),
-            );
-            item.refs = vec![todo::NOTE_REF.to_string(), list.item_id];
-            item
-        });
-    let new_tokens = todo_note
-        .as_ref()
-        .map_or(0, |item| item.token_estimate)
-        .saturating_add(new_tokens);
+        .fold(fixed_tokens, u32::saturating_add);
     let margin = deps.profile.model.uncalibrated_margin_percent;
     let mut guarded = preflight(
         &items,
@@ -868,7 +855,9 @@ pub fn run_step_in_slot(
         margin,
         cancel: &cancel,
     };
-    let (relieved_items, relieved_ops, relieved, mut compaction_report, mut folds) = relieve(
+    // The request loop below reloads the items, so only the operations
+    // and the guard's result are kept here.
+    let (_, relieved_ops, relieved, mut compaction_report, mut folds) = relieve(
         &relief, items, operations, new_tokens, &budget, guarded, false, on_event,
     )?;
     operations = relieved_ops;
@@ -885,9 +874,8 @@ pub fn run_step_in_slot(
         .ladder
         .map(|l| l.level(pressure::utilization(estimate, budget.input_budget)));
 
-    let todo_note = todo_note.filter(|_| todo::due(&relieved_items, &operations).is_some());
     let mut appended = Vec::with_capacity(new_items.len());
-    for item in new_items.into_iter().chain(todo_note) {
+    for item in new_items {
         appended.push(deps.ledger.append_item(item).map_err(storage)?);
     }
     match input {
@@ -912,7 +900,10 @@ pub fn run_step_in_slot(
         items = deps.ledger.items(conversation_id).map_err(storage)?;
         sent_from = (items.len(), operations.len());
         let view = view::compute(&items, &operations);
-        let messages = view::to_messages(&view::sent_items(&view));
+        let mut messages = view::to_messages(&view::sent_items(&view));
+        if let Some(block) = &todo_block {
+            todo::attach(&mut messages, block);
+        }
         let thinking = thinking_plan(deps.profile);
         let chat_options = ChatOptions {
             max_tokens: Some(budget.reserve),
@@ -966,7 +957,7 @@ pub fn run_step_in_slot(
                 let operations_now = deps.ledger.operations(conversation_id).map_err(storage)?;
                 // The step's input items are already in the ledger; the tool
                 // definitions are not, and they are sent again.
-                let tools_cost = estimate::tools_tokens(tools);
+                let tools_cost = fixed_tokens;
                 let check = preflight(
                     &items,
                     &operations_now,
@@ -1070,6 +1061,7 @@ pub fn run_step_in_slot(
             "pressure_level": sent_level.map(Level::number),
             "sent_items": sent_from.0,
             "sent_operations": sent_from.1,
+            "todo_list": todo_block,
         })
         .to_string(),
         Vec::new(),
@@ -1119,7 +1111,7 @@ pub fn run_step_in_slot(
             let settings = match options.ladder {
                 Some(ladder) => {
                     let raw = view::raw_estimate(&view::sent_items(&current))
-                        .saturating_add(estimate::tools_tokens(tools));
+                        .saturating_add(fixed_tokens);
                     let level = ladder.level(pressure::utilization(
                         calibration.apply(raw, margin),
                         budget.input_budget,
@@ -1155,8 +1147,7 @@ pub fn run_step_in_slot(
         let items = deps.ledger.items(conversation_id).map_err(storage)?;
         let operations = deps.ledger.operations(conversation_id).map_err(storage)?;
         let current = view::compute(&items, &operations);
-        let raw = view::raw_estimate(&view::sent_items(&current))
-            .saturating_add(estimate::tools_tokens(tools));
+        let raw = view::raw_estimate(&view::sent_items(&current)).saturating_add(fixed_tokens);
         let utilization =
             pressure::utilization(calibration.apply(raw, margin), budget.input_budget);
         let level = options.ladder.map_or(0, |l| l.level(utilization).number());

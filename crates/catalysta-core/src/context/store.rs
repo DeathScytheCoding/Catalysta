@@ -4,10 +4,11 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::calibration::{Calibration, CalibrationStore, FitSums};
+use super::todo;
 use super::{
     content_hash, new_id, ContextOperation, Conversation, ItemKind, LedgerItem, NewItem,
     OperationKind, Provenance,
@@ -57,6 +58,11 @@ pub trait LedgerStore: Send + Sync {
         summary: NewItem,
         operation: NewOperation,
     ) -> Result<(LedgerItem, ContextOperation)>;
+    /// The conversation's todo list as last saved; empty when there is none.
+    /// It is state of its own, not an item, so no context operation reaches it.
+    fn todo_list(&self, conversation_id: &str) -> Result<Vec<todo::Entry>>;
+    /// Save the conversation's todo list in place of the earlier one.
+    fn save_todo_list(&self, conversation_id: &str, entries: &[todo::Entry]) -> Result<()>;
 }
 
 /// A context operation before the store records it.
@@ -314,6 +320,35 @@ fn insert_operation(
 }
 
 impl LedgerStore for SqliteLedgerStore {
+    fn todo_list(&self, conversation_id: &str) -> Result<Vec<todo::Entry>> {
+        let saved: Option<String> = self
+            .conn()
+            .query_row(
+                "SELECT entries FROM todo_lists WHERE conversation_id = ?1",
+                [conversation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        saved.map_or_else(
+            || Ok(Vec::new()),
+            |text| serde_json::from_str(&text).context("reading the saved todo list"),
+        )
+    }
+
+    fn save_todo_list(&self, conversation_id: &str, entries: &[todo::Entry]) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO todo_lists (conversation_id, entries, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (conversation_id)
+             DO UPDATE SET entries = excluded.entries, updated_at = excluded.updated_at",
+            rusqlite::params![
+                conversation_id,
+                serde_json::to_string(entries)?,
+                Event::now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
     fn create_conversation(&self, title: &str) -> Result<Conversation> {
         let conversation = Conversation {
             id: new_id("conv"),
@@ -672,6 +707,7 @@ struct MemoryState {
     calibration: std::collections::HashMap<String, Calibration>,
     blobs: std::collections::HashMap<String, String>,
     transitions: Vec<crate::tools::lifecycle::ExecutionTransition>,
+    todo_lists: std::collections::HashMap<String, Vec<todo::Entry>>,
 }
 
 impl MemoryState {
@@ -769,6 +805,26 @@ impl crate::tools::blob::BlobStore for MemoryLedgerStore {
 }
 
 impl LedgerStore for MemoryLedgerStore {
+    fn todo_list(&self, conversation_id: &str) -> Result<Vec<todo::Entry>> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(state
+            .todo_lists
+            .get(conversation_id)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn save_todo_list(&self, conversation_id: &str, entries: &[todo::Entry]) -> Result<()> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.conversations.iter().any(|c| c.id == conversation_id) {
+            anyhow::bail!("no conversation {conversation_id}");
+        }
+        state
+            .todo_lists
+            .insert(conversation_id.to_string(), entries.to_vec());
+        Ok(())
+    }
+
     fn create_conversation(&self, title: &str) -> Result<Conversation> {
         let conversation = Conversation {
             id: new_id("conv"),
@@ -1188,5 +1244,32 @@ mod tests {
         }
         store.save_calibration("p", &calibration).unwrap();
         assert_eq!(store.load_calibration("p").unwrap(), calibration);
+    }
+
+    #[test]
+    fn a_todo_list_outlasts_a_restart_and_each_conversation_has_its_own() {
+        let path = temp_db("todo");
+        let entry = |text: &str, status| todo::Entry {
+            text: text.into(),
+            status,
+        };
+        let first = entry("parser", todo::Status::InProgress);
+        let second = entry("retries", todo::Status::Pending);
+        let (one, two) = {
+            let store = SqliteLedgerStore::open(&path).unwrap();
+            let one = store.create_conversation("one").unwrap().id;
+            let two = store.create_conversation("two").unwrap().id;
+            store.save_todo_list(&one, &[first]).unwrap();
+            store
+                .save_todo_list(&one, std::slice::from_ref(&second))
+                .unwrap();
+            assert!(store.save_todo_list("conv_none", &[]).is_err());
+            (one, two)
+        };
+        let store = SqliteLedgerStore::open(&path).unwrap();
+        assert_eq!(store.todo_list(&one).unwrap(), [second]);
+        assert!(store.todo_list(&two).unwrap().is_empty());
+        drop(store);
+        let _ = std::fs::remove_file(&path);
     }
 }

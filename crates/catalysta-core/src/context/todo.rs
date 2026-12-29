@@ -1,40 +1,42 @@
 //! The agent's todo list (B-060, D-104).
 //!
-//! The model writes the whole list with `todo_write`; the list is the last
-//! valid call in the ledger, so it survives a restart and needs no storage of
-//! its own. Folding, compaction, truncation and the sliding window may take
-//! that call out of the working context. [`due`] then puts the list back as a
-//! note with the next request, in every arm alike, and shows it again when it
-//! has not been in sight for a while. The pipeline counts it in the request's
-//! size before the guard decides.
+//! The list is state of its own: `todo_write` saves it through
+//! [`super::LedgerStore::save_todo_list`], in a table apart from the
+//! conversation's items. Folding, compaction, truncation and the sliding window
+//! work on items, so they cannot touch it, and it outlasts a restart.
+//!
+//! The pipeline reads the saved list for every request and puts it at the very
+//! end of the messages ([`attach`]). That copy is never recorded as an item, so
+//! copies do not pile up. Its size counts before the guard decides.
 
-use std::collections::HashSet;
-
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::view::{self, ItemState};
-use super::{ContextOperation, ItemKind, LedgerItem};
-use crate::conversation::models::ToolCall;
+use super::estimate;
+use crate::conversation::models::Role;
+use crate::conversation::Message;
 
 /// The tool's name.
 pub const TODO_WRITE: &str = "todo_write";
 
-/// The first ref of a note that shows the list; the second is the id of the
-/// item that holds the call.
-pub const NOTE_REF: &str = "todo";
-
-/// An unfinished list is shown again after this many steps without it.
-pub const SHOW_EVERY_STEPS: usize = 25;
-
-/// The most entries a list may have, and the most characters shown of one, so
-/// that a list takes about 1,000 tokens at most.
+/// The most entries a list may have.
 pub const MOST_ENTRIES: usize = 30;
-const MOST_CHARS: usize = 160;
+
+/// An entry is saved up to this many characters: what is shown is always what
+/// is saved, so a list that the model copies loses nothing on the way.
+const MOST_CHARS: usize = 120;
+
+/// About how large the list may be in a request, in tokens. Above it completed
+/// entries are only counted. A llama.cpp server with a hybrid model such as
+/// Qwen's keeps a state 516 tokens before the end of a prompt; a list smaller
+/// than that lets the next request go on from there (K-070).
+const ROOM_TOKENS: u32 = 400;
 
 const STATUSES: [&str; 3] = ["pending", "in_progress", "completed"];
 
 /// How far an entry is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Status {
     Pending,
     InProgress,
@@ -42,26 +44,19 @@ pub enum Status {
 }
 
 /// One entry of the list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub text: String,
     pub status: Status,
 }
 
-/// The list as last written, and the ledger item that holds the call.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TodoList {
-    pub entries: Vec<Entry>,
-    pub item_id: String,
-}
-
-impl TodoList {
-    /// The entries that are not completed.
-    pub fn open(&self) -> impl Iterator<Item = &Entry> {
-        self.entries
-            .iter()
-            .filter(|e| e.status != Status::Completed)
-    }
+/// The entries that are not completed.
+pub fn open(entries: &[Entry]) -> Vec<Entry> {
+    entries
+        .iter()
+        .filter(|e| e.status != Status::Completed)
+        .cloned()
+        .collect()
 }
 
 /// The JSON schema of the tool's arguments.
@@ -106,6 +101,7 @@ pub fn parse(arguments: &Value) -> Result<Vec<Entry>, String> {
         .map(|todo| {
             let text = todo["text"].as_str().unwrap_or_default();
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let text: String = text.chars().take(MOST_CHARS).collect();
             if text.is_empty() {
                 return Err("an entry has no text".to_string());
             }
@@ -119,7 +115,7 @@ pub fn parse(arguments: &Value) -> Result<Vec<Entry>, String> {
         .collect()
 }
 
-/// The result of a valid call: short, since the call itself holds the list.
+/// The result of a valid call: short, since every request shows the list.
 pub fn summary(entries: &[Entry]) -> String {
     let done = entries
         .iter()
@@ -128,210 +124,104 @@ pub fn summary(entries: &[Entry]) -> String {
     format!("List saved: {done} of {} completed.", entries.len())
 }
 
-/// The list as text, one line for each entry.
+/// The entries as text for a note, one line each.
 pub fn render(entries: &[Entry]) -> String {
     entries
         .iter()
-        .map(|e| {
-            let mark = match e.status {
-                Status::Pending => "[ ]",
-                Status::InProgress => "[in progress]",
-                Status::Completed => "[completed]",
-            };
-            let mut text: String = e.text.chars().take(MOST_CHARS).collect();
-            if text.len() < e.text.len() {
-                text.push_str("...");
-            }
-            format!("- {mark} {text}")
-        })
+        .map(|e| format!("- {}", e.text))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-/// The list as it stands: the last call that was not refused.
-pub fn current(items: &[LedgerItem]) -> Option<TodoList> {
-    let refused: HashSet<&str> = items
+/// The list as JSON in the form that `todo_write` takes, one entry a line.
+fn json_of(entries: &[Entry], hidden: usize) -> String {
+    let lines: Vec<String> = entries
         .iter()
-        .filter(|i| i.kind == ItemKind::ToolResult && i.content.starts_with("error ("))
-        .filter_map(|i| i.refs.first().map(String::as_str))
+        .map(|e| serde_json::to_string(e).unwrap_or_default())
         .collect();
-    items
-        .iter()
-        .rev()
-        .filter(|i| i.kind == ItemKind::ToolCall && i.content.contains(TODO_WRITE))
-        .find_map(|item| {
-            let calls: Vec<ToolCall> = serde_json::from_str(&item.content).ok()?;
-            calls
-                .iter()
-                .rev()
-                .filter(|c| c.function_name == TODO_WRITE && !refused.contains(c.id.as_str()))
-                .find_map(|c| parse(&c.arguments).ok())
-                .map(|entries| TodoList {
-                    entries,
-                    item_id: item.id.clone(),
-                })
-        })
-}
-
-/// The text of the note that shows `list`.
-pub fn note(list: &TodoList) -> String {
-    format!(
-        "[Automatic note from Catalysta, not from the user] Your todo list as you last wrote \
-         it:\n{}\nGo on with the work. Update the list with {TODO_WRITE} when an entry is done or \
-         the plan changes.",
-        render(&list.entries)
-    )
-}
-
-/// The note to send with the next request, with the list it shows: when an
-/// unfinished list is no longer in the working context, or was last shown
-/// [`SHOW_EVERY_STEPS`] steps ago.
-pub fn due(items: &[LedgerItem], operations: &[ContextOperation]) -> Option<TodoList> {
-    let list = current(items)?;
-    list.open().next()?;
-    let state = view::compute(items, operations);
-    let sent: HashSet<&str> = view::sent_items(&state)
-        .iter()
-        .map(|s| s.item.id.as_str())
-        .collect();
-    // The call counts only in full: a stub may have lost its entries.
-    let shown = state
-        .iter()
-        .filter(|v| sent.contains(v.item.id.as_str()))
-        .filter(|v| {
-            (v.item.id == list.item_id && v.state == ItemState::Live)
-                || (v.item.kind == ItemKind::Note
-                    && v.item.refs.first().map(String::as_str) == Some(NOTE_REF)
-                    && v.item.refs.get(1) == Some(&list.item_id))
-        })
-        .map(|v| v.item.seq)
-        .max();
-    let Some(shown) = shown else {
-        return Some(list);
+    let hidden = match hidden {
+        0 => String::new(),
+        n => format!(", \"completed_not_shown\": {n}"),
     };
-    let steps: HashSet<&str> = items
-        .iter()
-        .filter(|i| i.seq > shown && i.kind == ItemKind::AssistantMessage)
-        .map(|i| i.run_id.as_str())
-        .collect();
-    (steps.len() >= SHOW_EVERY_STEPS).then_some(list)
+    format!("{{\"todos\": [\n{}\n]{hidden}}}", lines.join(",\n"))
+}
+
+/// What a request says about the saved list; nothing for an empty one.
+pub fn block(entries: &[Entry]) -> Option<String> {
+    if entries.is_empty() {
+        return None;
+    }
+    let mut list = json_of(entries, 0);
+    if estimate::text_tokens(&list) > ROOM_TOKENS {
+        let open = open(entries);
+        list = json_of(&open, entries.len() - open.len());
+    }
+    Some(format!(
+        "[Your todo list, saved by Catalysta and shown with every request. Change it with \
+         {TODO_WRITE}.]\n{list}"
+    ))
+}
+
+/// Put `block` at the end of a request: at the end of its last message when
+/// that is a tool result or the user's, else as a message of its own.
+///
+/// It joins the last message because some chat templates drop the reasoning
+/// before the newest user message; a user message with every request would
+/// then make the agent lose its earlier thoughts again (K-063).
+pub fn attach(messages: &mut Vec<Message>, block: &str) {
+    match messages.last_mut() {
+        Some(last) if matches!(last.role, Role::Tool | Role::User) => {
+            last.content = format!("{}\n\n{block}", last.content.trim_end());
+        }
+        _ => messages.push(Message::user(block)),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::{LedgerStore, MemoryLedgerStore, NewItem, NewOperation, OperationKind};
 
     fn todos(entries: &[(&str, &str)]) -> Value {
         json!({ "todos": entries.iter().map(|(t, s)| json!({"text": t, "status": s})).collect::<Vec<_>>() })
     }
 
-    struct Session {
-        ledger: MemoryLedgerStore,
-        id: String,
-        step: u32,
-    }
-
-    impl Session {
-        fn new() -> Self {
-            let ledger = MemoryLedgerStore::default();
-            let id = ledger.create_conversation("c").unwrap().id;
-            Self {
-                ledger,
-                id,
-                step: 0,
-            }
-        }
-
-        fn add(&self, kind: ItemKind, text: &str, refs: &[&str]) -> LedgerItem {
-            let run = format!("r{}", self.step);
-            let mut item = NewItem::new(&self.id, &run, 1, kind, text);
-            item.refs = refs.iter().map(|r| r.to_string()).collect();
-            self.ledger.append_item(item).unwrap()
-        }
-
-        /// A step that makes `tool` with `arguments`, answered by `result`.
-        fn call(&mut self, tool: &str, arguments: Value, result: &str) -> LedgerItem {
-            self.step += 1;
-            let id = format!("c{}", self.step);
-            self.add(ItemKind::AssistantMessage, "", &[]);
-            let calls = json!([{ "id": id, "function_name": tool, "arguments": arguments }]);
-            let calls: Vec<ToolCall> = serde_json::from_value(calls).unwrap();
-            let text = serde_json::to_string(&calls).unwrap();
-            let item = self.add(ItemKind::ToolCall, &text, &[&id]);
-            self.add(ItemKind::ToolResult, result, &[&id, tool]);
-            item
-        }
-
-        fn due(&self) -> Option<TodoList> {
-            due(
-                &self.ledger.items(&self.id).unwrap(),
-                &self.ledger.operations(&self.id).unwrap(),
-            )
-        }
-    }
-
     #[test]
-    fn a_refused_call_leaves_the_earlier_list() {
-        let mut s = Session::new();
-        s.call(TODO_WRITE, todos(&[("parser", "in_progress")]), "saved");
-        s.call(
-            TODO_WRITE,
-            todos(&[("other", "pending")]),
-            "error (denied): no",
+    fn the_list_joins_the_last_message_of_a_request() {
+        let entries = parse(&todos(&[("parser", "completed"), ("retries", "pending")])).unwrap();
+        assert_eq!(open(&entries).len(), 1);
+        let block = block(&entries).unwrap();
+        let mut messages = vec![Message::user("go"), Message::tool("c1", "output\n")];
+        attach(&mut messages, &block);
+        assert_eq!(messages.len(), 2);
+        assert!(messages[1].content.starts_with("output\n\n[Your todo list"));
+        assert!(messages[1]
+            .content
+            .ends_with("\"retries\",\"status\":\"pending\"}\n]}"));
+        let shown = block.split_once('\n').unwrap().1;
+        let shown: Value = serde_json::from_str(shown).unwrap();
+        assert_eq!(
+            parse(&shown).unwrap(),
+            entries,
+            "the tool takes what is shown"
         );
-        s.call(TODO_WRITE, json!({"todos": "parser"}), "saved");
-        let list = current(&s.ledger.items(&s.id).unwrap()).unwrap();
-        assert_eq!(list.entries.len(), 1);
-        assert_eq!(list.entries[0].text, "parser");
-        assert_eq!(list.entries[0].status, Status::InProgress);
+        messages.push(Message::assistant("done"));
+        attach(&mut messages, &block);
+        assert_eq!(messages.last().unwrap().role, Role::User);
+        assert!(super::block(&[]).is_none());
     }
 
     #[test]
-    fn a_list_taken_out_of_the_context_comes_back_once() {
-        for kind in [
-            OperationKind::Compact,
-            OperationKind::Fold,
-            OperationKind::Drop,
-            OperationKind::Truncate,
-        ] {
-            let mut s = Session::new();
-            let call = s.call(TODO_WRITE, todos(&[("parser", "pending")]), "saved");
-            assert!(s.due().is_none(), "still in sight");
-            let gone = NewOperation::new(kind, vec![call.id.clone()], "t", "t");
-            s.ledger.append_operations(&s.id, &[gone]).unwrap();
-            let list = s.due().unwrap_or_else(|| panic!("{kind:?}"));
-            assert!(note(&list).contains("- [ ] parser"));
-            s.step += 1;
-            s.add(ItemKind::Note, &note(&list), &[NOTE_REF, &call.id]);
-            assert!(s.due().is_none(), "shown by the note");
-        }
-    }
-
-    #[test]
-    fn an_unfinished_list_is_shown_again_after_a_while() {
-        let mut s = Session::new();
-        s.call(TODO_WRITE, todos(&[("parser", "pending")]), "saved");
-        for _ in 1..SHOW_EVERY_STEPS {
-            s.call("read_file", json!({"path": "a"}), "text");
-        }
-        assert!(s.due().is_none());
-        s.call("read_file", json!({"path": "a"}), "text");
-        assert!(s.due().is_some());
-        s.call(TODO_WRITE, todos(&[("parser", "completed")]), "saved");
-        for _ in 0..SHOW_EVERY_STEPS {
-            s.call("read_file", json!({"path": "a"}), "text");
-        }
-        assert!(s.due().is_none(), "a finished list is left alone");
-    }
-
-    #[test]
-    fn a_list_has_a_limit_and_long_entries_are_shown_short() {
+    fn a_long_list_is_shown_without_its_completed_entries() {
         let many: Vec<(&str, &str)> = vec![("x", "pending"); MOST_ENTRIES + 1];
         assert!(parse(&todos(&many)).unwrap_err().contains("at most 30"));
         assert!(parse(&todos(&[("  ", "pending")])).is_err());
         let long = "é".repeat(500);
-        let entries = parse(&todos(&[(&long, "pending")])).unwrap();
-        assert!(render(&entries).chars().count() < MOST_CHARS + 20);
+        let mut list = vec![(long.as_str(), "completed"); 20];
+        list.push(("retries", "pending"));
+        let entries = parse(&todos(&list)).unwrap();
+        assert_eq!(entries[0].text.chars().count(), MOST_CHARS);
+        let block = block(&entries).unwrap();
+        assert!(block.contains("retries") && !block.contains('é'));
+        assert!(block.ends_with("\"completed_not_shown\": 20}"));
     }
 }
