@@ -166,3 +166,16 @@ checks were loosened before any run was made on them.
 - Low took 39 minutes and 41,300 written tokens per run on average, high 75 minutes and 96,600. All six low runs ended by themselves, none of the high ones did. The difference in the score is within the noise.
 - Every low run stopped with 1 to 9 requirements missing and time left. No repeated reasoning, no repeat note, no leftover process.
 - No further fixes are proposed for the apps. The user has the choice between testing folding on the tasks, smaller apps, and stopping.
+
+### The folding check (prepared, waits for the user's choice)
+
+Arm C (folding) beside Arm A (compaction only), both at 32k with high reasoning, once on each of the five tasks that Arm R solved in both runs of the harness check: t7b, t8b, t9b, t11b and t12b.
+Ten runs, at most about 11 hours. Rule, fixed before the runs, on tasks solved out of five:
+
+| Result | What I tell the user |
+| --- | --- |
+| C solves at least 2 more than A | A sign that folding helps; worth going on to the fresh subjects |
+| C solves 1 more than A | Open; hidden tests passed, time and tokens are shown, and a second repeat is the user's choice |
+| C solves as many as A or fewer | No sign that folding is special; I recommend stopping, unless both solve 4 or 5, which would mean that the tasks do not strain a small window |
+
+Five pairs can show only a large effect. Also reported: hidden tests passed, compactions, folds valid on the first reply (`AC-EX-6` needs 80%), recalls, time and tokens.
