@@ -1,0 +1,241 @@
+{
+ "experiment": "low-effort",
+ "seed": 20270105,
+ "repeats": 2,
+ "arms": [
+  "R"
+ ],
+ "endpoint": {
+  "base_url": "http://127.0.0.1:8080",
+  "model": "qwen4-35b-a3b-ud-q3_k_xl",
+  "max_output_tokens": 4096,
+  "thinking": true,
+  "response_start_timeout_secs": 600,
+  "reasoning_level": "low",
+  "thinking_budget_tokens": 4096
+ },
+ "subjects": [
+  {
+   "id": "w1-t7b-fork",
+   "workload": "w1",
+   "repo": "../../..",
+   "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+   "exclude": [
+    "PROJECT_CONTEXT.md",
+    "build_test.bat",
+    "out*.txt",
+    "plans",
+    "docs/KNOWN_ISSUES.md"
+   ],
+   "task_file": "t7b-fork.md",
+   "dry_run_script": "../w1/t7b-fork/script.json",
+   "repeats": 2,
+   "limits": {
+    "max_wall_clock_secs": 3600
+   },
+   "suite": {
+    "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t7b-fork/suite",
+    "command": "& ./.exp-suite/run.ps1",
+    "timeout_secs": 3600
+   }
+  },
+  {
+   "id": "w1-t8b-timeline",
+   "workload": "w1",
+   "repo": "../../..",
+   "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+   "exclude": [
+    "PROJECT_CONTEXT.md",
+    "build_test.bat",
+    "out*.txt",
+    "plans",
+    "docs/KNOWN_ISSUES.md"
+   ],
+   "task_file": "t8b-timeline.md",
+   "dry_run_script": "../w1/t8b-timeline/script.json",
+   "repeats": 2,
+   "limits": {
+    "max_wall_clock_secs": 3600
+   },
+   "suite": {
+    "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t8b-timeline/suite",
+    "command": "& ./.exp-suite/run.ps1",
+    "timeout_secs": 3600
+   }
+  },
+  {
+   "id": "w1-t9b-repeat-guard",
+   "workload": "w1",
+   "repo": "../../..",
+   "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+   "exclude": [
+    "PROJECT_CONTEXT.md",
+    "build_test.bat",
+    "out*.txt",
+    "plans",
+    "docs/KNOWN_ISSUES.md"
+   ],
+   "task_file": "t9b-repeat-guard.md",
+   "dry_run_script": "../w1/t9b-repeat-guard/script.json",
+   "repeats": 2,
+   "limits": {
+    "max_wall_clock_secs": 3600
+   },
+   "suite": {
+    "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t9b-repeat-guard/suite",
+    "command": "& ./.exp-suite/run.ps1",
+    "timeout_secs": 3600
+   }
+  },
+  {
+   "id": "w1-t10b-outline",
+   "workload": "w1",
+   "repo": "../../..",
+   "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+   "exclude": [
+    "PROJECT_CONTEXT.md",
+    "build_test.bat",
+    "out*.txt",
+    "plans",
+    "docs/KNOWN_ISSUES.md"
+   ],
+   "task_file": "t10b-outline.md",
+   "dry_run_script": "../w1/t10b-outline/script.json",
+   "repeats": 2,
+   "limits": {
+    "max_wall_clock_secs": 3600
+   },
+   "suite": {
+    "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t10b-outline/suite",
+    "command": "& ./.exp-suite/run.ps1",
+    "timeout_secs": 3600
+   }
+  },
+  {
+   "id": "w1-t11b-mock-faults",
+   "workload": "w1",
+   "repo": "../../..",
+   "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+   "exclude": [
+    "PROJECT_CONTEXT.md",
+    "build_test.bat",
+    "out*.txt",
+    "plans",
+    "docs/KNOWN_ISSUES.md"
+   ],
+   "task_file": "t11b-mock-faults.md",
+   "dry_run_script": "../w1/t11b-mock-faults/script.json",
+   "repeats": 2,
+   "limits": {
+    "max_wall_clock_secs": 3600
+   },
+   "suite": {
+    "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t11b-mock-faults/suite",
+    "command": "& ./.exp-suite/run.ps1",
+    "timeout_secs": 3600
+   }
+  },
+  {
+   "id": "w1-t12b-ledger-search",
+   "workload": "w1",
+   "repo": "../../..",
+   "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+   "exclude": [
+    "PROJECT_CONTEXT.md",
+    "build_test.bat",
+    "out*.txt",
+    "plans",
+    "docs/KNOWN_ISSUES.md"
+   ],
+   "task_file": "t12b-ledger-search.md",
+   "dry_run_script": "../w1/t12b-ledger-search/script.json",
+   "repeats": 2,
+   "limits": {
+    "max_wall_clock_secs": 3600
+   },
+   "suite": {
+    "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w1/t12b-ledger-search/suite",
+    "command": "& ./.exp-suite/run.ps1",
+    "timeout_secs": 3600
+   }
+  },
+  {
+   "id": "w2-a3b-gridcalc",
+   "workload": "w2",
+   "start": "../w2/a3b-gridcalc/start",
+   "task_file": "../prompt-size/a3b-gridcalc.md",
+   "dry_run_script": "../w2/a3b-gridcalc/script.json",
+   "repeats": 2,
+   "limits": {
+    "max_wall_clock_secs": 4500,
+    "max_total_tokens": 40000000
+   },
+   "suite": {
+    "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w2/a3b-gridcalc/suite",
+    "command": "python .exp-suite/check.py",
+    "timeout_secs": 900,
+    "requirements": 20,
+    "early": [
+     "REQ-09",
+     "REQ-17",
+     "REQ-18",
+     "REQ-20"
+    ],
+    "runnable_check": "python gridcalc.py --version",
+    "runnable_every": 10
+   }
+  },
+  {
+   "id": "w2-a4b-pipesim",
+   "workload": "w2",
+   "start": "../w2/a4b-pipesim/start",
+   "task_file": "../prompt-size/a4b-pipesim.md",
+   "dry_run_script": "../w2/a4b-pipesim/script.json",
+   "repeats": 2,
+   "limits": {
+    "max_wall_clock_secs": 4500,
+    "max_total_tokens": 40000000
+   },
+   "suite": {
+    "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w2/a4b-pipesim/suite",
+    "command": "python .exp-suite/check.py",
+    "timeout_secs": 900,
+    "requirements": 20,
+    "early": [
+     "REQ-17",
+     "REQ-18",
+     "REQ-19",
+     "REQ-20"
+    ],
+    "runnable_check": "python pipesim.py --version",
+    "runnable_every": 10
+   }
+  },
+  {
+   "id": "w2-a5b-ticketdesk",
+   "workload": "w2",
+   "start": "../w2/a5b-ticketdesk/start",
+   "task_file": "../prompt-size/a5b-ticketdesk.md",
+   "dry_run_script": "../w2/a5b-ticketdesk/script.json",
+   "repeats": 2,
+   "limits": {
+    "max_wall_clock_secs": 4500,
+    "max_total_tokens": 40000000
+   },
+   "suite": {
+    "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w2/a5b-ticketdesk/suite",
+    "command": "python .exp-suite/check.py",
+    "timeout_secs": 900,
+    "requirements": 20,
+    "early": [
+     "REQ-03",
+     "REQ-18",
+     "REQ-19",
+     "REQ-20"
+    ],
+    "runnable_check": "python ticketdesk.py --version",
+    "runnable_every": 10
+   }
+  }
+ ]
+}
