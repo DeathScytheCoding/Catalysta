@@ -111,6 +111,24 @@ the run is refused as before (`AC-ED-6`), and so is replacing a whole file with 
 
 **Not done:** a lower limit for each thought (2,000 tokens) could save more, but it could also make the code worse, so it needs its own test.
 
+**Rules read once (2026-12-28).** The six a4b runs since the fix of D-099 split in two: 16, 17 and 17 of 20, and 10, 11 and 11. The three low ones all miss REQ-05 to 11, which follow from the one rule on the form of an
+output line in `notes/scheduling.md`. In 14 of the 15 app runs every notes file was read once, by step 9 at the latest, and never opened again. The exception is a4b with the small prompt in the size test: it read two of
+them twice, in steps 2 to 4, and got 17; the other three small-prompt runs got 10, 11 and 11. That is one run, but it fits. The reminder of D-102 therefore names the documents that were read long ago.
+The trial, fixed beforehand (`prompt-size/small-review.json`, a reminder every 40 steps): a4b three times and a3b twice. It helps if a4b averages 15 or more (12.3 over the four small-prompt runs without it) and the
+output-line rule holds in at least two of three runs, while a3b stays at 15 or more on average. At most 6.5 hours.
+
+**Result: it failed its rule, but it settles little.** Three a4b runs (build `68a4b89`) got 2, 5 and 18 of 20, an average of 8.3; REQ-05 to 11 passed in one of three. a3b was not run to the end, because the user needed the PC.
+In the run with 18 the model opened the notes files again after both reminders and tested the rules one by one. In the run with 5 it did so after the first of two, in the run with 2 not at all, and that run was in trouble before its first
+reminder at step 40. The reminder stays off. One setup gives anything from 2 to 18, so two or three runs per app cannot show an effect of a few points in either direction.
+
+**Thoughts cut off at the limit.** In the run with 2 of 20, all ten longest thoughts and 18 of 52 in all ended at the limit of 4,096 tokens, in the middle of a sentence: up to 74,000 of about 113,000 written tokens. The program first ran in minute
+73 of 75. The other run had 6, and eight older runs 3 to 13. A cut-off thought costs the most and decides the least.
+
+**Next test:** reasoning effort `low` in place of `high`, nothing else changed. [One test of this model](https://github.com/momoha29294324/qwen4-local-bench) in another agent found the two about equal (57.7 and 58.4, one run each). The re-run's
+own documents hold its plan and its rule.
+
+**Repeated thoughts (2026-12-28).** Kept reasoning has a cost of its own: in 3 of 23 runs the model opened a thought with the words of an earlier one and went over the same ground (K-068). The shared opening is now taken out (D-103).
+
 ## Seen, not changed
 
 - The server's defaults match the model card's sampling settings (temperature 1.0, top_p 0.95, top_k 20), so sampling is not the cause.

@@ -7,6 +7,8 @@
 //! * [`COMMANDS`] commands in a row, however they differ: small variations of
 //!   one trial never repeat exactly.
 //!
+//! A long thought that starts over an earlier one gets a note as well (K-068).
+//!
 //! The guard only sends a note. It never blocks a call or ends a run, so a
 //! false alarm costs a few sentences.
 //!
@@ -18,6 +20,7 @@
 
 use std::collections::HashMap;
 
+use crate::context::reasoning::same_opening;
 use crate::conversation::models::ToolCall;
 use crate::tools::ToolResult;
 
@@ -26,6 +29,9 @@ pub const SAME_CALL: u32 = 3;
 
 /// Every this many commands without a changed file, one note.
 pub const COMMANDS: u32 = 15;
+
+/// Thoughts shorter than this may start alike without a note, in characters.
+pub const LONG_THOUGHT: usize = 1_000;
 
 const SENDER: &str = "[Automatic note from Catalysta, not from the user]";
 
@@ -41,15 +47,37 @@ const FILE_CHANGE_TOOLS: &[&str] = &["edit_file", "write_file", "delete_file"];
 pub struct RepeatGuard {
     calls: HashMap<String, u32>,
     commands: u32,
+    thoughts: Vec<String>,
 }
 
 impl RepeatGuard {
+    /// Take in a step's reasoning; returns a note if it goes over the same
+    /// ground as an earlier long thought.
+    pub fn observe_thought(&mut self, thought: &str) -> Option<String> {
+        if thought.len() < LONG_THOUGHT {
+            return None;
+        }
+        let again = self.thoughts.iter().any(|t| same_opening(t, thought));
+        if !again {
+            // The opening is all that is compared.
+            self.thoughts.push(thought.chars().take(500).collect());
+        }
+        again.then(|| {
+            format!(
+                "{SENDER} Your last thought went over the same ground as an earlier one. Take \
+                 what is settled as settled, decide each open point in one line, and write the \
+                 code now. Running it will show what is still wrong."
+            )
+        })
+    }
+
     /// Take in a finished call; returns a note for the model if the run is
     /// going in circles.
     pub fn observe(&mut self, call: &ToolCall, result: &ToolResult) -> Option<String> {
         let tool = call.function_name.as_str();
         if FILE_CHANGE_TOOLS.contains(&tool) && result.error_kind.is_none() {
-            *self = Self::default();
+            self.calls.clear();
+            self.commands = 0;
             return None;
         }
         // Object keys are sorted, so the order the model wrote them in does
@@ -116,6 +144,18 @@ mod tests {
         );
         assert_eq!(guard.observe(&edit, &ok), None);
         assert_eq!(guard.observe(&test, &ok), None);
+    }
+
+    #[test]
+    fn a_long_thought_started_again_gets_a_note() {
+        let mut guard = RepeatGuard::default();
+        let thought = |end: &str| format!("{} {end}", "I need to check the list. ".repeat(50));
+        assert_eq!(guard.observe_thought(&thought("a")), None);
+        let other = format!("First the parser. {}", thought("b"));
+        assert_eq!(guard.observe_thought(&other), None);
+        assert!(guard.observe_thought(&thought("c")).is_some());
+        let short = "I need to check the list. ".repeat(5);
+        assert_eq!(guard.observe_thought(&short), None);
     }
 
     #[test]

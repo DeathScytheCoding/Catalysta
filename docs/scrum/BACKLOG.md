@@ -168,6 +168,7 @@ An item may move from Proposed to Ready only when:
 | B-036 | Note for repeated calls | feat | P0 | 2 | D-100 |
 | B-037 | Edits refused after own changes | fix | P0 | 2 | ED-6; D-101 |
 | B-038 | Check against the request | feat | P0 | 2 | RX-4; D-102 |
+| B-039 | Repeated thoughts | fix | P0 | 2 | PR-7; D-103 |
 
 ## Items
 
@@ -1517,3 +1518,15 @@ An item may move from Proposed to Ready only when:
 - **Description:** A process that survives its command cannot hold up the tool call or the run.
 - **Acceptance criteria:** in [sprints/sprint-10.md](sprints/sprint-10.md), section "B-050 Command output that never ends"
 - **Notes:** 2026-12-27: found when the prompt size test hung.
+
+### B-039 Repeated thoughts
+
+- **Type:** fix
+- **Priority:** P0
+- **Estimate:** 2
+- **Requirements:** PR-7; D-103
+- **From idea:** K-068, found by the harness check
+- **Depends on:** B-035
+- **Description:** A thought that starts over an earlier one is not there to be copied again.
+- **Acceptance criteria:** The shared opening leaves the context; different thoughts are left alone; a long repeated thought brings a note; in the next runs no thought comes back more than once.
+- **Notes:** 2026-12-28: part of the harness fixes of D-098.
