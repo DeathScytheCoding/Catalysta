@@ -167,15 +167,41 @@ checks were loosened before any run was made on them.
 - Every low run stopped with 1 to 9 requirements missing and time left. No repeated reasoning, no repeat note, no leftover process.
 - No further fixes are proposed for the apps. The user has the choice between testing folding on the tasks, smaller apps, and stopping.
 
-### The folding check (prepared, waits for the user's choice)
+### The folding check at 64k (rules fixed on 2026-12-29, before any run)
 
-Arm C (folding) beside Arm A (compaction only), both at 32k with high reasoning, once on each of the five tasks that Arm R solved in both runs of the harness check: t7b, t8b, t9b, t11b and t12b.
-Ten runs, at most about 11 hours. Rule, fixed before the runs, on tasks solved out of five:
+The user moved the check from 32k to 64k, wants the harness tools (todo list, goal, `attempt_final`) finished first, and set the order: tasks first, then the apps as a second run that can be repeated.
+Arm C (folding) runs beside Arm A (compaction only) with the same build, tools, prompts and seeds; high reasoning; development subjects, never scored for EXP-1.
 
-| Result | What I tell the user |
-| --- | --- |
-| C solves at least 2 more than A | A sign that folding helps; worth going on to the fresh subjects |
-| C solves 1 more than A | Open; hidden tests passed, time and tokens are shown, and a second repeat is the user's choice |
-| C solves as many as A or fewer | No sign that folding is special; I recommend stopping, unless both solve 4 or 5, which would mean that the tasks do not strain a small window |
+**Does the work fill 64k?** The input budget at 64k is 51,609 tokens (from a dry run). The largest requests of the harness check at 128k were 71,808 to 110,504 (tasks) and 80,733 to 110,625 (apps), 1.4 to 2.1 times as
+much, so one task alone would compact about once. The first run therefore puts several tasks into one conversation.
 
-Five pairs can show only a large effect. Also reported: hidden tests passed, compactions, folds valid on the first reply (`AC-EX-6` needs 80%), recalls, time and tokens.
+| | Work | Runs | Time at most |
+| --- | --- | --- | --- |
+| Run 1, tasks | One conversation with t7b, t8b and t11b (180 minutes), one with t9b and t12b (120 minutes) | 2 per arm, 4 | 10.5 h |
+| Run 2, apps | a3b, a4b and a5b, 100 minutes each | 3 per arm, 6 | 10.5 h |
+| Run 2 again, if needed | the same with other seeds | 6 | 10.5 h |
+
+**What counts as a win** (the user's words: it meets the targets, equals compaction without folding, and does fewer full compactions):
+
+| | Run 1, tasks | Run 2, apps |
+| --- | --- | --- |
+| Meets the targets | C solves at least 4 of 5 | C averages at least 17 of 20 |
+| Equal results | C solves as many as A or more | C's average is at most 1 point below A's |
+| Fewer full compactions | C has at most two thirds of A's, all runs added up | the same |
+| No hidden price | C uses at most 150% of A's tokens; at least 80% of folds valid on the first reply; no ledger item lost | the same |
+
+- **How full compactions are counted:** `m5_compactions` of each run, which goes up by one each time the older part of the conversation is replaced by one summary. Folds of single branches are not counted there; they are
+  reported beside it, because each costs a model call too. Runs differ in length, so compactions per 100 steps are shown as well.
+- **The check says nothing about folding if A compacts fewer than 4 times in a run's work added up:** the window was then not under pressure.
+- **Run 1, other outcomes.** C solves 2 or more fewer than A, or has as many compactions as A or more: no gain, and I recommend stopping. Anything between that and a win: open, and the apps decide.
+- **Run 2 is repeated once** when it is neither a win nor clear against folding: C's average 1 to 4 points below A's, or C between two thirds and all of A's compactions, or only the target of 17 is missed
+  while the rest holds. It is not repeated after a win, or when C is more than 4 points behind or compacts as often. After the repeat, both rounds are added up and there is no third.
+
+**What these numbers can show.** Fewer compactions can be shown, since each run gives several. "Equal" cannot be proved with five tasks per side: if folding truly solved 60% where compaction solves 80%, it would
+still look equal or better in about one of three such runs. The honest wording after a win is "no loss seen". One app has scored from 2 to 18 on the same setup, so an app average can also mislead.
+
+**EXP-1's gate stays as it is.** `AC-EX-2` asks for results 15 points better than the baseline, not for fewer compactions. Whether the user's definition replaces it is a decision for before the freeze.
+
+**Scoring a conversation with several tasks.** Each task's hidden test runs on the final state, one after the other; a task is solved when its test and the tests that existed at the pinned commit pass. The prompt asks
+for a commit after each finished change. If the final state does not build, because the run was cut off in the middle of a change, the last commit is scored instead. Checked on Linux with the reference
+solutions of all five tasks in one tree each.

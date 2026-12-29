@@ -40,6 +40,9 @@ pub struct Plan {
     /// steps, in every arm (D-102). Absent: never.
     #[serde(default)]
     pub review_every: Option<u32>,
+    /// The window of every arm but R, in place of [`SMALL_WINDOW`].
+    #[serde(default)]
+    pub small_window: Option<u32>,
     pub subjects: Vec<Subject>,
     /// The directory the plan was loaded from; paths resolve against it.
     #[serde(skip)]
@@ -285,6 +288,15 @@ impl Plan {
         Ok(plan)
     }
 
+    /// The arm with id `id`, with this plan's small window.
+    pub fn arm(&self, id: &str) -> Result<Arm> {
+        let mut arm = arm(id)?;
+        if let Some(window) = self.small_window.filter(|_| arm.window == SMALL_WINDOW) {
+            arm.window = window;
+        }
+        Ok(arm)
+    }
+
     /// Resolve a plan-relative path.
     pub fn path(&self, relative: &Path) -> PathBuf {
         if relative.is_absolute() {
@@ -310,6 +322,11 @@ impl Plan {
         }
         if self.arms.is_empty() {
             bail!("the plan names no arms");
+        }
+        if let Some(window) = self.small_window {
+            if !(SMALL_WINDOW..LARGE_WINDOW).contains(&window) {
+                bail!("small_window {window} is not between {SMALL_WINDOW} and {LARGE_WINDOW}");
+            }
         }
         for id in &self.arms {
             arm(id)?;
@@ -369,6 +386,25 @@ mod tests {
             plan.path(Path::new("a.md")),
             PathBuf::from("plans").join("a.md")
         );
+    }
+
+    #[test]
+    fn the_small_window_changes_every_arm_but_r() {
+        let mut value = plan_json();
+        assert_eq!(
+            parse(value.clone()).unwrap().arm("C").unwrap().window,
+            SMALL_WINDOW
+        );
+        value["small_window"] = serde_json::json!(65_536);
+        let plan = parse(value.clone()).unwrap();
+        for id in ["A", "B", "C", "D"] {
+            let changed = plan.arm(id).unwrap();
+            assert_eq!(changed.window, 65_536, "{id}");
+            assert_eq!(changed.policy, arm(id).unwrap().policy, "{id}");
+        }
+        assert_eq!(plan.arm("R").unwrap().window, LARGE_WINDOW);
+        value["small_window"] = serde_json::json!(200_000);
+        assert!(parse(value).is_err());
     }
 
     #[test]

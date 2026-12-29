@@ -1,0 +1,73 @@
+{
+ "experiment": "folding-64k-tasks",
+ "seed": 20270109,
+ "repeats": 1,
+ "arms": [
+  "A",
+  "C"
+ ],
+ "endpoint": {
+  "base_url": "http://127.0.0.1:8080",
+  "model": "qwen4-35b-a3b-ud-q3_k_xl",
+  "max_output_tokens": 4096,
+  "thinking": true,
+  "response_start_timeout_secs": 600,
+  "reasoning_level": "high",
+  "thinking_budget_tokens": 4096
+ },
+ "subjects": [
+  {
+   "id": "w1-chain-1",
+   "workload": "w1",
+   "repo": "../../..",
+   "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+   "exclude": [
+    "PROJECT_CONTEXT.md",
+    "build_test.bat",
+    "out*.txt",
+    "plans",
+    "docs/KNOWN_ISSUES.md"
+   ],
+   "task_file": "chain-1.md",
+   "dry_run_script": "../w1/t7b-fork/script.json",
+   "repeats": 1,
+   "limits": {
+    "max_wall_clock_secs": 10800,
+    "max_steps": 600,
+    "max_total_tokens": 60000000
+   },
+   "suite": {
+    "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w1/chain-1/suite",
+    "command": "& ./.exp-suite/run.ps1",
+    "timeout_secs": 3600
+   }
+  },
+  {
+   "id": "w1-chain-2",
+   "workload": "w1",
+   "repo": "../../..",
+   "commit": "3a9f1c445171e0ca73948500491a35be732ae957",
+   "exclude": [
+    "PROJECT_CONTEXT.md",
+    "build_test.bat",
+    "out*.txt",
+    "plans",
+    "docs/KNOWN_ISSUES.md"
+   ],
+   "task_file": "chain-2.md",
+   "dry_run_script": "../w1/t7b-fork/script.json",
+   "repeats": 1,
+   "limits": {
+    "max_wall_clock_secs": 7200,
+    "max_steps": 400,
+    "max_total_tokens": 60000000
+   },
+   "suite": {
+    "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w1/chain-2/suite",
+    "command": "& ./.exp-suite/run.ps1",
+    "timeout_secs": 3600
+   }
+  }
+ ],
+ "small_window": 65536
+}

@@ -607,7 +607,7 @@ pub fn probe_out_dir(plan: &crate::plan::Plan, options: &ProbeOptions) -> Result
             continue;
         };
         let needles = load_needles(&path)?;
-        let arm = crate::plan::arm(arm_id)?;
+        let arm = plan.arm(arm_id)?;
         let _mock;
         let base_url = if options.dry_run {
             let script = subject
