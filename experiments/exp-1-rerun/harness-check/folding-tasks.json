@@ -15,6 +15,10 @@
   "reasoning_level": "high",
   "thinking_budget_tokens": 4096
  },
+ "small_window": 65536,
+ "goal": {
+  "text": "Every requirement in the request holds, and every rule in the documents it names."
+ },
  "subjects": [
   {
    "id": "w1-chain-1",
@@ -32,7 +36,7 @@
    "dry_run_script": "../w1/t7b-fork/script.json",
    "repeats": 1,
    "limits": {
-    "max_wall_clock_secs": 10800,
+    "max_wall_clock_secs": 11700,
     "max_steps": 600,
     "max_total_tokens": 60000000
    },
@@ -58,7 +62,7 @@
    "dry_run_script": "../w1/t7b-fork/script.json",
    "repeats": 1,
    "limits": {
-    "max_wall_clock_secs": 7200,
+    "max_wall_clock_secs": 7800,
     "max_steps": 400,
     "max_total_tokens": 60000000
    },
@@ -68,6 +72,5 @@
     "timeout_secs": 3600
    }
   }
- ],
- "small_window": 65536
+ ]
 }

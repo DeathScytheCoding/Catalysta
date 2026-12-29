@@ -177,9 +177,15 @@ much, so one task alone would compact about once. The first run therefore puts s
 
 | | Work | Runs | Time at most |
 | --- | --- | --- | --- |
-| Run 1, tasks | One conversation with t7b, t8b and t11b (180 minutes), one with t9b and t12b (120 minutes) | 2 per arm, 4 | 10.5 h |
-| Run 2, apps | a3b, a4b and a5b, 100 minutes each | 3 per arm, 6 | 10.5 h |
-| Run 2 again, if needed | the same with other seeds | 6 | 10.5 h |
+| Run 1, tasks | One conversation with t7b, t8b and t11b (195 minutes), one with t9b and t12b (130 minutes) | 2 per arm, 4 | 11.5 h |
+| Run 2, apps | a3b, a4b and a5b, 110 minutes each | 3 per arm, 6 | 11.5 h |
+| Run 2 again, if needed | the same with other seeds | 6 | 11.5 h |
+
+**With the harness tools** (D-104 to D-107), in both arms alike: the todo list and `attempt_final`, and one goal for every run: "Every requirement in the request holds, and every rule in the documents
+it names." A run ends when `attempt_final` is accepted; an unmet goal sends the agent back at most five times. The time limits are 10 to 15 minutes longer than first planned, because each goal check takes time.
+
+**First, a short step without agent runs:** the goal check judges the final state of recorded runs whose scores are known, so that its errors are known before it steers the runs. It is written in
+the tools' thread; its time on the PC is added here when it is known.
 
 **What counts as a win** (the user's words: it meets the targets, equals compaction without folding, and does fewer full compactions):
 

@@ -136,4 +136,4 @@ Keep the existing tests passing (`cargo test -p catalysta-core -p catalysta-exp 
 
 # When you stop
 
-Nobody will answer questions while you work, so decide for yourself. A reply without a tool call ends the work, so send one only when both changes are finished.
+Nobody will answer questions while you work, so decide for yourself. The work ends when attempt_final is accepted, so call it only when both changes are finished.

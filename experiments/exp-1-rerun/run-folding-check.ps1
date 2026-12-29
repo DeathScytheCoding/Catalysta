@@ -2,9 +2,9 @@
 # (compaction only), with the same tools and prompts.
 #
 #   -Part Tasks   two long conversations with three and two of the development
-#                 tasks in a row; four runs, at most about 10.5 hours
-#   -Part Apps    the three development apps, 100 minutes each; six runs, at
-#                 most about 10.5 hours. -Round 2 repeats them once.
+#                 tasks in a row; four runs, at most about 11.5 hours
+#   -Part Apps    the three development apps, 110 minutes each; six runs, at
+#                 most about 11.5 hours. -Round 2 repeats them once.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\experiments\exp-1-rerun\run-folding-check.ps1 -Part Tasks -DryRun
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\experiments\exp-1-rerun\run-folding-check.ps1 -Part Tasks
