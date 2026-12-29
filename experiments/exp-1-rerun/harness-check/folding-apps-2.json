@@ -44,6 +44,12 @@
     ],
     "runnable_check": "python gridcalc.py --version",
     "runnable_every": 10
+   },
+   "goal": {
+    "text": "Every requirement in the request holds, and every rule in the documents it names.",
+    "checks": [
+     "python gridcalc.py --version"
+    ]
    }
   },
   {
@@ -70,6 +76,12 @@
     ],
     "runnable_check": "python pipesim.py --version",
     "runnable_every": 10
+   },
+   "goal": {
+    "text": "Every requirement in the request holds, and every rule in the documents it names.",
+    "checks": [
+     "python pipesim.py --version"
+    ]
    }
   },
   {
@@ -96,7 +108,14 @@
     ],
     "runnable_check": "python ticketdesk.py --version",
     "runnable_every": 10
+   },
+   "goal": {
+    "text": "Every requirement in the request holds, and every rule in the documents it names.",
+    "checks": [
+     "python ticketdesk.py --version"
+    ]
    }
   }
- ]
+ ],
+ "reserve_percent": 15
 }

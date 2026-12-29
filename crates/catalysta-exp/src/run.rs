@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use catalysta_core::agent::finish::{FinishOptions, NUDGE_AFTER};
+use catalysta_core::agent::finish::{FinishOptions, NUDGE_AFTER, RESERVE_PERCENT};
 use catalysta_core::agent::{run_loop, AgentDeps, AgentEvent, RunConfig, RunReport};
 use catalysta_core::context::pipeline::{TurnDeps, TurnEvent, TurnWarning};
 use catalysta_core::context::{LedgerStore, SqliteLedgerStore};
@@ -334,6 +334,7 @@ impl<'a> Runner<'a> {
             finish: FinishOptions {
                 tools: self.plan.offers_finish_tools(),
                 nudge_after: self.plan.todo_nudge_after.unwrap_or(NUDGE_AFTER),
+                reserve_percent: self.plan.reserve_percent.unwrap_or(RESERVE_PERCENT),
                 goal: subject.goal.clone().or_else(|| self.plan.goal.clone()),
             },
             conversation_id: &conversation.id,

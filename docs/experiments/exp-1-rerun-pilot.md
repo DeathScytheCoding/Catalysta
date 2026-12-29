@@ -184,11 +184,13 @@ much, so one task alone would compact about once. The first run therefore puts s
 | Run 2 again, if needed | the same with other seeds | 6 | 11.5 h |
 
 **With the harness tools** (D-104 to D-107), in both arms alike: the todo list and `attempt_final`, and one goal for every run: "Every requirement in the request holds, and every rule in the documents
-it names." A run ends when `attempt_final` is accepted; an unmet goal sends the agent back at most five times. The time limits are 10 to 15 minutes longer than first planned, because each goal check takes time.
+it names." With it go commands that the harness runs itself before each check (D-112 to D-116): for the tasks a build and the unit tests without the long soak tests, for the apps their start command.
+The commands are run once on an untouched copy on Windows first, because one that fails there would leave every goal unmet. A run ends when `attempt_final` is accepted; a goal that is unmet, or not shown to be
+met, sends the agent back at most five times. When 15% of a run's time is left, the goal is checked once although the agent still works. The time limits are 10 to 15 minutes longer than first planned, because each goal check takes time.
 
-**First, a short step without agent runs:** the goal check judges the final state of recorded runs whose scores are known, so that its errors are known before it steers the runs. 24 checks
-(eight app runs, three tries each) with `catalysta-exp goal-check`, about 1 to 2 hours at the 22 written tokens per second that this PC reached in the app runs. When the check counts as unfit is fixed in
-the tools' research note. An unfit check is left out of the folding check, in both arms.
+**First, a short step without agent runs:** the goal check judges the final state of recorded runs whose scores are known, so that its errors are known before it steers the runs. 48 checks
+(16 results, three tries each) with `catalysta-exp goal-check`, about 2 to 4 hours at the 22 written tokens per second that this PC reached in the app runs, after up to 2 hours of light preparation. When the check counts as unfit is fixed in
+the tools' research note. An unfit check is left out of the folding check, in both arms: the goals then keep their commands and lose their words.
 
 **What counts as a win** (the user's words: it meets the targets, equals compaction without folding, and does fewer full compactions):
 
@@ -202,6 +204,8 @@ the tools' research note. An unfit check is left out of the folding check, in bo
 - **How full compactions are counted:** `m5_compactions` of each run, which goes up by one each time the older part of the conversation is replaced by one summary. Folds of single branches are not counted there; they are
   reported beside it, because each costs a model call too. Runs differ in length, so compactions per 100 steps are shown as well.
 - **The todo list** is kept outside the conversation and sent at the end of every request, in both arms. The prompt time per step is looked at early in run 1, in case this server loses its prompt cache over it (K-070).
+- **Also reported for each run** (`metrics.csv`): how it ended (verified, unverified, goal unmet, out of time or tokens, failed), prompt and written tokens apart, the time that summaries and goal checks took, recalls and
+  repeated reads of folded content, and severe failures: final work that does not build, or an app below 10 of 20.
 - **The check says nothing about folding if B compacts fewer than 4 times in a run's work added up:** the window was then not under pressure.
 - **Run 1, other outcomes.** C solves 2 or more fewer than B, or has as many compactions as B or more: no gain, and I recommend stopping. Anything between that and a win: open, and the apps decide.
 - **Run 2 is repeated once** when it is neither a win nor clear against folding: C's average 1 to 4 points below B's, or C between two thirds and all of B's compactions, or only the target of 17 is missed

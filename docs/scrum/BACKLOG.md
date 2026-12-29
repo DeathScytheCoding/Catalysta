@@ -174,6 +174,12 @@ An item may move from Proposed to Ready only when:
 | B-062 | Goal check | feat | P0 | 5 | TL-9; RX-4; D-106 |
 | B-063 | Reviewer model setting | feat | P2 | 3 | TL-9; D-110 |
 | B-064 | Todo list in the app | feat | P1 | 3 | TL-8; D-110 |
+| B-070 | Goal check sees all work | fix | P0 | 5 | TL-9; D-112 |
+| B-071 | Goal check that cannot tell | fix | P0 | 3 | TL-9; D-113 |
+| B-072 | Time kept for a last check | feat | P0 | 2 | TL-9; PM-7; D-115 |
+| B-073 | Check results that outlast compaction | fix | P0 | 3 | CX-4c; CX-7; D-114 |
+| B-074 | Run endings and costs | feat | P0 | 2 | §6.10; D-116 |
+| B-075 | Reasoning effort of the goal check | feat | P1 | 2 | TL-9; PR-12 |
 
 ## Items
 
@@ -1594,4 +1600,76 @@ An item may move from Proposed to Ready only when:
 - **Depends on:** PB-016
 - **Description:** The app shows the saved todo list of a chat while the agent works, and the user can change it.
 - **Acceptance criteria:** The list shows after a restart; it follows each change by the agent; what the user changes is in the next request.
+- **Notes:** 2026-12-29: written down, not started.
+
+### B-070 Goal check sees all work
+
+- **Type:** fix
+- **Priority:** P0
+- **Estimate:** 5
+- **Requirements:** TL-9; D-112
+- **From idea:** the user, 2026-12-29 (proposals from another model, sorted in a plan that the user approved)
+- **Depends on:** B-062
+- **Description:** Every change since the run began reaches the goal check, whoever made it, and outdated command output does not.
+- **Acceptance criteria:** Edits by tool and by command, committed or not, new and deleted files are shown as changes; a passing result before a later change is not shown; the user's Git index and config and the hidden suites are untouched.
+- **Notes:** 2026-12-29: built.
+
+### B-071 Goal check that cannot tell
+
+- **Type:** fix
+- **Priority:** P0
+- **Estimate:** 3
+- **Requirements:** TL-9; D-113
+- **From idea:** the user, 2026-12-29 (proposals from another model, sorted in a plan that the user approved)
+- **Depends on:** B-062
+- **Description:** The goal check can say that it cannot tell, and missing evidence never counts as met.
+- **Acceptance criteria:** No change at all, a file cut to size and two unusable replies cannot end as met; the agent is sent to show what is open, within 5 refusals.
+- **Notes:** 2026-12-29: built.
+
+### B-072 Time kept for a last check
+
+- **Type:** feat
+- **Priority:** P0
+- **Estimate:** 2
+- **Requirements:** TL-9; PM-7; D-115
+- **From idea:** the user, 2026-12-29 (proposals from another model, sorted in a plan that the user approved)
+- **Depends on:** B-062
+- **Description:** A run that never tries to finish is checked while there is time for repairs.
+- **Acceptance criteria:** No run with a goal ends as not checked because its time ran out; the share is a plan field.
+- **Notes:** 2026-12-29: built.
+
+### B-073 Check results that outlast compaction
+
+- **Type:** fix
+- **Priority:** P0
+- **Estimate:** 3
+- **Requirements:** CX-4c; CX-7; D-114
+- **From idea:** the user, 2026-12-29 (proposals from another model, sorted in a plan that the user approved)
+- **Depends on:** B-062
+- **Description:** Open findings, changed files and open failures stay in view, or their number does.
+- **Acceptance criteria:** Findings stand in every request after compaction; a summary trimmed to its cap says what it left out.
+- **Notes:** 2026-12-29: built.
+
+### B-074 Run endings and costs
+
+- **Type:** feat
+- **Priority:** P0
+- **Estimate:** 2
+- **Requirements:** §6.10; D-116
+- **From idea:** the user, 2026-12-29 (proposals from another model, sorted in a plan that the user approved)
+- **Depends on:** B-062
+- **Description:** Reports tell verified work from unverified, unmet and cut-off runs, and what checks and summaries cost.
+- **Acceptance criteria:** `metrics.csv` tells the endings apart; old records load.
+- **Notes:** 2026-12-29: built.
+
+### B-075 Reasoning effort of the goal check
+
+- **Type:** feat
+- **Priority:** P1
+- **Estimate:** 2
+- **Requirements:** TL-9; PR-12
+- **From idea:** the user, 2026-12-29 (proposals from another model, sorted in a plan that the user approved)
+- **Depends on:** B-062
+- **Description:** The goal check can think harder or less than the agent does.
+- **Acceptance criteria:** A setting apart from the agent's effort; without it both are the same. Needed for the test of low effort for the work and high effort for the check, after the folding check's first run.
 - **Notes:** 2026-12-29: written down, not started.

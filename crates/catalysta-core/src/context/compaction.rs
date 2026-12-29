@@ -38,6 +38,10 @@
 //!   successful file-changing calls) that it leaves out is added; the rendered
 //!   summary must fit `summary_cap_percent` of the input budget. One retry,
 //!   then the fallback built from the ledger.
+//! * **Nothing is lost silently (D-114):** when neither the model nor an
+//!   absorbed summary names a failure that is still open, the ledger's newest
+//!   ones are added; and a summary that had to be trimmed says how many changed
+//!   files and open failures it no longer lists ([`LeftOut`]).
 //! * **Originals stay** in the ledger behind `ctx_` handles; the summary names
 //!   the replaced range and that `context_recall` can bring items back.
 
@@ -198,6 +202,30 @@ pub struct Digest {
     /// action first. Compaction digests only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<String>,
+    /// What had to be left out. Counted here, never by the model.
+    #[serde(skip)]
+    pub left_out: LeftOut,
+}
+
+/// Changed files and open failures that a summary has no room for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    pub files: usize,
+    pub failures: usize,
+}
+
+impl LeftOut {
+    fn line(self) -> Option<String> {
+        let part = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}"));
+        let parts: Vec<String> = [
+            part(self.files, "changed file(s)"),
+            part(self.failures, "earlier failure(s) without a later success"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -321,7 +349,19 @@ const DIGEST_SECTIONS: &[&str] = &[
     "Key findings:",
     "Work in progress:",
     "Next steps:",
+    LEFT_OUT,
 ];
+
+/// The heading of [`LeftOut`]. [`parse`] skips what stands below it: the next
+/// summary counts for itself.
+const LEFT_OUT: &str = "Not listed for lack of room:";
+
+/// How an open failure taken from the ledger begins. The next summary takes
+/// them from the ledger again, so an absorbed one is not carried on.
+const STILL_FAILING: &str = "no success since: ";
+
+/// The most open failures added from the ledger.
+const MOST_FAILURES: usize = 2;
 
 /// A rendered summary (a compaction's or a fold's) read back into its
 /// fields. A fold's goal and outcome become one confirmed fact and its key
@@ -490,7 +530,8 @@ pub fn absorb(items: &[LedgerItem], replaced: &[String], fresh: Digest) -> Diges
             }
         }
         for e in d.errors {
-            if !out.errors.iter().any(|x| x.error == e.error) {
+            if !e.error.starts_with(STILL_FAILING) && !out.errors.iter().any(|x| x.error == e.error)
+            {
                 out.errors.push(e);
             }
         }
@@ -500,10 +541,53 @@ pub fn absorb(items: &[LedgerItem], replaced: &[String], fresh: Digest) -> Diges
             }
         }
     }
-    extend(
-        &mut out.files_modified,
-        modified_files(items, &expand(items, replaced)),
-    );
+    let stretch = expand(items, replaced);
+    extend(&mut out.files_modified, modified_files(items, &stretch));
+    if !out.errors.iter().any(|e| e.status == "unresolved") {
+        let mut failing = still_failing(items, &stretch);
+        let rest = failing.split_off(failing.len().min(MOST_FAILURES));
+        out.left_out.failures = rest.len();
+        out.errors
+            .extend(failing.into_iter().map(|error| DigestError {
+                error,
+                status: "unresolved".into(),
+            }));
+    }
+    out
+}
+
+/// Failed calls among `ids`, the newest first, whose tool never succeeded on
+/// the same target afterwards, in the replaced stretch or after it.
+fn still_failing(items: &[LedgerItem], ids: &[String]) -> Vec<String> {
+    let set: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let calls = calls_by_id(items);
+    let mut settled: HashSet<(String, String)> = HashSet::new();
+    let mut out = Vec::new();
+    for result in items
+        .iter()
+        .rev()
+        .filter(|i| i.kind == ItemKind::ToolResult)
+    {
+        let Some(call) = result.refs.first().and_then(|id| calls.get(id)) else {
+            continue;
+        };
+        let target = ["path", "command"]
+            .iter()
+            .find_map(|key| call.arguments.get(key).and_then(|v| v.as_str()))
+            .unwrap_or_default();
+        // The first one seen from the end decides for the earlier ones.
+        if settled.insert((call.function_name.clone(), target.to_string()))
+            && set.contains(result.id.as_str())
+            && is_failure(&result.content)
+        {
+            out.push(format!(
+                "{STILL_FAILING}{} {} -> {}",
+                call.function_name,
+                one_line(target, 120),
+                first_line(&result.content, 80)
+            ));
+        }
+    }
     out
 }
 
@@ -1071,10 +1155,15 @@ fn drop_least_needed(digest: &mut Digest) -> bool {
         }
         return true;
     }
-    digest.files_modified.pop().is_some()
-        || digest.errors.pop().is_some()
-        || digest.in_progress.pop().is_some()
-        || digest.next_steps.pop().is_some()
+    if digest.files_modified.pop().is_some() {
+        digest.left_out.files += 1;
+        return true;
+    }
+    if digest.errors.pop().is_some() {
+        digest.left_out.failures += 1;
+        return true;
+    }
+    digest.in_progress.pop().is_some() || digest.next_steps.pop().is_some()
 }
 
 /// Shrink a digest, the least needed entries first, until `render` of it is
@@ -1151,6 +1240,9 @@ pub fn render(digest: &Digest, handles: &str, replaced_count: usize) -> String {
     }
     list(&mut out, "Work in progress", &digest.in_progress);
     list(&mut out, "Next steps", &digest.next_steps);
+    if let Some(line) = digest.left_out.line() {
+        out.push_str(&format!("{LEFT_OUT}\n- {line}\n"));
+    }
     out
 }
 
@@ -1771,6 +1863,10 @@ mod tests {
         // It outlasts everything else when the digest is trimmed.
         let wip = Digest {
             in_progress: first.in_progress.clone(),
+            left_out: LeftOut {
+                files: first.files_modified.len(),
+                failures: 0,
+            },
             ..Digest::default()
         };
         let tiny = fit(
@@ -1861,6 +1957,8 @@ mod tests {
                 assert_eq!(digest.next_steps, whole.next_steps);
             }
         }
+        assert_eq!(digest.left_out.files, whole.files_modified.len());
+        digest.left_out = LeftOut::default();
         assert_eq!(digest, Digest::default());
     }
 
@@ -1963,5 +2061,70 @@ mod tests {
             "[Summary of your own earlier work in this conversation, in place of 12 items."
         ));
         assert!(text.contains("context_recall with handle \"ctx_1..ctx_9\" lists them"));
+    }
+
+    /// Two failures, one of them settled later, and a summary cut to its cap.
+    #[test]
+    fn open_failures_and_changed_files_are_named_or_counted() {
+        let run = |cmd: &str| json!({ "command": cmd });
+        let bad = "error (non_zero_exit): exit code 1";
+        let mut items = vec![item("r0", ItemKind::UserMessage, "task", &[])];
+        for (n, (cmd, result)) in [
+            ("test a", bad),
+            ("test b", bad),
+            ("test c", bad),
+            ("test d", bad),
+            ("test a", "exit code 0"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let id = format!("c{n}");
+            let step = format!("r{}", n + 1);
+            items.push(item(
+                &step,
+                ItemKind::ToolCall,
+                &calls(&[(&id, "run_command", run(cmd))]),
+                &[&id],
+            ));
+            items.push(item(
+                &step,
+                ItemKind::ToolResult,
+                result,
+                &[&id, "run_command"],
+            ));
+        }
+        assert!(is_failure(bad));
+        // The success stands after the replaced stretch.
+        let replaced: Vec<String> = items[1..9].iter().map(|i| i.id.clone()).collect();
+        let digest = absorb(&items, &replaced, Digest::default());
+        let errors: Vec<&str> = digest.errors.iter().map(|e| e.error.as_str()).collect();
+        assert_eq!(errors.len(), 2);
+        assert!(errors[0].contains("test d") && errors[1].contains("test c"));
+        assert_eq!(digest.left_out.failures, 1);
+        let text = render(&digest, "", 0);
+        assert!(text.contains("- 1 earlier failure(s) without a later success"));
+        assert_eq!(parse(&text).left_out, LeftOut::default(), "counted anew");
+        assert_eq!(parse(&text).errors, digest.errors);
+        // What the model itself calls unresolved is enough, as in a fold.
+        let named = Digest {
+            errors: vec![DigestError {
+                error: "test b fails".into(),
+                status: "unresolved".into(),
+            }],
+            ..Digest::default()
+        };
+        assert_eq!(absorb(&items, &replaced, named).errors.len(), 1);
+
+        let many = Digest {
+            files_modified: (0..200).map(|n| format!("src/module_{n}.rs")).collect(),
+            ..digest
+        };
+        let small = fit(many, 300);
+        let text = render(&small, "", 0);
+        assert!(estimate::text_tokens(&text) <= 300);
+        assert_eq!(small.files_modified.len() + small.left_out.files, 200);
+        assert!(text.contains(&format!("- {} changed file(s)", small.left_out.files)));
+        assert_eq!(small.errors.len(), 2);
     }
 }

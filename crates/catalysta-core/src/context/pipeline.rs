@@ -52,6 +52,9 @@ pub struct StepOptions<'a> {
     pub todo_list: bool,
     /// A line to stand below that list.
     pub todo_hint: Option<&'a str>,
+    /// What the last check of the goal left open, shown below the list, or in
+    /// its place when there is none. Like the list it is never an item.
+    pub open_findings: Option<&'a str>,
     /// Tool definitions offered to the model (the OpenAI `tools` array). They
     /// count toward the guard's estimate.
     pub tools: &'a [serde_json::Value],
@@ -318,6 +321,8 @@ pub struct FoldReport {
     pub completion_tokens: u64,
     /// Whether the server rejected a summarizer request as too long.
     pub summarizer_overflow: bool,
+    /// The time the fold took, its requests included, in milliseconds.
+    pub millis: u64,
 }
 
 /// What a compaction did (EXP-1 M5 and M3; first-pass validity for AC-EX-6).
@@ -342,6 +347,8 @@ pub struct CompactionReport {
     /// Whether a summarizer request was rejected as too long by the server
     /// (counted as a server overflow, AC-CX-1).
     pub summarizer_overflow: bool,
+    /// The time the compaction took, its requests included, in milliseconds.
+    pub millis: u64,
 }
 
 /// How full a conversation's context is, for the context meter.
@@ -834,6 +841,10 @@ pub fn run_step_in_slot(
         })
     } else {
         None
+    };
+    let todo_block = match (todo_block, options.open_findings) {
+        (Some(list), Some(open)) => Some(format!("{list}\n\n{open}")),
+        (list, open) => list.or(open.map(str::to_string)),
     };
     let fixed_tokens = estimate::tools_tokens(tools)
         .saturating_add(todo_block.as_deref().map_or(0, estimate::item_tokens));
@@ -1536,6 +1547,7 @@ fn compact_now(
     settings: &CompactionSettings,
     on_event: &mut dyn FnMut(TurnEvent),
 ) -> Result<Option<CompactionReport>, TurnError> {
+    let started = std::time::Instant::now();
     let deps = ctx.deps;
     let current = view::compute(items, operations);
     let cap = (u64::from(ctx.budget.input_budget) * u64::from(settings.summary_cap_percent) / 100)
@@ -1574,6 +1586,7 @@ fn compact_now(
         completion_tokens: 0,
         summary_tokens: 0,
         summarizer_overflow: false,
+        millis: 0,
     };
     let thinking = thinking_plan(deps.profile);
     let options = ChatOptions {
@@ -1696,6 +1709,7 @@ fn compact_now(
             summary = trimmed;
         }
     }
+    report.millis = started.elapsed().as_millis() as u64;
     report.summary_tokens = summary.token_estimate;
     let operation = super::NewOperation::new(
         OperationKind::Compact,
@@ -1817,6 +1831,7 @@ fn fold_one(
     candidate: folding::Candidate,
     on_event: &mut dyn FnMut(TurnEvent),
 ) -> Result<Option<FoldReport>, TurnError> {
+    let started = std::time::Instant::now();
     let deps = ctx.deps;
     let ids = &candidate.shown;
     let branch = &candidate.branch;
@@ -1836,6 +1851,7 @@ fn fold_one(
         prompt_tokens: 0,
         completion_tokens: 0,
         summarizer_overflow: false,
+        millis: 0,
     };
 
     // The summarizer reads the originals (D-064(4)); a branch that does not
@@ -1963,6 +1979,7 @@ fn fold_one(
         text,
     );
     summary.refs = ids.clone();
+    report.millis = started.elapsed().as_millis() as u64;
     report.summary_tokens = summary.token_estimate;
     // Worthwhile (`CX-4`): enough saved, and small against the original.
     let saved = candidate.view_tokens.saturating_sub(summary.token_estimate);

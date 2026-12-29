@@ -54,6 +54,11 @@ pub struct Plan {
     /// list; 0 for never. Absent: as in the app's agent.
     #[serde(default)]
     pub todo_nudge_after: Option<u32>,
+    /// The share of a run's time, in percent, that is kept for a last check of
+    /// the goal and repairs, in every arm (D-115); 0 for none. Absent: as in
+    /// the app's agent.
+    #[serde(default)]
+    pub reserve_percent: Option<u32>,
     /// What finished work is checked against, in every arm (D-106). Absent: no
     /// check. The agent sees it, so it says nothing of the hidden suites.
     #[serde(default)]
@@ -351,6 +356,9 @@ impl Plan {
         {
             bail!("a goal's commands may not use the hidden suite");
         }
+        if self.reserve_percent.is_some_and(|share| share > 50) {
+            bail!("reserve_percent may be at most 50");
+        }
         if self.arms.is_empty() {
             bail!("the plan names no arms");
         }
@@ -503,5 +511,8 @@ mod tests {
         plan(goal).check().unwrap();
         let hidden = serde_json::json!({"goal": {"checks": ["& ./.exp-suite/run.ps1"]}});
         assert!(plan(hidden).check().is_err());
+        assert!(plan(serde_json::json!({"reserve_percent": 90}))
+            .check()
+            .is_err());
     }
 }

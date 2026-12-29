@@ -15,16 +15,23 @@
 //! 3. Without either, a bare reply after changed files is questioned once:
 //!    it often announces work instead of ending it.
 //!
+//! A run that never wants to finish would never be checked, so its goal is also
+//! checked once when little of its time is left ([`Finish::low_time`], D-115).
+//! What a check found open stands at the end of every request until the next
+//! one ([`Finish::open_findings`]), where no compaction reaches it.
+//!
 //! The limits end the refusals, never the run's own limits: a run that cannot
 //! meet its goal ends as finished with the goal `unmet`, and its report says so.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use super::goal::{self, Finding, Goal, GoalStatus, Material};
+use super::baseline::{is_data, Baseline, Versions};
+use super::goal::{self, Finding, Goal, GoalStatus, Material, Verdict};
 use super::AgentDeps;
 use crate::context::compaction::cap_text;
 use crate::context::pipeline::TurnError;
@@ -33,6 +40,7 @@ use crate::context::{ItemKind, LedgerItem, LedgerStore};
 use crate::conversation::models::ToolCall;
 use crate::request_queue::CancellationHandle;
 use crate::tools::{ErrorKind, ToolContext, ToolResult};
+use crate::workspace::Workspace;
 
 /// The tool that submits finished work.
 pub const ATTEMPT_FINAL: &str = "attempt_final";
@@ -48,6 +56,14 @@ pub const MOST_TODO_REFUSALS: u32 = 2;
 /// How often an unmet goal may send the model back.
 pub const MOST_GOAL_REFUSALS: u32 = 5;
 
+/// The share of a run's time kept for a last check of its goal and for
+/// repairs, in percent (D-115).
+pub const RESERVE_PERCENT: u32 = 15;
+
+/// How long one command of a goal may run. A build with its tests takes longer
+/// than the default of `run_command`.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+
 /// Wanting to finish this often in a row with nothing done in between ends
 /// the refusals.
 const MOST_IDLE: u32 = 2;
@@ -55,6 +71,11 @@ const MOST_IDLE: u32 = 2;
 /// How many of the last commands, and how many documents, the check is shown.
 const MOST_COMMANDS: usize = 8;
 const MOST_DOCUMENTS: usize = 6;
+/// How many changed files the check is shown; the rest it is told of by name.
+const MOST_CHANGES: usize = 40;
+
+/// How much of each open finding every request repeats, in characters.
+const FINDING_CHARS: usize = 300;
 
 const FILE_CHANGE_TOOLS: &[&str] = &["edit_file", "write_file", "delete_file"];
 
@@ -70,6 +91,10 @@ pub struct FinishOptions {
     pub nudge_after: u32,
     /// Check finished work against this goal, with or without the tools.
     pub goal: Option<Goal>,
+    /// The share of the run's time, in percent, from which on the goal is
+    /// checked although the model still works; 0 for never. See
+    /// [`RESERVE_PERCENT`].
+    pub reserve_percent: u32,
 }
 
 /// One successful `todo_write`, to see whether the list went stale.
@@ -107,6 +132,8 @@ pub struct FinishReport {
     /// Separate checks of the goal, and their tokens, which are part of the
     /// run's total.
     pub goal_reviews: u32,
+    /// Whether the goal was checked because the time ran low.
+    pub low_time_check: bool,
     pub review_prompt_tokens: u64,
     pub review_completion_tokens: u64,
     /// The time the goal took: its commands and the separate checks.
@@ -114,7 +141,7 @@ pub struct FinishReport {
     pub review_time: Duration,
     /// `None` when the run has no goal.
     pub goal: Option<GoalStatus>,
-    /// What the last check found missing.
+    /// What the last check found missing, or could not see.
     pub findings: Vec<Finding>,
 }
 
@@ -217,15 +244,27 @@ pub enum Judgement {
     GoOn(String),
 }
 
+/// A command that ran, and the workspace right after it, if that is known.
+struct Ran {
+    command: String,
+    output: String,
+    after: Option<Rc<Versions>>,
+}
+
 /// Judges each time the model wants to finish.
 pub struct Finish<'a> {
     options: &'a FinishOptions,
     request: &'a str,
     pub report: FinishReport,
+    /// The workspace as the run found it; only with a goal.
+    start: Option<Baseline>,
+    /// Files that the run changed with a file tool.
     changed: Vec<String>,
     /// Documents that the run read and did not write.
     read: Vec<String>,
-    commands: Vec<(String, String)>,
+    commands: Vec<Ran>,
+    /// The workspace when the goal was last found met.
+    met_at: Option<Rc<Versions>>,
     /// Whether anything ran or changed since the last refusal over the goal.
     worked: bool,
     idle: u32,
@@ -255,12 +294,15 @@ impl<'a> Finish<'a> {
                 goal_refusals: 0,
                 reply_questions: 0,
                 goal_reviews: 0,
+                low_time_check: false,
                 review_prompt_tokens: 0,
                 review_completion_tokens: 0,
                 review_time: Duration::ZERO,
                 goal: goal.map(|_| GoalStatus::NotChecked),
                 findings: Vec::new(),
             },
+            start: None,
+            met_at: None,
             changed: Vec::new(),
             read: Vec::new(),
             commands: Vec::new(),
@@ -275,8 +317,57 @@ impl<'a> Finish<'a> {
         }
     }
 
+    /// Keep the workspace as it is now: what the run changes is measured
+    /// against it. Without a goal nobody asks, so nothing is kept.
+    pub fn begin(&mut self, deps: &AgentDeps<'_>) {
+        if self.report.goal.is_some() {
+            self.start = Some(Baseline::take(deps.workspace));
+        }
+    }
+
+    /// The files changed by a file tool, spelled as the workspace spells them.
+    fn written(&self, deps: &AgentDeps<'_>) -> Vec<String> {
+        self.changed
+            .iter()
+            .map(|path| {
+                deps.workspace
+                    .resolve(path)
+                    .map_or_else(|_| path.clone(), |found| deps.workspace.relative(&found))
+            })
+            .collect()
+    }
+
+    /// The workspace's files now; `None` without a start to compare with.
+    fn now(&mut self, deps: &AgentDeps<'_>) -> Option<Rc<Versions>> {
+        let written = self.written(deps);
+        let start = self.start.as_mut()?;
+        Some(Rc::new(start.scan(deps.workspace, &written)))
+    }
+
+    /// Whether the goal was met and the work has not changed since.
+    fn still_met(&mut self, deps: &AgentDeps<'_>) -> bool {
+        if self.report.goal != Some(GoalStatus::Met) {
+            return false;
+        }
+        let (Some(then), Some(now)) = (self.met_at.clone(), self.now(deps)) else {
+            return !self.worked;
+        };
+        let written = self.written(deps);
+        self.start
+            .as_ref()
+            .is_some_and(|start| start.outdating(&then, &now, &written).is_empty())
+    }
+
+    /// Settle how the goal stands at the run's end: a goal that was met before
+    /// the last change is not known to be met.
+    pub fn end(&mut self, deps: &AgentDeps<'_>) {
+        if self.report.goal == Some(GoalStatus::Met) && !self.still_met(deps) {
+            self.report.goal = Some(GoalStatus::Unverified);
+        }
+    }
+
     /// Take in a finished call.
-    pub fn observe(&mut self, call: &ToolCall, result: &ToolResult) {
+    pub fn observe(&mut self, deps: &AgentDeps<'_>, call: &ToolCall, result: &ToolResult) {
         let tool = call.function_name.as_str();
         let ran = result.error_kind.is_none();
         if tool == "run_command" {
@@ -286,8 +377,12 @@ impl<'a> Finish<'a> {
             );
             if let (Some(command), false) = (call.arguments["command"].as_str(), refused) {
                 self.worked = true;
-                self.commands
-                    .push((command.to_string(), result.to_model_text()));
+                let after = self.now(deps);
+                self.commands.push(Ran {
+                    command: command.to_string(),
+                    output: result.to_model_text(),
+                    after,
+                });
                 if self.commands.len() > MOST_COMMANDS {
                     self.commands.remove(0);
                 }
@@ -307,7 +402,8 @@ impl<'a> Finish<'a> {
             self.changed_now = true;
             self.worked = true;
             // What ran before the change says nothing about the work as it is.
-            self.commands.clear();
+            // Where the workspace is known, the check compares it instead.
+            self.commands.retain(|ran| ran.after.is_some());
             self.read.retain(|p| *p != path);
             if !self.changed.contains(&path) {
                 self.changed.push(path);
@@ -446,6 +542,86 @@ impl<'a> Finish<'a> {
         )))
     }
 
+    /// What the last check left open, for the end of every request.
+    pub fn open_findings(&self) -> Option<String> {
+        if self.report.findings.is_empty() {
+            return None;
+        }
+        let lines: Vec<String> = self
+            .report
+            .findings
+            .iter()
+            .map(|finding| {
+                let line = goal::list(std::slice::from_ref(finding));
+                let line = line.split_whitespace().skip(1).collect::<Vec<_>>();
+                let line = line.join(" ");
+                let short: String = line.chars().take(FINDING_CHARS).collect();
+                format!("- {short}")
+            })
+            .collect();
+        Some(format!(
+            "[Open since the last check of the goal, kept by Catalysta. What you have settled \
+             since then still stands here until the next check.]\n{}",
+            lines.join("\n")
+        ))
+    }
+
+    /// Check the goal because only `left` of the run's time remains. Returns
+    /// what the model is told.
+    ///
+    /// # Errors
+    /// When the run is cancelled or the ledger fails.
+    pub fn low_time(
+        &mut self,
+        deps: &AgentDeps<'_>,
+        conversation_id: &str,
+        left: Duration,
+        cancel: &CancellationHandle,
+    ) -> Result<Option<String>, TurnError> {
+        let Some(goal) = self.options.goal.as_ref().filter(|g| !g.is_empty()) else {
+            return Ok(None);
+        };
+        self.report.low_time_check = true;
+        let end = if self.options.tools {
+            format!("call {ATTEMPT_FINAL}")
+        } else {
+            "reply with your summary".to_string()
+        };
+        let started = Instant::now();
+        // Nothing to look at again when the last check still says it all.
+        let known = !self.worked && self.report.goal != Some(GoalStatus::NotChecked);
+        if !known && !self.still_met(deps) {
+            // At most half of what is left, so that repairs stay possible.
+            let judged = self.look(
+                deps,
+                conversation_id,
+                goal,
+                "(The agent is still working. This check is made because its time runs low.)",
+                left / 2,
+                cancel,
+            );
+            self.report.review_time += started.elapsed();
+            judged?;
+        }
+        let left = left.saturating_sub(started.elapsed()).as_secs() / 60;
+        let time = format!("{SENDER} About {left} minutes are left of this run.");
+        Ok(Some(match self.report.goal {
+            Some(GoalStatus::Met) => format!(
+                "{time} The goal was checked just now and is met. Start nothing new: {end} now."
+            ),
+            _ if self.report.findings.is_empty() => format!(
+                "{time} Finish what you are doing, leave the work in a state that runs, and then \
+                 {end}."
+            ),
+            _ => format!(
+                "{time} So the work was checked as it stands, and this is open:\n{}\nTake the \
+                 most serious point first and start nothing new. Leave the work in a state that \
+                 runs, and then {end}.",
+                goal::list(&self.report.findings)
+            ),
+        }))
+    }
+
     fn check_goal(
         &mut self,
         deps: &AgentDeps<'_>,
@@ -455,77 +631,113 @@ impl<'a> Finish<'a> {
         timeout: Duration,
         cancel: &CancellationHandle,
     ) -> Result<Judgement, TurnError> {
-        // A goal that was met stays met until something changes or runs.
-        if !self.worked && self.report.goal == Some(GoalStatus::Met) {
+        // A goal that was met stays met until the work changes.
+        if self.still_met(deps) {
             return Ok(Judgement::Accept);
         }
         if !self.worked {
             self.idle += 1;
-            if self.idle >= MOST_IDLE {
+            // Nothing open means that the last check gave no usable answer.
+            if self.idle >= MOST_IDLE || self.report.findings.is_empty() {
                 return Ok(Judgement::Accept);
             }
-            return Ok(self.unmet(
-                "The goal is still not met, and nothing was changed or run since the last check. \
+            return Ok(self.send_back(
+                "The goal is still not shown to be met, and nothing was changed or run since the last check. \
                  What it found:"
                     .to_string(),
             ));
         }
         self.idle = 0;
+        self.look(deps, conversation_id, goal, message, timeout, cancel)?;
+        Ok(match self.report.goal {
+            Some(GoalStatus::Unmet) => self.send_back(
+                "The goal is not met yet. A check of the work as it is now found:".to_string(),
+            ),
+            Some(GoalStatus::CannotTell) => self.send_back(
+                "Nothing wrong was found, but these points of the goal are not shown to hold. \
+                 Run something that shows each of them, so that its output can be read:"
+                    .to_string(),
+            ),
+            _ => Judgement::Accept,
+        })
+    }
+
+    /// Run the goal's commands and make the separate check. The result stands
+    /// in the report.
+    fn look(
+        &mut self,
+        deps: &AgentDeps<'_>,
+        conversation_id: &str,
+        goal: &Goal,
+        message: &str,
+        timeout: Duration,
+        cancel: &CancellationHandle,
+    ) -> Result<(), TurnError> {
         let earlier = std::mem::take(&mut self.report.findings);
+        // Until this look is over, nothing is known of the work as it is.
+        self.report.goal = Some(GoalStatus::Unverified);
+        self.worked = false;
+        let mut passed = Vec::new();
         for command in &goal.checks {
-            if let Some(output) = failed_check(deps, command, timeout, cancel)? {
-                self.report.findings.push(Finding {
-                    requirement: format!("this command succeeds: {command}"),
-                    problem: format!("it failed with\n{output}"),
-                    check: String::new(),
-                });
+            match run_check(deps, command, timeout, cancel)? {
+                Ok(output) => passed.push((
+                    format!("{command} (run just now by Catalysta, it succeeded)"),
+                    output,
+                )),
+                Err(finding) => self.report.findings.push(finding),
             }
         }
         if !self.report.findings.is_empty() {
-            return Ok(self.unmet("The goal is not met yet:".to_string()));
+            let wrong = |f: &Finding| f.result == Verdict::Wrong;
+            self.report.goal = Some(if self.report.findings.iter().any(wrong) {
+                GoalStatus::Unmet
+            } else {
+                GoalStatus::CannotTell
+            });
+            return Ok(());
         }
         if goal.text.trim().is_empty() {
-            return Ok(self.met());
+            self.met(deps);
+            return Ok(());
         }
-        let review = goal::review(
-            deps,
-            conversation_id,
-            &self.material(deps, goal, message, earlier, cancel),
-            cancel,
-        )?;
+        let mut material = self.material(deps, goal, message, earlier, cancel);
+        if material.changes.is_empty() && material.commands.is_empty() && passed.is_empty() {
+            self.report.findings.push(Finding {
+                requirement: goal.text.trim().to_string(),
+                result: Verdict::CannotTell,
+                problem: "no file was changed and no command was run, so nothing shows it"
+                    .to_string(),
+                check: String::new(),
+            });
+            self.report.goal = Some(GoalStatus::CannotTell);
+            return Ok(());
+        }
+        material.commands.splice(0..0, passed);
+        let review = goal::review(deps, conversation_id, &material, cancel)?;
         self.report.goal_reviews += 1;
         self.report.review_prompt_tokens += review.prompt_tokens;
         self.report.review_completion_tokens += review.completion_tokens;
-        match review.findings {
-            None => {
-                self.report.goal = Some(GoalStatus::Unverified);
-                Ok(Judgement::Accept)
-            }
-            Some(findings) if findings.is_empty() => Ok(self.met()),
-            Some(findings) => {
-                self.report.findings = findings;
-                Ok(self.unmet(
-                    "The goal is not met yet. A separate check read your changes and found:"
-                        .to_string(),
-                ))
-            }
+        let status = review.status();
+        if status == GoalStatus::Met {
+            self.met(deps);
+            return Ok(());
         }
+        self.report.goal = Some(status);
+        self.report.findings = review.findings.unwrap_or_default();
+        Ok(())
     }
 
-    fn met(&mut self) -> Judgement {
+    fn met(&mut self, deps: &AgentDeps<'_>) {
         self.report.goal = Some(GoalStatus::Met);
-        self.worked = false;
-        Judgement::Accept
+        self.met_at = self.now(deps);
     }
 
-    /// Send the model back with what is missing, or give up on the goal.
-    fn unmet(&mut self, opening: String) -> Judgement {
-        self.report.goal = Some(GoalStatus::Unmet);
+    /// Send the model back with what is open, or give up on the goal.
+    fn send_back(&mut self, opening: String) -> Judgement {
         if self.report.goal_refusals >= MOST_GOAL_REFUSALS {
             return Judgement::Accept;
         }
         self.report.goal_refusals += 1;
-        self.worked = false;
         let again = if self.options.tools {
             format!("call {ATTEMPT_FINAL} again")
         } else {
@@ -539,35 +751,87 @@ impl<'a> Finish<'a> {
         ))
     }
 
-    fn material(
+    /// The changed files with their changes, the agent's own first and what
+    /// programs wrote last.
+    fn changes(
         &self,
+        deps: &AgentDeps<'_>,
+        now: Option<&Versions>,
+        written: &[String],
+        cancel: &CancellationHandle,
+    ) -> Vec<(String, String)> {
+        let (Some(start), Some(now)) = (&self.start, now) else {
+            return Vec::new();
+        };
+        let mut changed = start.changed(now);
+        changed.sort_by_key(|(name, _)| (!written.contains(name), is_data(name)));
+        let rest = changed.split_off(changed.len().min(MOST_CHANGES));
+        let mut out: Vec<(String, String)> = changed
+            .into_iter()
+            .map(|(name, how)| {
+                let text = start.describe(&name, how, deps.workspace, cancel);
+                (name, text)
+            })
+            .collect();
+        if !rest.is_empty() {
+            let names: Vec<String> = rest.into_iter().map(|(name, _)| name).collect();
+            out.push(("Not shown, only named".to_string(), names.join("\n")));
+        }
+        out
+    }
+
+    /// The last commands with their output, or with why it is outdated.
+    fn evidence(&self, now: Option<&Versions>, written: &[String]) -> Vec<(String, String)> {
+        self.commands
+            .iter()
+            .map(|ran| {
+                let newer = match (&self.start, &ran.after, now) {
+                    (Some(start), Some(after), Some(now)) => start.outdating(after, now, written),
+                    _ => Vec::new(),
+                };
+                let output = if newer.is_empty() {
+                    ran.output.clone()
+                } else {
+                    format!(
+                        "(outdated, so its output is left out: {} changed after it)",
+                        newer.join(", ")
+                    )
+                };
+                (ran.command.clone(), output)
+            })
+            .collect()
+    }
+
+    fn material(
+        &mut self,
         deps: &AgentDeps<'_>,
         goal: &Goal,
         message: &str,
         earlier: Vec<Finding>,
         cancel: &CancellationHandle,
     ) -> Material {
-        let mut documents = goal::named_documents(self.request, deps);
-        for path in &self.read {
-            if !documents.contains(path) {
-                documents.push(path.clone());
-            }
-        }
+        let now = self.now(deps);
+        let written = self.written(deps);
+        let mut documents =
+            goal::named_documents(&format!("{}\n{}", goal.text, self.request), deps);
         documents.retain(|path| !self.changed.contains(path));
         documents.truncate(MOST_DOCUMENTS);
+        let mut also_read = self.read.clone();
+        also_read.retain(|path| !documents.contains(path));
+        also_read.truncate(MOST_DOCUMENTS - documents.len());
+        let texts = |paths: Vec<String>| {
+            paths
+                .into_iter()
+                .filter_map(|path| goal::read(&path, deps).map(|text| (path, text)))
+                .collect()
+        };
         Material {
             goal: goal.text.clone(),
             request: self.request.to_string(),
-            documents: documents
-                .into_iter()
-                .filter_map(|path| goal::read(&path, deps).map(|text| (path, text)))
-                .collect(),
-            changes: self
-                .changed
-                .iter()
-                .map(|path| (path.clone(), goal::changes_to(path, deps, cancel)))
-                .collect(),
-            commands: self.commands.clone(),
+            documents: texts(documents),
+            also_read: texts(also_read),
+            changes: self.changes(deps, now.as_deref(), &written, cancel),
+            commands: self.evidence(now.as_deref(), &written),
             earlier,
             message: message.to_string(),
         }
@@ -575,9 +839,11 @@ impl<'a> Finish<'a> {
 }
 
 /// What the separate check of a goal says about a finished run, made again from
-/// its ledger and its folder (K-069). `items` give the request, the files
-/// changed, the documents read, the last commands and the last message; `deps`
-/// give the folder and the model, and a ledger that takes the new usage.
+/// its ledger and its folders (K-069). `items` give the request, the documents
+/// read, the last commands and the last message; `start` is the folder as the
+/// run found it; `deps` give the folder as it left it and the model, and a
+/// ledger that takes the new usage. Without `commands` their output is left
+/// out: that of a run whose folder was repaired later speaks of the old state.
 ///
 /// # Errors
 /// When the ledger holds no request, is not readable, or the run is cancelled.
@@ -586,6 +852,8 @@ pub fn recheck(
     conversation_id: &str,
     items: &[LedgerItem],
     goal: &Goal,
+    start: &Workspace,
+    commands: bool,
     cancel: &CancellationHandle,
 ) -> Result<goal::Review, TurnError> {
     let request = items
@@ -616,40 +884,59 @@ pub fn recheck(
                         }
                     }
                     if let Some(result) = results.get(call.id.as_str()) {
-                        finish.observe(call, &ToolResult::from_model_text(result));
+                        finish.observe(deps, call, &ToolResult::from_model_text(result));
                     }
                 }
             }
             _ => {}
         }
     }
+    if !commands {
+        finish.commands.clear();
+    }
+    finish.start = Some(Baseline::take(start));
     let material = finish.material(deps, goal, &message, Vec::new(), cancel);
     goal::review(deps, conversation_id, &material, cancel)
 }
 
-/// How much of a failed command's output the model is shown, in tokens.
-const FAILED_OUTPUT_TOKENS: u32 = 600;
+/// How much of the output of a goal's command is shown, in tokens.
+const CHECK_OUTPUT_TOKENS: u32 = 600;
 
-/// Run a command of the goal as the harness: what it printed if it failed.
-fn failed_check(
+/// Run a command of the goal as the harness: what it printed, or the finding
+/// when it failed or did not end in time.
+fn run_check(
     deps: &AgentDeps<'_>,
     command: &str,
     timeout: Duration,
     cancel: &CancellationHandle,
-) -> Result<Option<String>, TurnError> {
+) -> Result<Result<String, Finding>, TurnError> {
+    let timeout = timeout.min(CHECK_TIMEOUT);
     let call = ToolCall {
         id: crate::context::new_id("chk"),
         function_name: "run_command".to_string(),
-        arguments: json!({ "command": command }),
+        arguments: json!({ "command": command, "timeout_seconds": timeout.as_secs().max(1) }),
     };
     let ctx = ToolContext::new(deps.workspace, cancel, timeout);
     let result = deps.registry.call(&call, &ctx);
+    let output = cap_text(&result.to_model_text(), CHECK_OUTPUT_TOKENS);
+    let finding = |result, problem| {
+        Ok(Err(Finding {
+            requirement: format!("this command succeeds: {command}"),
+            result,
+            problem,
+            check: String::new(),
+        }))
+    };
     match result.error_kind {
-        None => Ok(None),
+        None => Ok(Ok(output)),
         Some(ErrorKind::Cancelled) => Err(TurnError::Cancelled),
-        Some(_) => Ok(Some(cap_text(
-            &result.to_model_text(),
-            FAILED_OUTPUT_TOKENS,
-        ))),
+        Some(ErrorKind::Timeout) => finding(
+            Verdict::CannotTell,
+            format!(
+                "it did not end within {} seconds\n{output}",
+                timeout.as_secs()
+            ),
+        ),
+        Some(_) => finding(Verdict::Wrong, format!("it failed with\n{output}")),
     }
 }

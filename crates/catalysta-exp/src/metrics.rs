@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use catalysta_core::agent::StopReason;
+use catalysta_core::agent::{Ending, StopReason};
 use serde::{Deserialize, Serialize};
 
 use crate::plan::Workload;
@@ -118,6 +118,39 @@ pub struct RunMetrics {
     pub append_writes: u32,
     #[serde(default)]
     pub cut_off_writes: u32,
+    /// How the run ended: `verified`, `unverified`, `goal_unmet`,
+    /// `out_of_resources` or `failed` (D-116). `None` in older records, as are
+    /// the goal's state and the numbers below.
+    #[serde(default)]
+    pub ending: Option<Ending>,
+    /// How the goal stood at the end; `None` also without a goal.
+    #[serde(default)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    pub goal_reviews: u32,
+    #[serde(default)]
+    pub goal_refusals: u32,
+    #[serde(default)]
+    pub low_time_check: bool,
+    /// The two parts of M3, and the goal check's share of each.
+    #[serde(default)]
+    pub prompt_tokens: u64,
+    #[serde(default)]
+    pub completion_tokens: u64,
+    #[serde(default)]
+    pub review_prompt_tokens: u64,
+    #[serde(default)]
+    pub review_completion_tokens: u64,
+    /// Seconds spent on the goal, and on compactions and folds.
+    #[serde(default)]
+    pub review_secs: f64,
+    #[serde(default)]
+    pub summary_secs: f64,
+    /// M8's recalls and re-reads that went after folded content.
+    #[serde(default)]
+    pub recalls_of_folded: u32,
+    #[serde(default)]
+    pub rereads_of_folded: u32,
 }
 
 fn percentile(sorted: &[f64], p: f64) -> f64 {
@@ -211,8 +244,29 @@ impl RunMetrics {
             hidden_material_flags: record.hidden_material_flags.len() as u32,
             append_writes: report.append_writes,
             cut_off_writes: report.cut_off_writes,
+            ending: Some(report.ending()),
+            goal: report.finish.goal.map(|goal| word(&goal)),
+            goal_reviews: report.finish.goal_reviews,
+            goal_refusals: report.finish.goal_refusals,
+            low_time_check: report.finish.low_time_check,
+            prompt_tokens: report.prompt_tokens,
+            completion_tokens: report.completion_tokens,
+            review_prompt_tokens: report.finish.review_prompt_tokens,
+            review_completion_tokens: report.finish.review_completion_tokens,
+            review_secs: report.finish.review_time.as_secs_f64(),
+            summary_secs: report.summary_time.as_secs_f64(),
+            recalls_of_folded: report.recalls_of_folded,
+            rereads_of_folded: report.rereads_of_folded,
         }
     }
+}
+
+/// The word that a state is recorded as.
+fn word<T: Serialize>(state: &T) -> String {
+    serde_json::to_value(state)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
 }
 
 /// The Wilson score interval for `k` successes in `n` trials at 95%.
@@ -293,11 +347,13 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
          m12_early_share,m13_declared_done,m13_hit_cap,m13_longest_quiet_steps,m13_stalled,\
          hidden_material_flags,append_writes,cut_off_writes,m5_fallbacks,m5_first_pass_valid,m5_trimmed,m6_attempts,m6_fallbacks,\
          m6_first_pass_valid,m6_trimmed,m6_compression,m7_mid_retention,m7_user_constraint,m7_decision,\
-         m7_incidental\n",
+         m7_incidental,ending,goal,goal_reviews,goal_refusals,low_time_check,prompt_tokens,\
+         completion_tokens,review_prompt_tokens,review_completion_tokens,review_secs,summary_secs,\
+         recalls_of_folded,rereads_of_folded\n",
     );
     for r in rows {
         csv.push_str(&format!(
-            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},{},{},{},{},{},{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n",
+            "{},{},{},{},{:?},{},{},{},{},{},{:.4},{:.4},{},{},{},{},{},{},{:.1},{:.4},{:.4},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.1},{:.1},{},{}\n",
             r.run_index,
             r.subject,
             r.repeat,
@@ -341,6 +397,19 @@ pub fn write_outputs(out_dir: &Path, rows: &[RunMetrics]) -> Result<()> {
             opt(r.m7_user_constraint.map(|(a, b)| format!("{a}/{b}"))),
             opt(r.m7_decision.map(|(a, b)| format!("{a}/{b}"))),
             opt(r.m7_incidental.map(|(a, b)| format!("{a}/{b}"))),
+            opt(r.ending.map(|ending| word(&ending))),
+            opt(r.goal.clone()),
+            r.goal_reviews,
+            r.goal_refusals,
+            r.low_time_check,
+            r.prompt_tokens,
+            r.completion_tokens,
+            r.review_prompt_tokens,
+            r.review_completion_tokens,
+            r.review_secs,
+            r.summary_secs,
+            r.recalls_of_folded,
+            r.rereads_of_folded,
         ));
     }
     std::fs::write(out_dir.join("metrics.csv"), csv).context("writing metrics.csv")?;
@@ -434,5 +503,34 @@ mod tests {
         assert_eq!(percentile(&v, 0.5), 50.0);
         assert_eq!(percentile(&v, 0.95), 95.0);
         assert_eq!(percentile(&[], 0.5), 0.0);
+    }
+
+    /// A record from before D-116 still loads, and every row has a value for
+    /// each column.
+    #[test]
+    fn old_records_load_and_rows_match_the_header() {
+        let old = serde_json::json!({
+            "runIndex": 0, "subject": "a", "repeat": 0, "arm": "B", "workload": "w2",
+            "stop": "completed", "m1Score": 0.5, "m2ServerOverflows": 0,
+            "m2TruncationWarnings": 0, "m3TotalTokens": 10, "m4MedianUtilization": 0.5,
+            "m4P95Utilization": 0.9, "m9Steps": 3, "m9WallClockSecs": 1.0,
+            "m9MalformedRate": 0.0, "m9FailedRate": 0.0, "m10Unrecoverable": 0,
+            "m11FirstRunnableStep": null, "m12EarlyShare": null, "m13DeclaredDone": true,
+            "m13HitCap": false, "m13LongestQuietSteps": 1, "m13Stalled": false
+        });
+        let row: RunMetrics = serde_json::from_value(old).unwrap();
+        assert_eq!(row.ending, None);
+        let mut new = row.clone();
+        new.ending = Some(Ending::GoalUnmet);
+        new.goal = Some("unmet".into());
+        let dir = std::env::temp_dir().join(catalysta_core::context::new_id("metrics"));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_outputs(&dir, &[row, new]).unwrap();
+        let csv = std::fs::read_to_string(dir.join("metrics.csv")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let columns: Vec<usize> = csv.lines().map(|l| l.split(',').count()).collect();
+        assert_eq!(columns.len(), 3);
+        assert!(columns.iter().all(|n| *n == columns[0]), "{columns:?}");
+        assert!(csv.lines().nth(2).unwrap().contains(",goal_unmet,unmet,"));
     }
 }

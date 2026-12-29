@@ -13,6 +13,7 @@ fn folder() -> PathBuf {
     let folder = std::env::temp_dir().join(format!("catalysta-goal-check-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join("work")).unwrap();
+    std::fs::create_dir_all(folder.join("start")).unwrap();
     folder
 }
 
@@ -50,7 +51,7 @@ fn a_recorded_run_is_checked_and_left_as_it_was() {
     std::fs::write(folder.join("work/a.py"), "x = 1").unwrap();
     std::fs::write(folder.join("script.json"), r#"{"steps": []}"#).unwrap();
     let list = folder.join("cases.json");
-    let one = r#"[{"id": "a", "ledger": "run.sqlite", "folder": "work"}]"#;
+    let one = r#"[{"id": "a", "ledger": "run.sqlite", "folder": "work", "start": "start"}]"#;
     std::fs::write(&list, one).unwrap();
     let before = std::fs::read(&database).unwrap();
 

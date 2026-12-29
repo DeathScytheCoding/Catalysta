@@ -44,6 +44,13 @@
     "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w1/chain-1/suite",
     "command": "& ./.exp-suite/run.ps1",
     "timeout_secs": 3600
+   },
+   "goal": {
+    "text": "Every requirement in the request holds, and every rule in the documents it names.",
+    "checks": [
+     "cargo build -p catalysta-core -p catalysta-exp -p catalysta-mock",
+     "cargo test -p catalysta-core -p catalysta-exp -p catalysta-mock --lib --bins -- --skip keyring"
+    ]
    }
   },
   {
@@ -70,7 +77,15 @@
     "dir": "../../../../Catalysta-exp1-hidden/exp-1-rerun/w1/chain-2/suite",
     "command": "& ./.exp-suite/run.ps1",
     "timeout_secs": 3600
+   },
+   "goal": {
+    "text": "Every requirement in the request holds, and every rule in the documents it names.",
+    "checks": [
+     "cargo build -p catalysta-core -p catalysta-exp -p catalysta-mock",
+     "cargo test -p catalysta-core -p catalysta-exp -p catalysta-mock --lib --bins -- --skip keyring"
+    ]
    }
   }
- ]
+ ],
+ "reserve_percent": 15
 }

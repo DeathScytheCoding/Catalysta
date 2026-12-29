@@ -20,6 +20,7 @@
 
 use std::time::{Duration, Instant};
 
+pub mod baseline;
 pub mod context_tools;
 pub mod finish;
 pub mod goal;
@@ -32,6 +33,7 @@ use serde::Serialize;
 use crate::context::pipeline::{
     self, GuardRefusal, NewToolResult, StepInput, TurnDeps, TurnError, TurnEvent,
 };
+use crate::context::view::ItemState;
 use crate::context::{ItemKind, OperationKind};
 use crate::conversation::models::ToolCall;
 use crate::request_queue::{CancellationHandle, Priority};
@@ -232,6 +234,12 @@ pub struct RunReport {
     pub fold_summary_tokens: u64,
     /// `read_file` calls on a path whose earlier read was truncated (M8).
     pub rereads_of_elided: u32,
+    /// Those recalls and repeated reads that went after folded content.
+    pub recalls_of_folded: u32,
+    pub rereads_of_folded: u32,
+    /// The time compactions and folds took, their requests included.
+    #[serde(with = "duration_secs")]
+    pub summary_time: Duration,
     /// Successful `write_file` calls in append mode, and `write_file` calls
     /// cut off at the output limit (K-042).
     pub append_writes: u32,
@@ -255,7 +263,38 @@ pub struct RunReport {
     pub summarizer_overflows: u32,
 }
 
+/// How a run ended, in one word (D-116).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ending {
+    /// It finished and its goal was found met.
+    Verified,
+    /// It finished, and nothing shows that the goal is met, or it has none.
+    Unverified,
+    /// It finished although its goal was found not met.
+    GoalUnmet,
+    /// Its time, steps, tokens or context ran out.
+    OutOfResources,
+    /// A failure or a cancellation ended it.
+    Failed,
+}
+
 impl RunReport {
+    pub fn ending(&self) -> Ending {
+        use goal::GoalStatus;
+        match &self.stop {
+            StopReason::Completed => match self.finish.goal {
+                Some(GoalStatus::Met) => Ending::Verified,
+                Some(GoalStatus::Unmet) => Ending::GoalUnmet,
+                _ => Ending::Unverified,
+            },
+            StopReason::LimitReached { .. } | StopReason::BudgetRefused { .. } => {
+                Ending::OutOfResources
+            }
+            StopReason::Failed { .. } | StopReason::Cancelled => Ending::Failed,
+        }
+    }
+
     pub fn total_tokens(&self) -> u64 {
         self.prompt_tokens + self.completion_tokens
     }
@@ -266,6 +305,21 @@ impl RunReport {
 pub fn run_loop(
     deps: &AgentDeps<'_>,
     config: &RunConfig<'_>,
+    cancel: &CancellationHandle,
+    on_event: &mut dyn FnMut(AgentEvent),
+) -> RunReport {
+    let mut finishing = finish::Finish::new(&config.finish, config.prompt);
+    finishing.begin(deps);
+    let mut report = run_steps(deps, config, &mut finishing, cancel, on_event);
+    finishing.end(deps);
+    report.finish.goal = finishing.report.goal;
+    report
+}
+
+fn run_steps(
+    deps: &AgentDeps<'_>,
+    config: &RunConfig<'_>,
+    finishing: &mut finish::Finish<'_>,
     cancel: &CancellationHandle,
     on_event: &mut dyn FnMut(AgentEvent),
 ) -> RunReport {
@@ -305,12 +359,15 @@ pub fn run_loop(
         fold_original_tokens: 0,
         fold_summary_tokens: 0,
         rereads_of_elided: 0,
+        recalls_of_folded: 0,
+        rereads_of_folded: 0,
+        summary_time: Duration::ZERO,
         append_writes: 0,
         cut_off_writes: 0,
         repeat_notes: 0,
         review_notes: 0,
         versions_updated: 0,
-        finish: finish::Finish::new(&config.finish, config.prompt).report,
+        finish: finishing.report.clone(),
     };
     let finish = |mut report: RunReport, stop: StopReason| {
         report.stop = stop;
@@ -378,7 +435,9 @@ pub fn run_loop(
     };
     // What the next request says beside the todo list.
     let mut todo_hint: Option<String> = None;
-    let mut finishing = finish::Finish::new(&config.finish, config.prompt);
+    // From here on the goal is checked although the model still works.
+    let reserve = limits.max_wall_clock * config.finish.reserve_percent.min(100) / 100;
+    let mut low_time_at = (reserve > Duration::ZERO).then(|| run_deadline - reserve);
     let prompt = config
         .finish
         .goal
@@ -414,6 +473,30 @@ pub fn run_loop(
         if let Some(limit) = limit {
             return finish(report, StopReason::LimitReached { limit });
         }
+        if low_time_at.is_some_and(|at| Instant::now() >= at) {
+            low_time_at = None;
+            let left = run_deadline.saturating_duration_since(Instant::now());
+            let told = finishing.low_time(deps, config.conversation_id, left, &step_cancel);
+            take_finish(finishing, &mut report);
+            match told {
+                Ok(Some(told)) => {
+                    note = Some(match note.take() {
+                        Some(note) => format!("{note}\n\n{told}"),
+                        None => told,
+                    });
+                }
+                Ok(None) => {}
+                Err(TurnError::Cancelled) => return finish(report, interrupted()),
+                Err(e) => {
+                    return finish(
+                        report,
+                        StopReason::Failed {
+                            error: e.to_string(),
+                        },
+                    )
+                }
+            }
+        }
 
         let entry = match deps.turn.queue.enqueue(Priority::Foreground, "agent step") {
             Ok((entry, _)) => entry,
@@ -440,6 +523,7 @@ pub fn run_loop(
             }
         };
         let mut approved = 0;
+        let findings = finishing.open_findings();
         let outcome = pipeline::run_step(
             &deps.turn,
             config.conversation_id,
@@ -448,6 +532,7 @@ pub fn run_loop(
                 note: note.take().as_deref(),
                 todo_list: config.finish.tools,
                 todo_hint: todo_hint.take().as_deref(),
+                open_findings: findings.as_deref(),
                 tools: &tools,
                 seed: config.seed,
                 truncation: config.policy.truncation.as_ref(),
@@ -492,6 +577,7 @@ pub fn run_loop(
         report.peak_estimate = report.peak_estimate.max(approved);
         if let Some(c) = &outcome.compaction {
             report.compactions += 1;
+            report.summary_time += Duration::from_millis(c.millis);
             report.compaction_fallbacks += u32::from(c.fallback);
             report.compaction_first_pass_valid += u32::from(c.first_pass_valid);
             report.compactions_trimmed += u32::from(c.trimmed);
@@ -502,6 +588,7 @@ pub fn run_loop(
         }
         for f in &outcome.folds {
             report.fold_attempts += 1;
+            report.summary_time += Duration::from_millis(f.millis);
             report.fold_fallbacks += u32::from(f.fallback);
             report.fold_first_pass_valid += u32::from(f.first_pass_valid);
             report.fold_summaries_trimmed += f.trimmed;
@@ -575,7 +662,7 @@ pub fn run_loop(
             }
             let message = response.message.content.as_str();
             match judge(
-                &mut finishing,
+                finishing,
                 &mut report,
                 deps,
                 config,
@@ -615,10 +702,10 @@ pub fn run_loop(
             }
             report.tool_calls += 1;
             let name = call.function_name.as_str();
-            if name == "read_file"
-                && reads_elided_path(deps.turn.ledger, config.conversation_id, call)
-            {
-                report.rereads_of_elided += 1;
+            if name == "read_file" {
+                let earlier = elided_read(deps.turn.ledger, config.conversation_id, call);
+                report.rereads_of_elided += u32::from(earlier.is_some());
+                report.rereads_of_folded += u32::from(earlier == Some(ItemState::Folded));
             }
             let context_tool = config.policy.context_tools
                 && matches!(name, context_tools::RELEASE | context_tools::RECALL);
@@ -702,6 +789,8 @@ pub fn run_loop(
             }
             if context_tool && name == context_tools::RECALL && result.error_kind.is_none() {
                 report.recalls += 1;
+                let folded = recalls_folded(deps.turn.ledger, config.conversation_id, call);
+                report.recalls_of_folded += u32::from(folded);
                 holds.push((call.id.clone(), step + hold_steps));
             }
             match result.error_kind {
@@ -722,7 +811,7 @@ pub fn run_loop(
             if let Some(review) = &mut review {
                 review.observe(call, &result, step);
             }
-            finishing.observe(call, &result);
+            finishing.observe(deps, call, &result);
             results.push(NewToolResult {
                 call_id: call.id.clone(),
                 tool: call.function_name.clone(),
@@ -742,7 +831,7 @@ pub fn run_loop(
         if let Some(message) = submitted {
             report.final_text = message.clone();
             match judge(
-                &mut finishing,
+                finishing,
                 &mut report,
                 deps,
                 config,
@@ -817,13 +906,18 @@ fn judge(
         config.limits.tool_timeout,
         cancel,
     );
+    take_finish(finishing, report);
+    judged
+}
+
+/// Take what the finish knows into the report.
+fn take_finish(finishing: &finish::Finish<'_>, report: &mut RunReport) {
     // The check's tokens count toward the run's total (M3).
     report.prompt_tokens +=
         finishing.report.review_prompt_tokens - report.finish.review_prompt_tokens;
     report.completion_tokens +=
         finishing.report.review_completion_tokens - report.finish.review_completion_tokens;
     report.finish = finishing.report.clone();
-    judged
 }
 
 /// Record the results of a run's last calls, so that every call in the ledger
@@ -914,32 +1008,50 @@ fn held_items(
         .collect())
 }
 
-/// Whether a `read_file` call names a path whose earlier read is truncated
-/// in the current view (EXP-1 M8, a re-read of elided content).
-fn reads_elided_path(
+/// Whether a `context_recall` call names something that a fold replaced.
+fn recalls_folded(
     ledger: &dyn crate::context::LedgerStore,
     conversation_id: &str,
     call: &ToolCall,
 ) -> bool {
+    let handle = call.arguments["handle"].as_str().unwrap_or_default().trim();
+    let first = handle.split_once("..").map_or(handle, |(first, _)| first);
+    let (Some(id), Ok(items), Ok(ops)) = (
+        crate::context::item_id_for_handle(first),
+        ledger.items(conversation_id),
+        ledger.operations(conversation_id),
+    ) else {
+        return false;
+    };
+    crate::context::view::compute(&items, &ops)
+        .iter()
+        .any(|v| v.item.id == id && v.state == ItemState::Folded)
+}
+
+/// What became of the earlier read of the path that a `read_file` call names,
+/// when it is no longer whole in the current view (EXP-1 M8, a re-read of
+/// elided content). A folded one counts before others.
+fn elided_read(
+    ledger: &dyn crate::context::LedgerStore,
+    conversation_id: &str,
+    call: &ToolCall,
+) -> Option<ItemState> {
     let norm = |p: &str| {
         p.trim()
             .replace('\\', "/")
             .trim_start_matches("./")
             .to_lowercase()
     };
-    let Some(path) = call
+    let path = call
         .arguments
         .get("path")
         .and_then(|p| p.as_str())
-        .map(norm)
-    else {
-        return false;
-    };
+        .map(norm)?;
     let (Ok(items), Ok(ops)) = (
         ledger.items(conversation_id),
         ledger.operations(conversation_id),
     ) else {
-        return false;
+        return None;
     };
     let reads: std::collections::HashMap<String, String> = items
         .iter()
@@ -951,19 +1063,21 @@ fn reads_elided_path(
             Some((c.id, norm(&p)))
         })
         .collect();
-    crate::context::view::compute(&items, &ops).iter().any(|v| {
-        matches!(
-            v.state,
-            crate::context::view::ItemState::Truncated
-                | crate::context::view::ItemState::Compacted
-                | crate::context::view::ItemState::Folded
-        ) && v.item.kind == ItemKind::ToolResult
-            && v.item
-                .refs
-                .first()
-                .and_then(|id| reads.get(id))
-                .is_some_and(|p| *p == path)
-    })
+    crate::context::view::compute(&items, &ops)
+        .iter()
+        .filter(|v| {
+            matches!(
+                v.state,
+                ItemState::Truncated | ItemState::Compacted | ItemState::Folded
+            ) && v.item.kind == ItemKind::ToolResult
+                && v.item
+                    .refs
+                    .first()
+                    .and_then(|id| reads.get(id))
+                    .is_some_and(|p| *p == path)
+        })
+        .map(|v| v.state)
+        .max_by_key(|state| *state == ItemState::Folded)
 }
 
 /// Cancels its handle when the outer handle is cancelled or the deadline

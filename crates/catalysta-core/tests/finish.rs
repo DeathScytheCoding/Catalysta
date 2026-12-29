@@ -9,7 +9,7 @@ use catalysta_core::agent::finish::{
 };
 use catalysta_core::agent::goal::{Goal, GoalStatus};
 use catalysta_core::agent::{
-    run_loop, AgentDeps, Decision, RunConfig, RunLimits, RunReport, StopReason, ToolPolicy,
+    run_loop, AgentDeps, Decision, Ending, RunConfig, RunLimits, RunReport, StopReason, ToolPolicy,
 };
 use catalysta_core::context::compaction::CompactionSettings;
 use catalysta_core::context::folding::FoldSettings;
@@ -31,7 +31,7 @@ use catalysta_core::tools::{builtin_registry, ToolSpec};
 use catalysta_core::workspace::Workspace;
 use serde_json::{json, Value};
 
-const MET: &str = r#"{"met": true, "findings": []}"#;
+const MET: &str = r#"{"verdict": "met", "findings": []}"#;
 
 /// Plays agent steps and answers goal checks, each in order; the last of each
 /// is repeated. Keeps every request.
@@ -149,7 +149,7 @@ fn todos(entries: &[(&str, &str)]) -> Value {
 }
 
 fn finding(requirement: &str, problem: &str) -> String {
-    json!({"met": false, "findings": [
+    json!({"verdict": "unmet", "findings": [
         {"requirement": requirement, "problem": problem, "check": "python a.py"}]})
     .to_string()
 }
@@ -160,6 +160,7 @@ struct Case {
     window: u32,
     prompt: String,
     files: Vec<(&'static str, String)>,
+    max_wall_clock: Duration,
 }
 
 impl Case {
@@ -169,6 +170,7 @@ impl Case {
                 tools: true,
                 nudge_after: 0,
                 goal,
+                reserve_percent: 0,
             },
             policy: ContextPolicy::none(),
             window: 32_768,
@@ -177,6 +179,7 @@ impl Case {
                 "notes/format.md",
                 "Every line ends with a tab and the name.\n".into(),
             )],
+            max_wall_clock: Duration::from_secs(120),
         }
     }
 
@@ -225,7 +228,7 @@ impl Case {
             limits: RunLimits {
                 max_steps: 40,
                 max_total_tokens: 10_000_000,
-                max_wall_clock: Duration::from_secs(120),
+                max_wall_clock: self.max_wall_clock,
                 tool_timeout: Duration::from_secs(30),
             },
             seed: None,
@@ -419,7 +422,11 @@ fn a_separate_check_sees_the_work_and_sends_back_what_is_missing() {
     ] {
         assert!(shown.contains(part), "{part} is missing from {shown}");
     }
-    assert!(!shown.contains("echo before"), "older than the change");
+    assert!(shown.contains("(outdated, so its output is left out: a.py changed after it)"));
+    assert!(
+        !shown.contains("\nbefore"),
+        "older than the change: {shown}"
+    );
     let second = &run.reviews[1].0[1].content;
     assert!(second.contains("a.py prints a space") && second.contains("print('x\\tn')"));
     assert!(run.report.finish.review_prompt_tokens > 0);
@@ -436,12 +443,14 @@ fn a_met_goal_is_submitted_without_a_second_check() {
     assert!(run.report.finish.submitted);
     assert_eq!(run.report.final_text, "For the user.");
     assert_eq!((run.reviews.len(), run.report.steps), (1, 3));
+    assert_eq!(run.report.ending(), Ending::Verified);
     assert!(run.notes()[0].contains("The goal is met"));
 
     // Work after the check asks for a new one.
     let missing = finding("Every line ends with a tab and the name", "not any more");
     let run = Case::new(goal("All rules hold.")).run(
         vec![
+            command("echo looked"),
             say("Done."),
             write("a.py", "x"),
             submit("Done."),
@@ -466,22 +475,25 @@ fn a_goal_that_is_never_met_ends_as_unmet() {
     assert_eq!(run.report.stop, StopReason::Completed);
     assert_eq!(run.report.finish.goal, Some(GoalStatus::Unmet));
     assert_eq!(run.report.finish.goal_refusals, MOST_GOAL_REFUSALS);
+    assert_eq!(run.report.ending(), Ending::GoalUnmet);
     assert_eq!(run.report.finish.findings.len(), 1);
 
     // A model that does nothing in between is not asked for ever.
-    let run = Case::new(goal("All rules hold.")).run(vec![submit("Done.")], &[&missing]);
+    let run = Case::new(goal("All rules hold."))
+        .run(vec![write("a.py", "x"), submit("Done.")], &[&missing]);
     assert_eq!(run.report.finish.goal, Some(GoalStatus::Unmet));
-    assert_eq!((run.report.steps, run.reviews.len()), (3, 1));
+    assert_eq!((run.report.steps, run.reviews.len()), (4, 1));
 }
 
 #[test]
 fn a_check_without_a_usable_answer_leaves_the_goal_unverified() {
     let invented = finding("The code has docstrings everywhere", "none");
     for answer in ["It looks fine to me.", &invented] {
-        let run = Case::new(goal("All rules hold.")).run(vec![submit("Done.")], &[answer]);
+        let run = Case::new(goal("All rules hold."))
+            .run(vec![write("a.py", "x"), submit("Done.")], &[answer]);
         assert_eq!(run.report.finish.goal, Some(GoalStatus::Unverified));
         assert_eq!(run.reviews.len(), 2, "one more try");
-        assert_eq!(run.report.steps, 1);
+        assert_eq!(run.report.steps, 2);
     }
 }
 
@@ -605,6 +617,9 @@ fn a_recorded_run_is_checked_on_the_same_material() {
     std::fs::write(dir.join("a.py"), "print(1)").unwrap();
     let rule = "Every line ends with a tab and the name.\n";
     std::fs::write(dir.join("notes/format.md"), rule).unwrap();
+    let start = dir.with_extension("start");
+    std::fs::create_dir_all(start.join("notes")).unwrap();
+    std::fs::write(start.join("notes/format.md"), rule).unwrap();
     let provider = Scripted {
         steps: Mutex::default(),
         reviews: Mutex::new(vec![MET.to_string()]),
@@ -639,10 +654,13 @@ fn a_recorded_run_is_checked_on_the_same_material() {
         &conversation,
         &run.items,
         &goal(text).unwrap(),
+        &Workspace::new(&start).unwrap(),
+        true,
         &cancel,
     )
     .unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&start).unwrap();
     assert_eq!(review.findings, Some(Vec::new()));
     let again = &provider.requests.lock().unwrap()[0].0;
     // Only the request differs: the recorded one has the goal in front.
@@ -699,4 +717,206 @@ fn a_list_that_lags_behind_the_changes_brings_a_line_until_it_is_updated() {
     assert_eq!((last.steps, last.changed_steps), (4, 2));
     assert_eq!((last.completed, last.asked), (3, true));
     assert!(!report.todo_updates[0].asked);
+}
+
+/// Seven thousand lines, more than the check has room for.
+fn long_file() -> String {
+    (1..=7_000).map(|n| format!("line_{n} = {n}\n")).collect()
+}
+
+fn edit(path: &str, old: &str, new: &str) -> NormalizedResponse {
+    let arguments = json!({"path": path, "old_text": old, "new_text": new});
+    calls(&[("edit_file", arguments)])
+}
+
+const COMMIT: &str = "git init -q . && git add -A && \
+    git -c user.name=t -c user.email=t@example.invalid commit -qm work";
+
+/// The check sees the lines that changed, however they changed (D-112).
+#[test]
+fn every_change_since_the_start_is_shown() {
+    let shell_edit = if cfg!(windows) {
+        "(Get-Content big.py) -replace '^line_3000 = 3000$','line_3000 = BROKEN' | Set-Content big.py"
+    } else {
+        "sed -i 's/^line_3000 = 3000$/line_3000 = BROKEN/' big.py"
+    };
+    let by_tool = || edit("big.py", "line_3000 = 3000\n", "line_3000 = BROKEN\n");
+    let ways: [Vec<NormalizedResponse>; 4] = [
+        vec![by_tool()],
+        vec![by_tool(), command(COMMIT)],
+        vec![command(shell_edit)],
+        vec![command(shell_edit), command(COMMIT)],
+    ];
+    for (i, way) in ways.into_iter().enumerate() {
+        let mut case = Case::new(goal("All rules hold."));
+        case.files.push(("big.py", long_file()));
+        let mut steps = vec![command("echo tests passed")];
+        steps.extend(way);
+        steps.push(submit("Done."));
+        let run = case.run(steps, &[MET]);
+        let shown = &run.reviews[0].0[1].content;
+        assert!(shown.contains("+line_3000 = BROKEN"), "way {i}");
+        assert!(!shown.contains("line_2000 ="), "way {i}: only the change");
+        assert!(!shown.contains("\ntests passed"), "way {i}: outdated");
+        assert_eq!(run.report.finish.goal, Some(GoalStatus::Met), "way {i}");
+    }
+}
+
+#[test]
+fn new_and_deleted_files_of_commands_are_shown() {
+    let remove = if cfg!(windows) { "Remove-Item" } else { "rm" };
+    let mut case = Case::new(goal("All rules hold."));
+    case.files.push(("old.py", "x = 1\n".into()));
+    let run = case.run(
+        vec![
+            command(&format!("{remove} old.py")),
+            command("echo made > made.py"),
+            command("echo checked"),
+            submit("Done."),
+        ],
+        &[MET],
+    );
+    let shown = &run.reviews[0].0[1].content;
+    assert!(shown.contains("## old.py\n\n(deleted)"), "{shown}");
+    assert!(
+        shown.contains("## made.py\n\n(a new file)\nmade"),
+        "{shown}"
+    );
+    assert!(shown.contains("\nchecked"), "ran after both");
+}
+
+/// No evidence and evidence cut to size never end as met (D-113).
+#[test]
+fn a_goal_is_not_met_without_the_evidence() {
+    let nothing = Case::new(goal("All rules hold.")).run(vec![submit("Done.")], &[MET]);
+    assert_eq!(nothing.report.finish.goal, Some(GoalStatus::CannotTell));
+    assert_eq!(nothing.report.ending(), Ending::Unverified);
+    assert!(nothing.reviews.is_empty(), "there is nothing to ask about");
+    assert_eq!(nothing.report.steps, 3, "sent back, then let go");
+
+    let mut long = Case::new(goal("All rules hold."));
+    long.files.push(("seed.txt", long_file()));
+    let run = long.run(vec![command("cp seed.txt big.py"), submit("Done.")], &[MET]);
+    assert_eq!(run.report.finish.goal, Some(GoalStatus::Unverified));
+    assert_eq!(run.report.finish.goal_refusals, 0);
+}
+
+#[test]
+fn a_check_that_cannot_tell_asks_for_evidence() {
+    let unclear = json!({"verdict": "cannot tell", "findings": [{
+        "requirement": "Every line ends with a tab and the name", "result": "cannot tell",
+        "problem": "no output shows a line", "check": "python a.py"}]})
+    .to_string();
+    let run = Case::new(goal("All rules hold.")).run(
+        vec![
+            write("a.py", "x"),
+            submit("Done."),
+            command("echo x n"),
+            submit("Shown."),
+        ],
+        &[&unclear, MET],
+    );
+    assert_eq!(run.report.finish.goal, Some(GoalStatus::Met));
+    assert!(
+        run.notes()[0].contains("not shown to hold"),
+        "{:?}",
+        run.notes()
+    );
+    assert!(run.reviews[1].0[1].content.contains("\nx n"));
+
+    let run = Case::new(goal("All rules hold."))
+        .run(vec![write("a.py", "x"), submit("Done.")], &[&unclear]);
+    assert_eq!(run.report.finish.goal, Some(GoalStatus::CannotTell));
+}
+
+/// A goal that was met before the last change is not known to be met.
+#[test]
+fn work_after_a_met_goal_leaves_it_unverified() {
+    let mut case = Case::new(goal("All rules hold."));
+    case.max_wall_clock = Duration::from_secs(4);
+    let sleep = if cfg!(windows) {
+        "Start-Sleep 9"
+    } else {
+        "sleep 9"
+    };
+    let run = case.run(
+        vec![
+            write("a.py", "x"),
+            say("Done."),
+            write("a.py", "y"),
+            command(sleep),
+        ],
+        &[MET],
+    );
+    assert!(matches!(run.report.stop, StopReason::LimitReached { .. }));
+    assert_eq!(run.report.finish.goal, Some(GoalStatus::Unverified));
+}
+
+/// A run that never tries to finish is checked while there is time (D-115).
+#[test]
+fn a_goal_is_checked_when_the_time_runs_low() {
+    let sleep = if cfg!(windows) {
+        "Start-Sleep 1"
+    } else {
+        "sleep 1"
+    };
+    let missing = finding("Every line ends with a tab and the name", "it does not");
+    let run = |reserve| {
+        let mut case = Case::new(goal("All rules hold."));
+        case.max_wall_clock = Duration::from_secs(8);
+        case.options.reserve_percent = reserve;
+        case.run(vec![write("a.py", "x"), command(sleep)], &[&missing])
+    };
+    let (with, without) = std::thread::scope(|s| {
+        let without = s.spawn(|| run(0).report);
+        (run(50), without.join().unwrap())
+    });
+    assert_eq!(without.finish.goal, Some(GoalStatus::NotChecked));
+    assert_eq!(without.ending(), Ending::OutOfResources);
+    assert_eq!(with.report.finish.goal, Some(GoalStatus::Unmet));
+    assert!(with.report.finish.low_time_check);
+    assert_eq!(with.reviews.len(), 1, "once");
+    let note = with.notes().join("\n");
+    assert!(
+        note.contains("left of this run") && note.contains("it does not"),
+        "{note}"
+    );
+}
+
+/// What a check found stays in view whatever is cut from the context (D-114).
+#[test]
+fn open_findings_end_every_request_until_the_next_check() {
+    let mut case = Case::new(goal("All rules hold."));
+    case.policy = ContextPolicy {
+        compaction: Some(CompactionSettings::default()),
+        ..ContextPolicy::none()
+    };
+    case.window = 8_192;
+    case.files
+        .push(("big.txt", "some words on a line\n".repeat(400)));
+    let missing = finding(
+        "Every line ends with a tab and the name",
+        "a.py lacks the tab",
+    );
+    let mut steps = vec![write("a.py", "x"), submit("Done.")];
+    for i in 1..=15 {
+        let read = json!({"path": "big.txt", "start_line": i, "end_line": i + 150});
+        steps.push(calls(&[("read_file", read)]));
+    }
+    steps.push(write("a.py", "y"));
+    steps.push(submit("Fixed."));
+    let run = case.run(steps, &[&missing, MET]);
+    assert!(run.report.compactions > 0);
+    assert_eq!(run.report.finish.goal, Some(GoalStatus::Met));
+    let agent: Vec<_> = run.steps.iter().filter(|(_, tools)| *tools > 0).collect();
+    let mut note_was_cut = false;
+    for (messages, _) in &agent[2..] {
+        let last = &messages.last().unwrap().content;
+        assert!(last.contains("[Open since the last check"), "{last}");
+        assert!(last.contains("a.py lacks the tab"));
+        note_was_cut |= !messages
+            .iter()
+            .any(|m| m.content.contains("A check of the work as it is now found"));
+    }
+    assert!(note_was_cut, "the note itself never left the context");
 }

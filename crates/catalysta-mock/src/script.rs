@@ -136,7 +136,7 @@ pub fn summary_reply(request: &serde_json::Value) -> Option<ScriptStep> {
     let system = messages.first()?.get("content").and_then(|c| c.as_str());
     if system.is_some_and(|text| text.starts_with(GOAL_CHECK_PREFIX)) {
         return Some(ScriptStep {
-            content: r#"{"met": true, "findings": []}"#.to_string(),
+            content: r#"{"verdict": "met", "findings": []}"#.to_string(),
             ..ScriptStep::default()
         });
     }

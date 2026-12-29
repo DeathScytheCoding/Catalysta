@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use catalysta_core::agent::finish;
-use catalysta_core::agent::goal::{Finding, Goal};
+use catalysta_core::agent::goal::{Finding, Goal, GoalStatus};
 use catalysta_core::agent::{AgentDeps, ReadOnlyPolicy};
 use catalysta_core::context::pipeline::TurnDeps;
 use catalysta_core::context::{LedgerItem, LedgerStore, MemoryLedgerStore, SqliteLedgerStore};
@@ -36,6 +36,12 @@ pub struct Case {
     pub ledger: PathBuf,
     /// The run's folder as it was at the end.
     pub folder: PathBuf,
+    /// The folder as the run found it.
+    pub start: PathBuf,
+    /// Leave out what the run's commands printed: for a folder that was
+    /// repaired after the run, whose old output speaks against it.
+    #[serde(default)]
+    pub without_commands: bool,
 }
 
 /// One answer of the check.
@@ -45,8 +51,12 @@ pub struct Answer {
     pub id: String,
     /// Which of the case's tries this is, from 1.
     pub attempt: u32,
-    /// `met`, `unmet`, or `unverified` when no answer was usable.
+    /// `met`, `unmet`, `cannot_tell`, or `unverified` when no answer was
+    /// usable or its material was cut to size.
     pub verdict: String,
+    /// The parts of the material that were cut to size.
+    #[serde(default)]
+    pub cut: Vec<String>,
     pub findings: Vec<Finding>,
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
@@ -71,11 +81,14 @@ pub fn load(path: &Path) -> Result<Vec<Case>> {
         }
         case.ledger = base.join(&case.ledger);
         case.folder = base.join(&case.folder);
-        if !case.ledger.is_file() || !case.folder.is_dir() {
-            bail!("{}: the ledger or the folder does not exist", case.id);
+        case.start = base.join(&case.start);
+        if !case.ledger.is_file() || !case.folder.is_dir() || !case.start.is_dir() {
+            bail!("{}: the ledger or a folder does not exist", case.id);
         }
-        if case.folder.join(SUITE_FOLDER).exists() {
-            bail!("{}: the folder holds the hidden suite", case.id);
+        for folder in [&case.folder, &case.start] {
+            if folder.join(SUITE_FOLDER).exists() {
+                bail!("{}: a folder holds the hidden suite", case.id);
+            }
         }
     }
     Ok(cases)
@@ -140,6 +153,7 @@ pub fn run(
     for case in cases {
         let items = items_of(&case.ledger)?;
         let workspace = Workspace::new(&case.folder)?;
+        let start = Workspace::new(&case.start)?;
         for attempt in 1..=tries {
             if answered.contains(&(case.id.clone(), attempt)) {
                 continue;
@@ -162,20 +176,30 @@ pub fn run(
                 workspace: &workspace,
             };
             let started = Instant::now();
-            let review = finish::recheck(&deps, &conversation.id, &items, goal, &cancel)
-                .map_err(|e| anyhow::anyhow!("{}: {e}", case.id))?;
+            let review = finish::recheck(
+                &deps,
+                &conversation.id,
+                &items,
+                goal,
+                &start,
+                !case.without_commands,
+                &cancel,
+            )
+            .map_err(|e| anyhow::anyhow!("{}: {e}", case.id))?;
             if review.prompt_tokens == 0 {
                 bail!("{}: the model server gave no answer", case.id);
             }
-            let verdict = match &review.findings {
-                None => "unverified",
-                Some(findings) if findings.is_empty() => "met",
-                Some(_) => "unmet",
+            let verdict = match review.status() {
+                GoalStatus::Met => "met",
+                GoalStatus::Unmet => "unmet",
+                GoalStatus::CannotTell => "cannot_tell",
+                GoalStatus::Unverified | GoalStatus::NotChecked => "unverified",
             };
             let answer = Answer {
                 id: case.id.clone(),
                 attempt,
                 verdict: verdict.to_string(),
+                cut: review.cut,
                 findings: review.findings.unwrap_or_default(),
                 prompt_tokens: review.prompt_tokens,
                 completion_tokens: review.completion_tokens,

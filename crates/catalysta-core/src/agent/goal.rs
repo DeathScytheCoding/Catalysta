@@ -5,20 +5,20 @@
 //! wants to finish, the harness runs the commands itself; only when all of
 //! them succeed does a separate request ask the model, without the
 //! conversation, whether the condition is met. That request holds the goal,
-//! the user's request, the documents it names, the changes, and what the last
-//! commands printed. Why it is built this way:
+//! the user's request, the documents it names, the changes since the run
+//! began ([`super::baseline`]), and what the last commands printed. Missing
+//! evidence is never success: the check may answer that it cannot tell, and
+//! what it was shown cut short cannot be `met` (D-113). Why it is built this way:
 //! `docs/research/2026-12-29-todo-goal-finish.md`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::AgentDeps;
 use crate::context::compaction::cap_text;
 use crate::context::pipeline::{self, TurnError};
 use crate::conversation::Message;
 use crate::request_queue::CancellationHandle;
-use crate::tools::git::GitDiff;
-use crate::tools::{Tool, ToolContext};
 
 /// The instructions of the separate check.
 const REVIEW_PROMPT: &str = include_str!("../../prompts/goal-review.md");
@@ -35,9 +35,6 @@ const QUOTED_WORDS: usize = 5;
 /// The smallest share of the check's request that the changes may shrink to,
 /// in tokens.
 const LEAST_CHANGES_TOKENS: u32 = 500;
-
-/// How long reading one file's changes may take.
-const DIFF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Files that count as documents.
 pub const DOCUMENTS: &[&str] = &[".md", ".txt", ".rst", ".adoc"];
@@ -85,17 +82,35 @@ pub enum GoalStatus {
     Met,
     /// The last check found something missing.
     Unmet,
-    /// The commands succeeded, but the separate check gave no usable answer.
+    /// The last check found nothing wrong, but not enough to say that the goal
+    /// is met.
+    CannotTell,
+    /// The commands succeeded, but the separate check gave no usable answer,
+    /// was not shown everything, or came before the last change.
     Unverified,
     /// The run ended before the model wanted to finish.
     NotChecked,
 }
 
-/// Something the check says is missing.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What a finding says about its requirement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    /// The work lacks it or gets it wrong.
+    #[default]
+    Wrong,
+    /// Nothing that the check was shown says whether it holds.
+    #[serde(alias = "cannot tell")]
+    CannotTell,
+}
+
+/// Something the check says is missing, or cannot see.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
     #[serde(default)]
     pub requirement: String,
+    #[serde(default)]
+    pub result: Verdict,
     #[serde(default)]
     pub problem: String,
     #[serde(default)]
@@ -104,7 +119,15 @@ pub struct Finding {
 
 impl Finding {
     fn line(&self) -> String {
-        let mut out = format!("\"{}\": {}", self.requirement.trim(), self.problem.trim());
+        let open = match self.result {
+            Verdict::Wrong => "",
+            Verdict::CannotTell => "not shown to hold: ",
+        };
+        let mut out = format!(
+            "\"{}\": {open}{}",
+            self.requirement.trim(),
+            self.problem.trim()
+        );
         if !self.check.trim().is_empty() {
             out.push_str(&format!(" To see it: {}", self.check.trim()));
         }
@@ -127,11 +150,13 @@ pub fn list(findings: &[Finding]) -> String {
 pub struct Material {
     pub goal: String,
     pub request: String,
-    /// Path and text of each document that states requirements.
+    /// Path and text of each document that the goal or the request names.
     pub documents: Vec<(String, String)>,
-    /// Path and changes (or whole text) of each file the run changed.
+    /// The same for documents that the run only read.
+    pub also_read: Vec<(String, String)>,
+    /// Path and changes of each file that differs from the run's start.
     pub changes: Vec<(String, String)>,
-    /// Commands since the last change, each with what it printed.
+    /// The last commands, each with what it printed, or that this is outdated.
     pub commands: Vec<(String, String)>,
     pub earlier: Vec<Finding>,
     pub message: String,
@@ -139,14 +164,17 @@ pub struct Material {
 
 impl Material {
     /// The check's request, with about `room` tokens for the changes and a
-    /// share of that for everything else.
-    fn messages(&self, room: u32) -> Vec<Message> {
+    /// share of that for everything else, and the names of the parts that had
+    /// to be cut: without them the check cannot know that the goal is met.
+    fn messages(&self, room: u32) -> (Vec<Message>, Vec<String>) {
+        let mut cut: Vec<String> = Vec::new();
+        let request = cap_text(self.request.trim(), room / 2);
+        if request != self.request.trim() {
+            cut.push("the request".to_string());
+        }
         let mut out = format!("# The goal\n\n{}\n\n", self.goal.trim());
-        out.push_str(&format!(
-            "# The user's request\n\n{}\n\n",
-            cap_text(self.request.trim(), room / 2)
-        ));
-        let mut part = |title: &str, entries: &[(String, String)], mut left: u32| {
+        out.push_str(&format!("# The user's request\n\n{request}\n\n"));
+        let mut part = |title: &str, entries: &[(String, String)], mut left: u32, must: bool| {
             if entries.is_empty() {
                 return;
             }
@@ -154,18 +182,33 @@ impl Material {
             for (at, (name, text)) in entries.iter().enumerate() {
                 // What earlier entries did not need goes to the later ones.
                 let share = left / (entries.len() - at) as u32;
-                let text = cap_text(text.trim_end(), share);
+                let whole = text.trim_end();
+                let text = cap_text(whole, share);
+                if must && text != whole {
+                    cut.push(name.clone());
+                }
                 left -= crate::context::estimate::text_tokens(&text).min(share);
                 out.push_str(&format!("## {name}\n\n{text}\n\n"));
             }
         };
-        part("Documents", &self.documents, room / 2);
-        part("What the agent changed", &self.changes, room);
+        part("Documents", &self.documents, room / 2, true);
         part(
-            "Commands that ran after the last change",
-            &self.commands,
+            "Other documents that the agent read",
+            &self.also_read,
             room / 4,
+            false,
         );
+        let nothing = [(
+            "Nothing".to_string(),
+            "No file differs from the state that the work began with.".to_string(),
+        )];
+        let changes = if self.changes.is_empty() {
+            &nothing[..]
+        } else {
+            &self.changes[..]
+        };
+        part("What was changed since the work began", changes, room, true);
+        part("The last commands", &self.commands, room / 4, false);
         if !self.earlier.is_empty() {
             out.push_str(&format!(
                 "# What an earlier check found\n\nSee whether each point is settled now, by a \
@@ -174,19 +217,24 @@ impl Material {
             ));
         }
         out.push_str(&format!(
-            "# What the agent says\n\n{}\n\n# Your reply\n\nIs the goal met? Write the JSON \
-             object now.",
+            "# What the agent says\n\n{}\n\n# Your reply\n\nMet, unmet, or can you not tell? \
+             Write the JSON object now.",
             cap_text(self.message.trim(), room / 4)
         ));
-        vec![
+        let messages = vec![
             Message::system(REVIEW_PROMPT.trim_end()),
             Message::user(out),
-        ]
+        ];
+        (messages, cut)
     }
 
     /// The texts a finding may quote.
     fn rules(&self) -> String {
-        let documents = self.documents.iter().map(|(_, text)| text.as_str());
+        let documents = self
+            .documents
+            .iter()
+            .chain(&self.also_read)
+            .map(|(_, text)| text.as_str());
         let all: Vec<&str> = [self.goal.as_str(), self.request.as_str()]
             .into_iter()
             .chain(documents)
@@ -216,14 +264,15 @@ fn is_quoted(quote: &str, rules: &str) -> bool {
         .any(|run| rules.contains(&format!(" {} ", run.join(" "))))
 }
 
-/// Read a reply: no findings when the goal is met.
+/// Read a reply: no findings when the goal is met. The findings decide, not the
+/// word beside them.
 ///
 /// # Errors
 /// What is wrong with the reply, for the model.
-fn verdict(reply: &str, rules: &str) -> Result<Vec<Finding>, String> {
+fn read_reply(reply: &str, rules: &str) -> Result<Vec<Finding>, String> {
     #[derive(Deserialize)]
     struct Reply {
-        met: bool,
+        verdict: String,
         #[serde(default)]
         findings: Vec<Finding>,
     }
@@ -234,7 +283,7 @@ fn verdict(reply: &str, rules: &str) -> Result<Vec<Finding>, String> {
         .map(|(from, to)| &reply[from..=to])
         .ok_or("it holds no JSON object")?;
     let reply: Reply = serde_json::from_str(object).map_err(|e| format!("it is not valid: {e}"))?;
-    if reply.met && reply.findings.is_empty() {
+    if reply.verdict == "met" && reply.findings.is_empty() {
         return Ok(Vec::new());
     }
     // A finding that names no real requirement would send the agent after
@@ -244,11 +293,13 @@ fn verdict(reply: &str, rules: &str) -> Result<Vec<Finding>, String> {
         .into_iter()
         .filter(|f| !f.problem.trim().is_empty() && is_quoted(&f.requirement, rules))
         .collect();
+    // What is wrong comes before what is only unknown.
+    findings.sort_by_key(|f| f.result == Verdict::CannotTell);
     findings.truncate(MOST_FINDINGS);
     if findings.is_empty() {
         return Err(
             "no finding copies the words of a requirement from the goal, the request or a \
-             document. If nothing that they ask for is missing, \"met\" is true"
+             document. If all that they ask for is shown to hold, the verdict is \"met\""
                 .to_string(),
         );
     }
@@ -260,8 +311,25 @@ fn verdict(reply: &str, rules: &str) -> Result<Vec<Finding>, String> {
 pub struct Review {
     /// `None` when it gave no usable answer.
     pub findings: Option<Vec<Finding>>,
+    /// The parts of its material that had to be cut to size.
+    pub cut: Vec<String>,
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
+}
+
+impl Review {
+    /// What the answer is worth.
+    pub fn status(&self) -> GoalStatus {
+        match &self.findings {
+            None => GoalStatus::Unverified,
+            Some(findings) if findings.is_empty() && !self.cut.is_empty() => GoalStatus::Unverified,
+            Some(findings) if findings.is_empty() => GoalStatus::Met,
+            Some(findings) if findings.iter().all(|f| f.result == Verdict::CannotTell) => {
+                GoalStatus::CannotTell
+            }
+            Some(_) => GoalStatus::Unmet,
+        }
+    }
 }
 
 /// Ask whether `material` meets its goal; one more try after an unusable
@@ -281,14 +349,15 @@ pub fn review(
         .map_err(TurnError::Budget)?
         .input_budget
         / 2;
-    let mut messages = material.messages(room);
+    let (mut messages, mut cut) = material.messages(room);
     while !pipeline::fits_apart(&deps.turn, &messages)? {
-        room /= 2;
+        room = room * 3 / 4;
         if room < LEAST_CHANGES_TOKENS {
             return Ok(out);
         }
-        messages = material.messages(room);
+        (messages, cut) = material.messages(room);
     }
+    out.cut = cut;
     let rules = material.rules();
     for _ in 0..2 {
         let asked = pipeline::ask_apart(
@@ -308,7 +377,7 @@ pub fn review(
         };
         out.prompt_tokens += reply.prompt_tokens;
         out.completion_tokens += reply.completion_tokens;
-        match verdict(&reply.text, &rules) {
+        match read_reply(&reply.text, &rules) {
             Ok(findings) => {
                 out.findings = Some(findings);
                 return Ok(out);
@@ -326,26 +395,15 @@ pub fn review(
     Ok(out)
 }
 
-/// The run's changes to `path`: the diff if Git has an earlier state of the
-/// file, else the whole text.
-pub fn changes_to(path: &str, deps: &AgentDeps<'_>, cancel: &CancellationHandle) -> String {
-    let ctx = ToolContext::new(deps.workspace, cancel, DIFF_TIMEOUT);
-    let diff = GitDiff.execute(&json!({ "path": path }), &ctx);
-    if diff.ok && diff.content.contains("@@") {
-        return diff.content;
-    }
-    read(path, deps).unwrap_or_else(|| "(the file is gone or is not text)".to_string())
-}
-
 /// A file of the workspace as text.
 pub fn read(path: &str, deps: &AgentDeps<'_>) -> Option<String> {
     std::fs::read_to_string(deps.workspace.resolve(path).ok()?).ok()
 }
 
-/// The documents that `request` names and the workspace holds.
-pub fn named_documents(request: &str, deps: &AgentDeps<'_>) -> Vec<String> {
+/// The documents that `text` names and the workspace holds.
+pub fn named_documents(text: &str, deps: &AgentDeps<'_>) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
-    for word in request.split(|c: char| c.is_whitespace() || "`'\"()[]<>*,;:".contains(c)) {
+    for word in text.split(|c: char| c.is_whitespace() || "`'\"()[]<>*,;:".contains(c)) {
         let path = normal(word.trim_end_matches(['.', '!', '?']));
         if is_document(&path) && !found.contains(&path) && read(&path, deps).is_some() {
             found.push(path);
@@ -376,39 +434,67 @@ pub fn path_of(arguments: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const RULES: &str = "Each line ends with a tab and the job name in quotes.";
 
     #[test]
-    fn a_verdict_is_read_with_text_around_it() {
+    fn a_reply_is_read_with_text_around_it() {
         assert_eq!(
-            verdict(
-                "Fine.\n```json\n{\"met\": true, \"findings\": []}\n```",
+            read_reply(
+                "Fine.\n```json\n{\"verdict\": \"met\", \"findings\": []}\n```",
                 "x"
             ),
             Ok(vec![])
         );
-        assert!(verdict("met", "x").is_err());
-        assert!(verdict("{\"findings\": []}", "x").is_err());
+        assert!(read_reply("met", "x").is_err());
+        assert!(read_reply("{\"findings\": []}", "x").is_err());
+        assert!(read_reply("{\"verdict\": \"cannot tell\", \"findings\": []}", "x").is_err());
     }
 
     #[test]
     fn only_findings_that_quote_a_requirement_count() {
         let rules = words(RULES).join(" ");
-        let reply = json!({"met": false, "findings": [
+        let reply = json!({"verdict": "unmet", "findings": [
+            {"requirement": "in quotes", "result": "cannot tell", "problem": "no output shows it"},
             {"requirement": "ends with a TAB, and the job name", "problem": "a.py prints a space"},
             {"requirement": "The code has docstrings", "problem": "none"},
         ]})
         .to_string();
-        let findings = verdict(&reply, &rules).unwrap();
-        assert_eq!(findings.len(), 1);
+        let findings = read_reply(&reply, &rules).unwrap();
+        assert_eq!(findings.len(), 2);
         assert_eq!(findings[0].problem, "a.py prints a space");
-        let invented = json!({"met": false, "findings": [
+        assert_eq!(findings[1].result, Verdict::CannotTell);
+        let invented = json!({"verdict": "unmet", "findings": [
             {"requirement": "The code has docstrings", "problem": "none"}]});
-        assert!(verdict(&invented.to_string(), &rules).is_err());
+        assert!(read_reply(&invented.to_string(), &rules).is_err());
         // Findings outweigh a "met" beside them.
-        let both = reply.replace("false", "true");
-        assert_eq!(verdict(&both, &rules).unwrap().len(), 1);
+        let both = reply.replace("unmet", "met");
+        assert_eq!(read_reply(&both, &rules).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn missing_evidence_is_never_met() {
+        let unclear = Finding {
+            result: Verdict::CannotTell,
+            ..Finding::default()
+        };
+        let of = |findings: Option<Vec<Finding>>, cut: &[&str]| {
+            Review {
+                findings,
+                cut: cut.iter().map(|c| c.to_string()).collect(),
+                ..Review::default()
+            }
+            .status()
+        };
+        assert_eq!(of(Some(vec![]), &[]), GoalStatus::Met);
+        assert_eq!(of(Some(vec![]), &["a.py"]), GoalStatus::Unverified);
+        assert_eq!(of(None, &[]), GoalStatus::Unverified);
+        assert_eq!(of(Some(vec![unclear.clone()]), &[]), GoalStatus::CannotTell);
+        assert_eq!(
+            of(Some(vec![Finding::default(), unclear]), &[]),
+            GoalStatus::Unmet
+        );
     }
 
     #[test]
@@ -417,6 +503,7 @@ mod tests {
             goal: "Every rule in the notes holds.".into(),
             request: "word ".repeat(9_000),
             documents: vec![("notes/format.md".into(), "rule ".repeat(9_000))],
+            also_read: vec![("README.md".into(), "text ".repeat(9_000))],
             changes: vec![
                 ("a.py".into(), "x = 1\n".repeat(9_000)),
                 ("b.py".into(), "y = 2".into()),
@@ -426,7 +513,8 @@ mod tests {
             message: "Done.".into(),
         };
         let tokens = |room| {
-            let messages = material.messages(room);
+            let (messages, cut) = material.messages(room);
+            assert_eq!(cut, ["the request", "notes/format.md", "a.py"]);
             assert!(messages[1]
                 .content
                 .contains("Every rule in the notes holds."));

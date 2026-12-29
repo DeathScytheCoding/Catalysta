@@ -44,7 +44,20 @@ Our own runs show why the submit tool alone is too narrow: the agent often stops
 - **`attempt_final(message)`.** It ends the run. Beside other calls nothing runs, because the model has not seen their results; only a last `todo_write` may go with it.
 - **The goal.** Words, commands, or both. Only the user sets it. It stands in front of the request, in a message that is never compacted.
 - **The order when the agent wants to finish,** by `attempt_final` or a plain reply: open todo entries (2 refusals at most), the goal's commands, then the separate check. An unmet goal sends the agent back at most 5 times, and only once more if it did nothing in between. The run then ends with the goal recorded as `unmet`. When a goal is met after a plain reply, the agent is asked for `attempt_final`, without a second check.
-- **The separate check** sees the goal, the request, the documents they name, the changes, the commands run since the last change with their output, and its earlier findings. It has a system prompt of its own (`prompts/goal-review.md`). A finding counts only if it quotes the goal, the request or a document. After two unusable answers the goal is recorded as `unverified`.
+- **The separate check** sees the goal, the request, the documents they name, the changes, the last commands with their output, and its earlier findings. It has a system prompt of its own (`prompts/goal-review.md`). A finding counts only if it quotes the goal, the request or a document. After two unusable answers the goal is recorded as `unverified`.
+
+### Changed after a review of the goal check (2026-12-29, D-112 to D-116)
+
+The user passed on proposals from another model. Tests with scripted replies showed that the first version could call a goal met without having seen the work:
+committed changes reached it as whole files cut to size, changes made by commands not at all, old test output stayed valid after them, and a run that never tried to finish was never checked.
+
+- **All changes, whoever made them.** The harness keeps the files as the run found them and compares the workspace with them. A command's output is left out as outdated once a file changed after it, except data files that only programs wrote.
+- **"Cannot tell."** The check may say that something is not shown. The agent is then sent to show it, within the same 5 refusals. Without any change or command, or when a part had to be cut to size, the goal cannot end as met.
+- **The goal's commands** run first and their output is shown to the check.
+- **When 15% of the time is left,** the goal is checked once although the agent still works.
+- **Open findings** stand at the end of every request until the next check, beside the todo list.
+
+A way out for the grader is also what [Anthropic's guide to evals](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) advises.
 
 **Left out:** `ask_user` (nobody answers in a headless run, and the app has no agent yet), a tool for the model to set goals, branches that the model declares (PB-073, waits for the gate), web search (its own idea).
 
@@ -60,21 +73,32 @@ costs about 500 tokens a step, under a second; a longer one can cost thousands. 
 
 ## Trying the check on recorded runs
 
-`catalysta-exp goal-check --plan PLAN --cases FILE --out FILE [--tries 3] [--window 65536]` asks the check about finished runs. `FILE` is a list of `{"id", "ledger", "folder"}`; the goal is the plan's. It sees what the live check would see, runs no command, reads a copy of the ledger,
-and refuses a folder with a hidden suite. Each answer is a line of JSON: the verdict, the findings, tokens and seconds.
+`catalysta-exp goal-check --plan PLAN --cases FILE --out FILE [--tries 3] [--window 65536]` asks the check about finished runs. `FILE` is a list of `{"id", "ledger", "folder", "start"}`: the run's database, its folder at the end and the folder it began with; `"without_commands": true` leaves
+out what the run's commands printed. The goal is the plan's. The check sees what the live check would see, but not the goal's commands, because none are run. It reads a copy of the ledger and refuses a folder with a hidden suite.
+Each answer is a line of JSON: the verdict, the findings, the parts that were cut to size, tokens and seconds.
 
-**The rule, fixed before the first answer.** Eight app runs with known scores, three tries each; a case counts by most of its tries, and `unverified` counts as accepted, because the run would end. The check is unfit for the folding test if it
+**The rule, fixed before the first answer** (second version, 2026-12-29, approved by the user with the plan; the first had eight app runs and only one fully correct one, so false refusals would have rested on a single case).
+16 results with known scores, three tries each; a case counts by most of its tries.
 
-1. accepts two or more of the five runs with 12 to 14 of 20, or
-2. refuses the run with 20 of 20, or
-3. names a real miss in fewer than half of its refusals of those five runs.
+| | Faulty (8) | Correct (8) |
+| --- | --- | --- |
+| Apps | the five runs with 12 to 14 of 20 | the run with 20 of 20, and four of the faulty ones after their faults were repaired |
+| Tasks | t9b r0, t10b r0 and t11b r1 of pilot round 2, or others that failed for certain | t8b r0, t9b r1 and t12b r1 of the harness check |
 
-The two runs with 19 of 20 are reported and decide nothing: one missed rule is hard to see by reading.
+The repaired apps are checked without their old commands, whose output speaks of the broken state. The check is unfit for the folding test if it
+
+1. accepts 3 or more of the 8 faulty results, or
+2. refuses 2 or more of the 8 correct ones, or
+3. names a real fault in fewer than half of its refusals of faulty ones.
+
+`met` and `unverified` accept, because the run would end. `unmet` and `cannot_tell` refuse. `cannot_tell` is also counted apart: it costs a correct run a few steps, and does not name a fault in a faulty one. A case without a majority counts as refused.
+
+With 8 results on each side, one error fits a true error rate of about 2% to 47%. The test finds a poor check, not a small difference.
 
 ## What is not known
 
 - **Nothing here has run on the real model.** The user's PC was not free. The tests use scripted replies.
 - The check is made by the same 35B model. How often it misses a fault or reports a false one is the biggest open question. Recorded runs with known scores could answer it before a full run: check their final state and compare.
 - One check costs a request of up to half the input budget plus its thinking, and the server then reads the agent's context anew.
-- Files changed by a command, not by a file tool, are not shown to the check.
+- Whether the model uses "cannot tell" where it should, and not to avoid a decision.
 - The numbers above are from other models and tasks. I read the papers through a page summarizer, not in full.

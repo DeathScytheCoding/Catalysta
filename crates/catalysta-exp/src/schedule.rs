@@ -93,6 +93,7 @@ mod tests {
             small_window: None,
             finish_tools: None,
             todo_nudge_after: None,
+            reserve_percent: None,
             goal: None,
             subjects: vec![subject("a"), subject("b")],
             base_dir: PathBuf::new(),

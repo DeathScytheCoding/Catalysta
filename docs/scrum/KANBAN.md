@@ -14,6 +14,7 @@ Written by the agent, waiting for the user's approval.
 | --- | --- | --- |
 | B-063 | Reviewer model setting | the user, 2026-12-29: "eventually we can have a setting" |
 | B-064 | Todo list in the app | comes with the agent (PB-016) |
+| B-075 | Reasoning effort of the goal check | before the test of low effort for the work and high effort for the check |
 
 ## Ready
 
@@ -81,6 +82,11 @@ Being worked on its task branch.
 | B-060 | Todo list | built 2026-12-29 at the user's request; tests pass; waits for the next runs on the user's PC (K-069) |
 | B-061 | Submitting finished work | built 2026-12-29 at the user's request; tests pass; waits for the next runs on the user's PC (K-069); the review in the app stays in PB-067 |
 | B-062 | Goal check | built 2026-12-29 at the user's request; tests pass; waits for the next runs on the user's PC (K-069); `/goal` in the app comes with the agent (PB-016) |
+| B-070 | Goal check sees all work | built 2026-12-29 after the user approved the plan; tests pass; waits for the next runs on the user's PC (K-069) |
+| B-071 | Goal check that cannot tell | built 2026-12-29 after the user approved the plan; tests pass; waits for the next runs on the user's PC (K-069) |
+| B-072 | Time kept for a last check | built 2026-12-29 after the user approved the plan; tests pass; waits for the next runs on the user's PC (K-069) |
+| B-073 | Check results that outlast compaction | built 2026-12-29 after the user approved the plan; tests pass; waits for the next runs on the user's PC (K-069) |
+| B-074 | Run endings and costs | built 2026-12-29 after the user approved the plan; tests pass; waits for the next runs on the user's PC (K-069) |
 | B-023 | Re-run build check and pilot | Round 2 done: four tasks admitted, no app; waits for the harness fixes and new subjects (D-098) |
 
 ## Blocked / needs decision
