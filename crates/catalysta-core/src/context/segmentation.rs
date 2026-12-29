@@ -73,7 +73,7 @@ pub mod decider {
 }
 
 /// Tools that only look: a step that calls nothing else is exploration.
-/// `context_recall` and `context_release` change no file either.
+/// `context_recall`, `context_release` and `todo_write` change no file either.
 pub const READ_ONLY_TOOLS: &[&str] = &[
     "read_file",
     "search_text",
@@ -83,6 +83,7 @@ pub const READ_ONLY_TOOLS: &[&str] = &[
     "git_diff",
     "context_recall",
     "context_release",
+    super::todo::TODO_WRITE,
 ];
 
 /// One step's work: its assistant items and the results of its calls.

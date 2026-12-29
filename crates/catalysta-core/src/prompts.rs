@@ -4,6 +4,8 @@
 //! There is one text, `prompts/agent-small.md`. Lines of the form
 //! `{{with tools}}`, `{{without tools}}` and `{{always}}` say for which requests
 //! the lines after them are, so a chat without tools is not told about tools.
+//! `{{with finish tools}}` and `{{without finish tools}}` tell agents with and
+//! without the todo list and `attempt_final` apart (B-061).
 //! The Environment section is filled in from the real system.
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,6 +26,8 @@ pub struct ToolEnvironment<'a> {
     pub workspace: &'a str,
     /// The shell that `run_command` uses.
     pub shell: &'a Shell,
+    /// Whether `todo_write` and `attempt_final` are offered.
+    pub finish_tools: bool,
 }
 
 /// The system prompt: with `tools`, the coding agent's; without, the one for a
@@ -38,6 +42,8 @@ pub fn system_prompt(tools: Option<ToolEnvironment<'_>>, date: Option<&str>) -> 
             "{{always}}" => shown = true,
             "{{with tools}}" => shown = tools.is_some(),
             "{{without tools}}" => shown = tools.is_none(),
+            "{{with finish tools}}" => shown = tools.is_some_and(|t| t.finish_tools),
+            "{{without finish tools}}" => shown = tools.is_some_and(|t| !t.finish_tools),
             _ if shown => {
                 out.push_str(line);
                 out.push('\n');
@@ -140,16 +146,34 @@ mod tests {
 
     fn agent_prompt(shell: &Shell) -> String {
         let workspace = "/work/project";
-        system_prompt(
-            Some(ToolEnvironment { workspace, shell }),
-            Some("2026-12-26"),
-        )
+        agent_prompt_with(shell, workspace, true)
+    }
+
+    fn agent_prompt_with(shell: &Shell, workspace: &str, finish_tools: bool) -> String {
+        let environment = ToolEnvironment {
+            workspace,
+            shell,
+            finish_tools,
+        };
+        system_prompt(Some(environment), Some("2026-12-26"))
+    }
+
+    #[test]
+    fn an_agent_without_the_finish_tools_ends_with_a_reply() {
+        let with = agent_prompt(&Shell::sh());
+        let without = agent_prompt_with(&Shell::sh(), "/work/project", false);
+        for name in ["todo_write", "attempt_final"] {
+            assert!(with.contains(name) && !without.contains(name), "{name}");
+        }
+        assert!(without.contains("Then reply without tool calls"));
+        assert!(!with.contains("reply without tool calls"));
     }
 
     #[test]
     fn no_marker_or_blank_is_left_in_either_prompt() {
         for text in [
             agent_prompt(&Shell::sh()),
+            agent_prompt_with(&Shell::sh(), "/work/project", false),
             system_prompt(None, Some("2026-12-26")),
         ] {
             assert!(!text.contains("{{") && !text.contains("}}"), "{text}");
@@ -171,7 +195,8 @@ mod tests {
     #[test]
     fn only_tools_that_every_agent_has_are_named() {
         let registry = builtin_registry(Shell::sh());
-        let known = registry.names();
+        let mut known = registry.names();
+        known.extend(["todo_write", "attempt_final", "in_progress"]);
         let text = agent_prompt(&Shell::sh());
         let named: Vec<&str> = text
             .split(|c: char| !(c.is_ascii_lowercase() || c == '_'))

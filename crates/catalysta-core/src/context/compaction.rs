@@ -873,7 +873,7 @@ fn cap_arguments(arguments: &Value, item_cap_tokens: u32) -> Value {
 }
 
 /// `text` cut to about `max_tokens`, keeping the head and the tail.
-fn cap_text(text: &str, max_tokens: u32) -> String {
+pub(crate) fn cap_text(text: &str, max_tokens: u32) -> String {
     if estimate::text_tokens(text) <= max_tokens {
         return text.to_string();
     }

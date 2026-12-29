@@ -169,6 +169,9 @@ An item may move from Proposed to Ready only when:
 | B-037 | Edits refused after own changes | fix | P0 | 2 | ED-6; D-101 |
 | B-038 | Check against the request | feat | P0 | 2 | RX-4; D-102 |
 | B-039 | Repeated thoughts | fix | P0 | 2 | PR-7; D-103 |
+| B-060 | Todo list | feat | P0 | 3 | TL-8; D-104 |
+| B-061 | Submitting finished work | feat | P0 | 3 | TL-7; D-105 |
+| B-062 | Goal check | feat | P0 | 5 | TL-9; RX-4; D-106 |
 
 ## Items
 
@@ -1530,3 +1533,39 @@ An item may move from Proposed to Ready only when:
 - **Description:** A thought that starts over an earlier one is not there to be copied again.
 - **Acceptance criteria:** The shared opening leaves the context; different thoughts are left alone; a long repeated thought brings a note; in the next runs no thought comes back more than once.
 - **Notes:** 2026-12-28: part of the harness fixes of D-098.
+
+### B-060 Todo list
+
+- **Type:** feat
+- **Priority:** P0
+- **Estimate:** 3
+- **Requirements:** TL-8; D-104
+- **From idea:** the user, 2026-12-29
+- **Depends on:** none
+- **Description:** The agent plans long work in a list that it cannot lose.
+- **Acceptance criteria:** One call writes the list; a refused call leaves the earlier one; every request holds an open list in every kind of context handling; its size counts before the guard decides.
+- **Notes:** 2026-12-29: built at the user's direct request, after [research](../research/2026-12-29-todo-goal-finish.md).
+
+### B-061 Submitting finished work
+
+- **Type:** feat
+- **Priority:** P0
+- **Estimate:** 3
+- **Requirements:** TL-7; D-105
+- **From idea:** the user, 2026-12-29
+- **Depends on:** B-060
+- **Description:** The agent ends its work with `attempt_final`, and a plain reply is judged the same way.
+- **Acceptance criteria:** A submission ends the run with its message and every call has a result; beside other calls nothing runs; open entries send the agent back at most twice; the prompt names the tools only when they are offered.
+- **Notes:** 2026-12-29: built at the user's direct request, after [research](../research/2026-12-29-todo-goal-finish.md).
+
+### B-062 Goal check
+
+- **Type:** feat
+- **Priority:** P0
+- **Estimate:** 5
+- **Requirements:** TL-9; RX-4; D-106
+- **From idea:** the user, 2026-12-29
+- **Depends on:** B-061
+- **Description:** Work with a goal goes on until the goal is met, or ends with the goal reported as unmet.
+- **Acceptance criteria:** The harness runs the goal's commands; a separate request without tools judges the words; what is missing goes back to the agent; the refusals are limited; an unusable answer is reported as unverified; a command that names the hidden suite is refused. Waits for a try on recorded runs with the real model (K-069).
+- **Notes:** 2026-12-29: built at the user's direct request, after [research](../research/2026-12-29-todo-goal-finish.md).

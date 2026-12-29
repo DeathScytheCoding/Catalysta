@@ -75,6 +75,7 @@ fn the_prompt_size_test_sends_the_apps_small_prompt_and_equal_facts() {
     let environment = ToolEnvironment {
         workspace: "the current folder",
         shell: &Shell::powershell(),
+        finish_tools: false,
     };
     let app = system_prompt(Some(environment), None);
     let app = app.replace("# Environment\n- Linux.", "# Environment\n- Windows.");

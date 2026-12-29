@@ -80,6 +80,9 @@ Being worked on its task branch.
 | B-036 | Note for repeated calls | Harness fix (D-098); tests pass; no run has needed it since the fix of B-035 |
 | B-037 | Edits refused after own changes | Harness fix (D-098); tests pass on Linux; next, the harness check on fresh subjects |
 | B-039 | Repeated thoughts | Harness fix (D-098); tests pass; waits for the next runs on the user's PC |
+| B-060 | Todo list | built 2026-12-29 at the user's request; tests pass; waits for the next runs on the user's PC (K-069) |
+| B-061 | Submitting finished work | built 2026-12-29 at the user's request; tests pass; waits for the next runs on the user's PC (K-069); the review in the app stays in PB-067 |
+| B-062 | Goal check | built 2026-12-29 at the user's request; tests pass; waits for the next runs on the user's PC (K-069); `/goal` in the app comes with the agent (PB-016) |
 | B-023 | Re-run build check and pilot | Round 2 done: four tasks admitted, no app; waits for the harness fixes and new subjects (D-098) |
 
 ## Blocked / needs decision

@@ -4,7 +4,8 @@
 //! [`pipeline::run_step`] (the queue and the preflight guard, so the loop adds
 //! no second request path, `ARCH-7`), runs each requested tool through a
 //! [`ToolExecutor`] (confinement, caps, lifecycle records), sends the results
-//! back, and repeats until the model answers without tool calls.
+//! back, and repeats until the model finishes: with `attempt_final` when it is
+//! offered, or by answering without tool calls ([`finish`]).
 //!
 //! It always stops for a recorded [`StopReason`]: done, a run limit reached
 //! (steps, total tokens, wall-clock time; `PM-7`), the guard refusing the
@@ -20,6 +21,8 @@
 use std::time::{Duration, Instant};
 
 pub mod context_tools;
+pub mod finish;
+pub mod goal;
 pub mod own_changes;
 pub mod repeat_guard;
 pub mod review;
@@ -95,7 +98,8 @@ pub const EMPTY_REPLY_DECIDER: &str = "harness:empty-reply";
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StopReason {
-    /// The model answered without tool calls.
+    /// The model finished: `attempt_final`, or an answer without tool calls.
+    /// [`RunReport::finish`] says which, and how the goal stood.
     Completed,
     /// A `PM-7` limit was reached.
     LimitReached { limit: Limit },
@@ -158,6 +162,8 @@ pub struct RunConfig<'a> {
     /// Remind the model to check its work against the request every this many
     /// steps, and once before it finishes ([`review`]). `None`: never.
     pub review_every: Option<u32>,
+    /// The todo list, `attempt_final` and the goal ([`finish`]).
+    pub finish: finish::FinishOptions,
 }
 
 /// Progress reported while a run works.
@@ -237,6 +243,8 @@ pub struct RunReport {
     /// Changes accepted although their version was from before the run's own
     /// last change (K-065).
     pub versions_updated: u32,
+    /// The todo list, the goal and how the run was finished.
+    pub finish: finish::FinishReport,
     /// Whether the run ended because the server rejected a request as longer
     /// than its context window (`ProviderError::ContextOverflow`, EXP-1 M2).
     pub server_overflow: bool,
@@ -302,6 +310,7 @@ pub fn run_loop(
         repeat_notes: 0,
         review_notes: 0,
         versions_updated: 0,
+        finish: finish::Finish::new(&config.finish, config.prompt).report,
     };
     let finish = |mut report: RunReport, stop: StopReason| {
         report.stop = stop;
@@ -329,6 +338,9 @@ pub fn run_loop(
     let mut tools = deps.registry.openai_tools();
     if config.policy.context_tools {
         tools.extend(context_tools::tool_definitions());
+    }
+    if config.finish.tools {
+        tools.extend(finish::tool_definitions());
     }
     let hold_steps = config
         .policy
@@ -364,7 +376,17 @@ pub fn run_loop(
             }
         }
     };
-    let mut input = StepInput::User(config.prompt);
+    let mut finishing = finish::Finish::new(&config.finish, config.prompt);
+    let prompt = config
+        .finish
+        .goal
+        .as_ref()
+        .filter(|goal| !goal.is_empty())
+        .map_or_else(
+            || config.prompt.to_string(),
+            |goal| goal.with_request(config.prompt),
+        );
+    let mut input = StepInput::User(&prompt);
     let mut empty_in_a_row = 0u32;
     // What the repeat guard has to say with the next request.
     let mut note: Option<String> = None;
@@ -422,6 +444,7 @@ pub fn run_loop(
             std::mem::replace(&mut input, StepInput::ToolResults(Vec::new())),
             pipeline::StepOptions {
                 note: note.take().as_deref(),
+                todo_list: config.finish.tools,
                 tools: &tools,
                 seed: config.seed,
                 truncation: config.policy.truncation.as_ref(),
@@ -542,16 +565,47 @@ pub fn run_loop(
         report.final_text = response.message.content.clone();
         if response.tool_calls.is_empty() {
             note = review.as_mut().and_then(|r| r.at_end(step));
-            if note.is_none() {
-                return finish(report, StopReason::Completed);
+            if note.is_some() {
+                report.review_notes += 1;
+                input = StepInput::ToolResults(Vec::new());
+                continue;
             }
-            report.review_notes += 1;
+            let message = response.message.content.as_str();
+            match judge(
+                &mut finishing,
+                &mut report,
+                deps,
+                config,
+                message,
+                true,
+                &step_cancel,
+            ) {
+                Ok(finish::Judgement::Accept) => return finish(report, StopReason::Completed),
+                Ok(finish::Judgement::GoOn(why)) => note = Some(why),
+                Err(TurnError::Cancelled) => return finish(report, interrupted()),
+                Err(e) => {
+                    return finish(
+                        report,
+                        StopReason::Failed {
+                            error: e.to_string(),
+                        },
+                    )
+                }
+            }
             input = StepInput::ToolResults(Vec::new());
             continue;
         }
 
         note = repeats.observe_thought(&response.reasoning);
         let mut results = Vec::with_capacity(response.tool_calls.len());
+        let mixed = config
+            .finish
+            .tools
+            .then(|| finish::mixed_final(&response.tool_calls))
+            .flatten();
+        // The message of an `attempt_final`, judged once every call of the
+        // turn has run.
+        let mut submitted: Option<String> = None;
         for call in &response.tool_calls {
             if step_cancel.is_cancelled() {
                 return finish(report, interrupted());
@@ -565,8 +619,22 @@ pub fn run_loop(
             }
             let context_tool = config.policy.context_tools
                 && matches!(name, context_tools::RELEASE | context_tools::RECALL);
-            let result = if context_tool {
+            let finish_tool = config.finish.tools && finish::is_finish_tool(name);
+            let result = if let Some(refused) = &mixed {
+                report.denied_tool_calls += 1;
+                refused.clone()
+            } else if context_tool {
                 run_context_tool(deps, config.conversation_id, call, cap)
+            } else if finish_tool && name == finish::ATTEMPT_FINAL {
+                match finish::final_message(call) {
+                    Ok(message) => {
+                        submitted = Some(message);
+                        ToolResult::ok(SUBMITTED)
+                    }
+                    Err(problem) => problem,
+                }
+            } else if finish_tool {
+                finish::todo_write(call)
             } else {
                 match deps.registry.get(&call.function_name) {
                     Some(spec) => match deps.policy.decide(spec, call) {
@@ -651,6 +719,7 @@ pub fn run_loop(
             if let Some(review) = &mut review {
                 review.observe(call, &result, step);
             }
+            finishing.observe(call, &result);
             results.push(NewToolResult {
                 call_id: call.id.clone(),
                 tool: call.function_name.clone(),
@@ -661,6 +730,52 @@ pub fn run_loop(
                 result,
             });
         }
+        report.finish.todo_updates = finishing.report.todo_updates;
+        if let Some(message) = submitted {
+            // A list written in the same turn counts: its call is in the ledger.
+            report.final_text = message.clone();
+            match judge(
+                &mut finishing,
+                &mut report,
+                deps,
+                config,
+                &message,
+                false,
+                &step_cancel,
+            ) {
+                Ok(finish::Judgement::Accept) => {
+                    let recorded = record_results(deps, config.conversation_id, results);
+                    let stop = match recorded {
+                        Ok(()) => StopReason::Completed,
+                        Err(e) => StopReason::Failed {
+                            error: e.to_string(),
+                        },
+                    };
+                    return finish(report, stop);
+                }
+                Ok(finish::Judgement::GoOn(why)) => {
+                    // Why goes into a note of its own: guidance in a tool
+                    // result is followed less often.
+                    for result in &mut results {
+                        if result.tool == finish::ATTEMPT_FINAL {
+                            result.text = NOT_ACCEPTED.to_string();
+                        }
+                    }
+                    note = Some(why);
+                    input = StepInput::ToolResults(results);
+                    continue;
+                }
+                Err(TurnError::Cancelled) => return finish(report, interrupted()),
+                Err(e) => {
+                    return finish(
+                        report,
+                        StopReason::Failed {
+                            error: e.to_string(),
+                        },
+                    )
+                }
+            }
+        }
         report.repeat_notes += u32::from(note.is_some());
         if note.is_none() {
             note = review.as_mut().and_then(|r| r.after_step(step));
@@ -670,7 +785,66 @@ pub fn run_loop(
     }
 }
 
-/// Run a context tool for `call`: validate, execute, and cap a recall.
+/// The result of an accepted `attempt_final`. Nobody is there to review a
+/// headless run, so it is accepted automatically (`TL-7`).
+const SUBMITTED: &str = "Submitted; accepted automatically (auto).";
+
+/// The result of an `attempt_final` that sends the model back.
+const NOT_ACCEPTED: &str = "Not finished yet. The next message says what is missing.";
+
+/// Judge the model's wish to finish, and take what it cost into the report.
+fn judge(
+    finishing: &mut finish::Finish<'_>,
+    report: &mut RunReport,
+    deps: &AgentDeps<'_>,
+    config: &RunConfig<'_>,
+    message: &str,
+    bare: bool,
+    cancel: &CancellationHandle,
+) -> Result<finish::Judgement, TurnError> {
+    let judged = finishing.judge(
+        deps,
+        config.conversation_id,
+        message,
+        bare,
+        config.limits.tool_timeout,
+        cancel,
+    );
+    // The check's tokens count toward the run's total (M3).
+    report.prompt_tokens +=
+        finishing.report.review_prompt_tokens - report.finish.review_prompt_tokens;
+    report.completion_tokens +=
+        finishing.report.review_completion_tokens - report.finish.review_completion_tokens;
+    report.finish = finishing.report.clone();
+    judged
+}
+
+/// Record the results of a run's last calls, so that every call in the ledger
+/// has its answer.
+fn record_results(
+    deps: &AgentDeps<'_>,
+    conversation_id: &str,
+    results: Vec<NewToolResult>,
+) -> anyhow::Result<()> {
+    let ledger = deps.turn.ledger;
+    let turn = crate::context::store::next_turn(&ledger.items(conversation_id)?)
+        .saturating_sub(1)
+        .max(1);
+    let run_id = crate::context::new_id("run");
+    for result in results {
+        let mut item = crate::context::NewItem::new(
+            conversation_id,
+            &run_id,
+            turn,
+            ItemKind::ToolResult,
+            result.text,
+        );
+        item.refs = vec![result.call_id, result.tool];
+        ledger.append_item(item)?;
+    }
+    Ok(())
+}
+
 /// What a call whose arguments the reply limit cut off is told (K-036).
 pub fn cut_off_message(deps: &AgentDeps<'_>) -> String {
     let limit = crate::context::pipeline::profile_budget(deps.turn.profile)
@@ -684,6 +858,7 @@ pub fn cut_off_message(deps: &AgentDeps<'_>) -> String {
     )
 }
 
+/// Run a context tool for `call`: validate, execute, and cap a recall.
 fn run_context_tool(
     deps: &AgentDeps<'_>,
     conversation_id: &str,
@@ -1007,6 +1182,7 @@ mod tests {
         };
         let config = RunConfig {
             review_every: None,
+            finish: Default::default(),
             conversation_id: &conversation.id,
             system_prompt: None,
             prompt: "do it",
@@ -1172,6 +1348,7 @@ mod tests {
         };
         let config = RunConfig {
             review_every,
+            finish: Default::default(),
             conversation_id: &conversation.id,
             system_prompt: None,
             prompt: "do it",
@@ -1379,6 +1556,7 @@ mod tests {
         };
         let config = RunConfig {
             review_every: None,
+            finish: Default::default(),
             conversation_id: &conversation.id,
             system_prompt: None,
             prompt: "do it",

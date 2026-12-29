@@ -112,6 +112,10 @@ pub fn is_summarizer(request: &serde_json::Value) -> bool {
         .is_some_and(|system| SUMMARIZER_PREFIXES.iter().any(|p| system.starts_with(p)))
 }
 
+/// How the system prompt of a goal check starts (the core's
+/// `prompts/goal-review.md`). The mock finds every goal met.
+pub const GOAL_CHECK_PREFIX: &str = "You check finished work";
+
 /// Tools whose call changes a file, as the core's summary validation counts
 /// them.
 const FILE_CHANGE_TOOLS: &[&str] = &[
@@ -122,13 +126,20 @@ const FILE_CHANGE_TOOLS: &[&str] = &[
     "copy_file",
 ];
 
-/// A valid digest for a summarizer request, or `None` if `request` is not
-/// one. It has every key compaction and folding require, lists every file the
+/// A valid digest for a summarizer request, the verdict for a goal check, or
+/// `None` if `request` is neither. It has every key compaction and folding require, lists every file the
 /// transcript shows a file-changing call on (from its `### result of TOOL
 /// {args}` headers), and records an unresolved error when the transcript
 /// shows a failure, so the core's mechanical validation passes.
 pub fn summary_reply(request: &serde_json::Value) -> Option<ScriptStep> {
     let messages = request.get("messages")?.as_array()?;
+    let system = messages.first()?.get("content").and_then(|c| c.as_str());
+    if system.is_some_and(|text| text.starts_with(GOAL_CHECK_PREFIX)) {
+        return Some(ScriptStep {
+            content: r#"{"met": true, "findings": []}"#.to_string(),
+            ..ScriptStep::default()
+        });
+    }
     if !is_summarizer(request) {
         return None;
     }

@@ -257,6 +257,7 @@ fn as_sent_rebuilds_every_request_and_probing_writes_nothing() {
         };
         let config = RunConfig {
             review_every: None,
+            finish: Default::default(),
             conversation_id: &conversation.id,
             system_prompt: Some("You are a coding agent. Use the tools."),
             prompt: "Read every file in src and keep notes in out.",
