@@ -3,7 +3,7 @@
  "seed": 20270111,
  "repeats": 1,
  "arms": [
-  "A",
+  "B",
   "C"
  ],
  "endpoint": {

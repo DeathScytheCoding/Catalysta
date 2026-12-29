@@ -170,7 +170,9 @@ checks were loosened before any run was made on them.
 ### The folding check at 64k (rules fixed on 2026-12-29, before any run)
 
 The user moved the check from 32k to 64k, wants the harness tools (todo list, goal, `attempt_final`) finished first, and set the order: tasks first, then the apps as a second run that can be repeated.
-Arm C (folding) runs beside Arm A (compaction only) with the same build, tools, prompts and seeds; high reasoning; development subjects, never scored for EXP-1.
+Arm C runs beside Arm B with the same build, tools, prompts and seeds; high reasoning; development subjects, never scored for EXP-1. The two differ only in folding: B truncates, recalls, uses the pressure ladder
+and compacts, C does all that and folds. The first version compared C with Arm A (compaction only), where a gain could have come from truncation alone; the user approved the change on 2026-12-29, before any
+run. **Arm A runs on the same work only if folding wins**, to show whether the whole context handling beats plain compaction, for up to 5.75 hours more per run.
 
 **Does the work fill 64k?** The input budget at 64k is 51,609 tokens (from a dry run). The largest requests of the harness check at 128k were 71,808 to 110,504 (tasks) and 80,733 to 110,625 (apps), 1.4 to 2.1 times as
 much, so one task alone would compact about once. The first run therefore puts several tasks into one conversation.
@@ -193,16 +195,16 @@ the tools' research note. An unfit check is left out of the folding check, in bo
 | | Run 1, tasks | Run 2, apps |
 | --- | --- | --- |
 | Meets the targets | C solves at least 4 of 5 | C averages at least 17 of 20 |
-| Equal results | C solves as many as A or more | C's average is at most 1 point below A's |
-| Fewer full compactions | C has at most two thirds of A's, all runs added up | the same |
-| No hidden price | C uses at most 150% of A's tokens, without the goal reviewer's in both; at least 80% of folds valid on the first reply; no ledger item lost | the same |
+| Equal results | C solves as many as B or more | C's average is at most 1 point below B's |
+| Fewer full compactions | C has at most two thirds of B's, all runs added up | the same |
+| No hidden price | C uses at most 150% of B's tokens, without the goal reviewer's in both; at least 80% of folds valid on the first reply; no ledger item lost | the same |
 
 - **How full compactions are counted:** `m5_compactions` of each run, which goes up by one each time the older part of the conversation is replaced by one summary. Folds of single branches are not counted there; they are
   reported beside it, because each costs a model call too. Runs differ in length, so compactions per 100 steps are shown as well.
 - **The todo list** is kept outside the conversation and sent at the end of every request, in both arms. The prompt time per step is looked at early in run 1, in case this server loses its prompt cache over it (K-070).
-- **The check says nothing about folding if A compacts fewer than 4 times in a run's work added up:** the window was then not under pressure.
-- **Run 1, other outcomes.** C solves 2 or more fewer than A, or has as many compactions as A or more: no gain, and I recommend stopping. Anything between that and a win: open, and the apps decide.
-- **Run 2 is repeated once** when it is neither a win nor clear against folding: C's average 1 to 4 points below A's, or C between two thirds and all of A's compactions, or only the target of 17 is missed
+- **The check says nothing about folding if B compacts fewer than 4 times in a run's work added up:** the window was then not under pressure.
+- **Run 1, other outcomes.** C solves 2 or more fewer than B, or has as many compactions as B or more: no gain, and I recommend stopping. Anything between that and a win: open, and the apps decide.
+- **Run 2 is repeated once** when it is neither a win nor clear against folding: C's average 1 to 4 points below B's, or C between two thirds and all of B's compactions, or only the target of 17 is missed
   while the rest holds. It is not repeated after a win, or when C is more than 4 points behind or compacts as often. After the repeat, both rounds are added up and there is no third.
 
 **What these numbers can show.** Fewer compactions can be shown, since each run gives several. "Equal" cannot be proved with five tasks per side: if folding truly solved 60% where compaction solves 80%, it would

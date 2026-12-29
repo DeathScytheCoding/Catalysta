@@ -1,5 +1,5 @@
-# The folding check at 64k (never scored): Arm C (folding) beside Arm A
-# (compaction only), with the same tools and prompts.
+# The folding check at 64k (never scored): Arm C beside Arm B, which
+# differ only in folding (D-109), with the same tools and prompts.
 #
 #   -Part Tasks   two long conversations with three and two of the development
 #                 tasks in a row; four runs, at most about 11.5 hours

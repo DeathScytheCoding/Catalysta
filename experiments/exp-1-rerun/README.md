@@ -16,7 +16,7 @@ EXP-1's own frozen files stay in [`../exp-1/`](../exp-1/) and are not changed.
 | `pilot-r.json` | The pilot's first stage: Arm R twice on each of the six candidate tasks and once on each of the three candidate apps |
 | `pilot-r2.json` | The second round: Arm R on smaller versions of all nine (names end in `b`), with 60 minutes per task |
 | `harness-check/`, `run-harness-check.ps1` | The harness check: Arm R twice on the nine subjects of round 2, with the app's system prompt and the line on working alone in the task |
-| `harness-check/folding-*.json`, `chain-*.md`, `run-folding-check.ps1` | The folding check at 64k: Arm C beside Arm A, first on five tasks in two long conversations, then on the three apps |
+| `harness-check/folding-*.json`, `chain-*.md`, `run-folding-check.ps1` | The folding check at 64k: Arm C beside Arm B, first on five tasks in two long conversations, then on the three apps |
 | `harness-check/low.json`, `run-low-effort.ps1` | The harness check's six app runs with low instead of high reasoning |
 | `prompt-size/`, `run-prompt-size.ps1` | The prompt size test: three plans that differ only in the system prompt, and the app prompts with a line on working alone |
 | `w1/`, `w2/` | The candidates' public half: prompts, mock scripts for dry runs, and the folder each app starts from |
