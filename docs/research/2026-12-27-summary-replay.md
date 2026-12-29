@@ -58,3 +58,5 @@ All 29 compaction replies name next steps that serve the user's request, against
 | Leaner for both | Fastest of the two new choices | Fold validity 15 of 17, which counts for `AC-EX-6`; the gain in folds is small |
 
 The first is recommended. It relaxes a criterion, so the user decides. Its code is on the branch; its requests are the same, byte for byte, as those that were replayed.
+
+**Decided on 2026-12-29 (D-108):** leaner for compaction, old for folds.
