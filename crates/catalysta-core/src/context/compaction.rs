@@ -137,21 +137,15 @@ pub(crate) fn asked_entries(asked_tokens: u32) -> u32 {
     (asked_tokens / ENTRY_TOKENS).clamp(LEAST_ENTRIES, MOST_ENTRIES)
 }
 
-/// `template` with the size that goes with `asked_tokens` filled in, of which
-/// `other_tokens` are for fields that are not lists.
-pub(crate) fn sized(template: &str, asked_tokens: u32, other_tokens: u32) -> String {
-    let entries = asked_entries(asked_tokens.saturating_sub(other_tokens));
-    template
-        .trim_end()
-        .replace("{{entries}}", &entries.to_string())
-        .replace("{{words}}", &(asked_tokens * 3 / 4).to_string())
-}
-
 /// The compaction summarizer's system prompt for a digest capped at
 /// `cap_tokens`: [`SUMMARIZER_PROMPT`] with the size to stay under
 /// ([`asked_tokens`]).
 pub fn prompt(cap_tokens: u32) -> String {
-    sized(SUMMARIZER_PROMPT, asked_tokens(cap_tokens), 0)
+    let asked = asked_tokens(cap_tokens);
+    SUMMARIZER_PROMPT
+        .trim_end()
+        .replace("{{entries}}", &asked_entries(asked).to_string())
+        .replace("{{words}}", &(asked * 3 / 4).to_string())
 }
 
 /// A summarizer reply that passed validation.
@@ -689,7 +683,7 @@ pub fn request(
     let history = transcript(items, view, &fresh, item_cap_tokens);
     vec![
         Message::system(prompt(cap_tokens)),
-        Message::user(summarizer_input(items, &history, "", item_cap_tokens)),
+        Message::user(summarizer_input(items, &history, item_cap_tokens)),
     ]
 }
 
@@ -725,18 +719,13 @@ fn user_request(items: &[LedgerItem], max_tokens: u32) -> String {
     out
 }
 
-/// The summarizer's user message: the user's request, the history, what else
-/// is `known`, and what to do. The instruction stands after the long text,
+/// The summarizer's user message: the user's request, the history and what
+/// to do. The instruction stands after the long text,
 /// because small models lose one that stands only before it (B-031).
-pub(crate) fn summarizer_input(
-    items: &[LedgerItem],
-    history: &str,
-    known: &str,
-    item_cap_tokens: u32,
-) -> String {
+fn summarizer_input(items: &[LedgerItem], history: &str, item_cap_tokens: u32) -> String {
     let request_tokens = USER_REQUEST_TOKENS.min(item_cap_tokens.saturating_mul(2));
     format!(
-        "# The user's request\n\n{}# The agent's history to summarize\n\n{history}{known}# Your \
+        "# The user's request\n\n{}# The agent's history to summarize\n\n{history}# Your \
          reply\n\nWrite the JSON object now, for the agent that continues the user's request.",
         user_request(items, request_tokens)
     )

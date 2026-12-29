@@ -124,7 +124,11 @@ fn asked_tokens(cap_tokens: u32) -> u32 {
 /// [`FOLD_PROMPT`] with the limit, which validation enforces (the Arm C
 /// smoke's summaries ran over a cap they were never told, S7-08).
 pub fn prompt(cap_tokens: u32) -> String {
-    compaction::sized(FOLD_PROMPT, asked_tokens(cap_tokens), GOAL_TOKENS)
+    let asked = asked_tokens(cap_tokens);
+    FOLD_PROMPT
+        .trim_end()
+        .replace("{{tokens}}", &asked.to_string())
+        .replace("{{words}}", &(asked * 3 / 4).to_string())
 }
 
 /// The summarizer's request for the branch items `ids`, read as originals
@@ -138,49 +142,7 @@ pub fn request(
     item_cap_tokens: u32,
 ) -> Vec<Message> {
     let history = compaction::transcript_of(items, view, ids, item_cap_tokens, true);
-    let known = known_facts(
-        &compaction::modified_files(items, ids),
-        &unresolved_failures(items, ids),
-    );
-    vec![
-        Message::system(prompt(cap_tokens)),
-        Message::user(compaction::summarizer_input(
-            items,
-            &history,
-            &known,
-            item_cap_tokens,
-        )),
-    ]
-}
-
-/// What validation will look for and the ledger already knows, told to the
-/// model (B-031).
-fn known_facts(modified: &[String], unresolved: &[String]) -> String {
-    let mut out = String::new();
-    if !modified.is_empty() {
-        out.push_str(&format!(
-            "- This part changed these files; list each in files_modified: {}\n",
-            modified.join(", ")
-        ));
-    }
-    let mut failures: Vec<&str> = Vec::new();
-    for failure in unresolved {
-        if !failures.contains(&failure.as_str()) {
-            failures.push(failure);
-        }
-    }
-    if !failures.is_empty() {
-        out.push_str(&format!(
-            "- These calls failed and never succeeded later; record the failure in errors as \
-             unresolved: {}\n",
-            failures.join("; ")
-        ));
-    }
-    if out.is_empty() {
-        out
-    } else {
-        format!("# Known from the records\n\n{out}\n")
-    }
+    vec![Message::system(prompt(cap_tokens)), Message::user(history)]
 }
 
 /// The largest summary of a branch of `original_tokens`, in tokens.
@@ -732,15 +694,6 @@ mod tests {
     }
 
     #[test]
-    fn the_request_names_the_changed_files_and_each_open_failure_once() {
-        let failure = "run_command: exit code 1".to_string();
-        let known = known_facts(&["a.rs".into(), "b.rs".into()], &[failure.clone(), failure]);
-        assert!(known.contains("files_modified: a.rs, b.rs\n"));
-        assert_eq!(known.matches("run_command").count(), 1);
-        assert_eq!(known_facts(&[], &[]), "");
-    }
-
-    #[test]
     fn unresolved_failures_are_those_never_followed_by_success() {
         let mut items = Vec::new();
         let mut ids = Vec::new();
@@ -836,7 +789,7 @@ mod tests {
     fn the_prompt_states_the_cap() {
         let p = prompt(200);
         assert!(p.starts_with("You summarize one finished part"));
-        assert!(p.contains("at most 2 entries") && p.contains("under about 90 words"));
+        assert!(p.contains("under 120 tokens (about 90 words)"));
         assert!(!p.contains("{{"));
     }
 

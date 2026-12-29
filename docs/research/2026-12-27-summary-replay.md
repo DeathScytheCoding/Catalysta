@@ -29,3 +29,32 @@ By the rule neither new wording stays as it is.
 3. **It is tested once more** on the same 46 cases against the same old replies, with the same rule, about an hour of model time. If it fails, the old wording goes back in.
 
 The same cases are used twice, so a pass is weaker evidence than the first time. The re-run's own subjects are still not touched.
+
+## Second replay: the leaner wording (2026-12-29)
+
+The same 46 cases with the wording of `052e15b`, 3:03 to 4:08 AM (PC time), against the same old replies. Scored with [`experiments/summary-replay/`](../../experiments/summary-replay/README.md).
+
+| | Compaction (29), old | leaner | Folds (17), old | leaner |
+| --- | ---: | ---: | ---: | ---: |
+| Needed names kept | 94 of 238 | 125 of 238 | 35 of 124 | 41 of 124 |
+| Cases better / worse / equal | | 12 / 3 / 14 | | 7 / 3 / 7 |
+| Valid on the first reply | 28 | 29 | 17 | **15** |
+| Server time, seconds | 2,293 | **3,003 (+31%)** | 1,045 | 944 (−10%) |
+| Written tokens, thinking included | 47,873 | 74,302 | 20,100 | 20,867 |
+
+All 29 compaction replies name next steps that serve the user's request, against 20 of 29 with the old wording (read as before, not truly blind).
+
+**The rule is not met:**
+
+- _Both wordings together, as the rule counts them:_ time is within the limit (+18%, 20% allowed), but 44 first replies were valid against 45 before.
+- _Each prompt by itself:_ compaction passes everything but time (+31%). Folds pass everything but validity: one reply was invalid JSON and one slightly too long.
+
+**What each choice means:**
+
+| Choice | For | Against |
+| --- | --- | --- |
+| Leaner for compaction, old for folds | Keeps the gain where it is large and clear; folds stay as valid as they were | Time limit missed: about 24 seconds more per compaction, +21% over all 46 cases |
+| Old for both | The rule as written | Summaries go on misstating the task in about 3 of 10 compactions (K-061) |
+| Leaner for both | Fastest of the two new choices | Fold validity 15 of 17, which counts for `AC-EX-6`; the gain in folds is small |
+
+The first is recommended. It relaxes a criterion, so the user decides. Its code is on the branch; its requests are the same, byte for byte, as those that were replayed.
