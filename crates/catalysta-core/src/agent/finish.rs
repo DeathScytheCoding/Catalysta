@@ -37,6 +37,11 @@ use crate::tools::{ErrorKind, ToolContext, ToolResult};
 /// The tool that submits finished work.
 pub const ATTEMPT_FINAL: &str = "attempt_final";
 
+/// After how many steps with changed files, and no update, the agent is asked
+/// to bring its todo list up to date. Agents tend to finish several entries
+/// before they tick any off (D-111).
+pub const NUDGE_AFTER: u32 = 5;
+
 /// How often an unfinished todo list may send the model back.
 pub const MOST_TODO_REFUSALS: u32 = 2;
 
@@ -60,8 +65,25 @@ const SENDER: &str = "[Automatic note from Catalysta, not from the user]";
 pub struct FinishOptions {
     /// Offer `todo_write` and `attempt_final`.
     pub tools: bool,
+    /// Ask for an update of the todo list once this many steps have changed
+    /// files without one; 0 for never. See [`NUDGE_AFTER`].
+    pub nudge_after: u32,
     /// Check finished work against this goal, with or without the tools.
     pub goal: Option<Goal>,
+}
+
+/// One successful `todo_write`, to see whether the list went stale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoUpdate {
+    /// Steps since the update before it, and how many of them changed files.
+    pub steps: u32,
+    pub changed_steps: u32,
+    /// Entries that this update completed: more than one means that the list
+    /// lagged behind the work.
+    pub completed: u32,
+    /// Whether the agent had been asked for it.
+    pub asked: bool,
 }
 
 /// What happened around the run's end, for its record.
@@ -71,8 +93,10 @@ pub struct FinishReport {
     /// Whether the run ended with an accepted `attempt_final`. Without a user
     /// present it is accepted automatically.
     pub submitted: bool,
-    /// Successful `todo_write` calls.
-    pub todo_updates: u32,
+    /// The successful `todo_write` calls, in order.
+    pub todo_updates: Vec<TodoUpdate>,
+    /// Requests that asked for an update of the list.
+    pub todo_nudges: u32,
     /// Entries open in the todo list when the model last wanted to finish.
     pub todo_open: u32,
     /// Times the model wanted to finish and was sent back: by the todo list,
@@ -108,7 +132,8 @@ pub fn tool_definitions() -> Vec<Value> {
             "Write your todo list for work with three or more parts. Each call replaces the \
              whole list, so always send every entry; the saved list is shown to you with \
              every request. Keep one entry in_progress, and mark an \
-             entry completed only after a check of it has passed. Add what you discover, and \
+             entry completed only after a check of it has passed, and right then: this call can \
+             go in the same turn as your next one. Add what you discover, and \
              leave out what is no longer needed. Not for a question or a single small change.",
             todo::parameters(),
         ),
@@ -204,6 +229,15 @@ pub struct Finish<'a> {
     /// Whether anything ran or changed since the last refusal over the goal.
     worked: bool,
     idle: u32,
+    /// The todo list's entries that were completed at its last update, and the
+    /// steps since: all, and those that changed files.
+    completed: Vec<String>,
+    steps: u32,
+    changed_steps: u32,
+    /// Whether the current step changed a file, or updated the list.
+    changed_now: bool,
+    updated_now: bool,
+    asked: bool,
 }
 
 impl<'a> Finish<'a> {
@@ -214,7 +248,8 @@ impl<'a> Finish<'a> {
             request,
             report: FinishReport {
                 submitted: false,
-                todo_updates: 0,
+                todo_updates: Vec::new(),
+                todo_nudges: 0,
                 todo_open: 0,
                 todo_refusals: 0,
                 goal_refusals: 0,
@@ -231,6 +266,12 @@ impl<'a> Finish<'a> {
             commands: Vec::new(),
             worked: true,
             idle: 0,
+            completed: Vec::new(),
+            steps: 0,
+            changed_steps: 0,
+            changed_now: false,
+            updated_now: false,
+            asked: false,
         }
     }
 
@@ -254,13 +295,16 @@ impl<'a> Finish<'a> {
             return;
         }
         if tool == TODO_WRITE {
-            self.report.todo_updates += u32::from(ran);
+            if ran {
+                self.list_updated(call);
+            }
             return;
         }
         let Some(path) = goal::path_of(&call.arguments).filter(|_| ran) else {
             return;
         };
         if FILE_CHANGE_TOOLS.contains(&tool) {
+            self.changed_now = true;
             self.worked = true;
             // What ran before the change says nothing about the work as it is.
             self.commands.clear();
@@ -275,6 +319,50 @@ impl<'a> Finish<'a> {
         {
             self.read.push(path);
         }
+    }
+
+    fn list_updated(&mut self, call: &ToolCall) {
+        let completed: Vec<String> = todo::parse(&call.arguments)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|e| e.status == todo::Status::Completed)
+            .map(|e| e.text)
+            .collect();
+        let newly = completed.iter().filter(|t| !self.completed.contains(t));
+        self.report.todo_updates.push(TodoUpdate {
+            steps: self.steps,
+            changed_steps: self.changed_steps,
+            completed: newly.count() as u32,
+            asked: self.asked,
+        });
+        self.completed = completed;
+        self.updated_now = true;
+        self.asked = false;
+    }
+
+    /// Take in the end of a step's calls. Returns a line for the next request,
+    /// beside the list, while the list lags behind the changes.
+    pub fn end_step(&mut self) -> Option<String> {
+        let changed = std::mem::take(&mut self.changed_now);
+        if std::mem::take(&mut self.updated_now) {
+            self.steps = 0;
+            self.changed_steps = 0;
+            return None;
+        }
+        self.steps += 1;
+        self.changed_steps += u32::from(changed);
+        let after = self.options.nudge_after;
+        // Without a list there is nothing to update.
+        if after == 0 || self.report.todo_updates.is_empty() || self.changed_steps < after {
+            return None;
+        }
+        self.asked = true;
+        self.report.todo_nudges += 1;
+        Some(format!(
+            "[{} steps have changed files since you updated this list. If an entry is done or \
+             you have moved on, send {TODO_WRITE} now, in the same turn as your next call.]",
+            self.changed_steps
+        ))
     }
 
     /// Judge the model's wish to finish with `message`; `bare` when it only

@@ -50,6 +50,8 @@ pub struct StepOptions<'a> {
     pub note: Option<&'a str>,
     /// Show the saved todo list with the request ([`super::todo::attach`]).
     pub todo_list: bool,
+    /// A line to stand below that list.
+    pub todo_hint: Option<&'a str>,
     /// Tool definitions offered to the model (the OpenAI `tools` array). They
     /// count toward the guard's estimate.
     pub tools: &'a [serde_json::Value],
@@ -825,7 +827,11 @@ pub fn run_step_in_slot(
     // What every request carries beside the conversation's items: the tool
     // definitions and the saved todo list.
     let todo_block = if options.todo_list {
-        todo::block(&deps.ledger.todo_list(conversation_id).map_err(storage)?)
+        let list = todo::block(&deps.ledger.todo_list(conversation_id).map_err(storage)?);
+        list.map(|list| match options.todo_hint {
+            Some(hint) => format!("{list}\n{hint}"),
+            None => list,
+        })
     } else {
         None
     };

@@ -376,6 +376,8 @@ pub fn run_loop(
             }
         }
     };
+    // What the next request says beside the todo list.
+    let mut todo_hint: Option<String> = None;
     let mut finishing = finish::Finish::new(&config.finish, config.prompt);
     let prompt = config
         .finish
@@ -445,6 +447,7 @@ pub fn run_loop(
             pipeline::StepOptions {
                 note: note.take().as_deref(),
                 todo_list: config.finish.tools,
+                todo_hint: todo_hint.take().as_deref(),
                 tools: &tools,
                 seed: config.seed,
                 truncation: config.policy.truncation.as_ref(),
@@ -730,7 +733,12 @@ pub fn run_loop(
                 result,
             });
         }
-        report.finish.todo_updates = finishing.report.todo_updates;
+        todo_hint = finishing.end_step();
+        report
+            .finish
+            .todo_updates
+            .clone_from(&finishing.report.todo_updates);
+        report.finish.todo_nudges = finishing.report.todo_nudges;
         if let Some(message) = submitted {
             report.final_text = message.clone();
             match judge(

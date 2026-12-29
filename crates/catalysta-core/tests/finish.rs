@@ -165,7 +165,11 @@ struct Case {
 impl Case {
     fn new(goal: Option<Goal>) -> Self {
         Self {
-            options: FinishOptions { tools: true, goal },
+            options: FinishOptions {
+                tools: true,
+                nudge_after: 0,
+                goal,
+            },
             policy: ContextPolicy::none(),
             window: 32_768,
             prompt: "Write a.py. It follows notes/format.md.".into(),
@@ -331,7 +335,7 @@ fn a_last_todo_list_may_go_with_the_submission() {
     let first = calls(&[(TODO_WRITE, todos(&[("a.py", "in_progress")]))]);
     let run = Case::new(None).run(vec![first, last], &[MET]);
     assert_eq!(run.report.steps, 2);
-    assert_eq!(run.report.finish.todo_updates, 2);
+    assert_eq!(run.report.finish.todo_updates.len(), 2);
     assert_eq!(run.report.finish.todo_refusals, 0);
     assert!(run.all_answered());
 }
@@ -650,4 +654,49 @@ fn a_recorded_run_is_checked_on_the_same_material() {
             .to_string()
     };
     assert_eq!(after(again), after(live));
+}
+
+#[test]
+fn a_list_that_lags_behind_the_changes_brings_a_line_until_it_is_updated() {
+    let start = [
+        ("one", "in_progress"),
+        ("two", "pending"),
+        ("three", "pending"),
+    ];
+    let done = [
+        ("one", "completed"),
+        ("two", "completed"),
+        ("three", "completed"),
+    ];
+    let mut case = Case::new(None);
+    case.options.nudge_after = 2;
+    let run = case.run(
+        vec![
+            write("a.py", "0"),
+            write("b.py", "0"),
+            write("c.py", "0"),
+            calls(&[(TODO_WRITE, todos(&start))]),
+            write("d.py", "1"),
+            command("echo tested"),
+            write("e.py", "1"),
+            command("echo tested"),
+            calls(&[(TODO_WRITE, todos(&done))]),
+            submit("Done."),
+        ],
+        &[MET],
+    );
+    let asked: Vec<usize> = (0..run.steps.len())
+        .filter(|i| {
+            let last = &run.steps[*i].0.last().unwrap().content;
+            last.contains("steps have changed files since")
+        })
+        .collect();
+    // Not before there is a list, from the second change on, and not after.
+    assert_eq!(asked, [7, 8]);
+    let report = &run.report.finish;
+    assert_eq!(report.todo_nudges, 2);
+    let last = report.todo_updates[1];
+    assert_eq!((last.steps, last.changed_steps), (4, 2));
+    assert_eq!((last.completed, last.asked), (3, true));
+    assert!(!report.todo_updates[0].asked);
 }

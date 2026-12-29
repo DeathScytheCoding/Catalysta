@@ -50,6 +50,10 @@ pub struct Plan {
     /// [`Self::offers_finish_tools`].
     #[serde(default)]
     pub finish_tools: Option<bool>,
+    /// Steps with changed files before the agent is asked to update its todo
+    /// list; 0 for never. Absent: as in the app's agent.
+    #[serde(default)]
+    pub todo_nudge_after: Option<u32>,
     /// What finished work is checked against, in every arm (D-106). Absent: no
     /// check. The agent sees it, so it says nothing of the hidden suites.
     #[serde(default)]
