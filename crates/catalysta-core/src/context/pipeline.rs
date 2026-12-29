@@ -29,6 +29,7 @@ use super::pressure::{self, LadderSettings, Level};
 use super::reasoning;
 use super::segmentation::{self, SegmentationSettings};
 use super::store::{next_turn, LedgerStore};
+use super::todo;
 use super::truncation::{self, TruncationSettings};
 use super::view;
 use super::{estimate, new_id, ContextOperation, ItemKind, LedgerItem, NewItem, OperationKind};
@@ -47,6 +48,8 @@ pub struct StepOptions<'a> {
     /// A hint for the model, recorded after the step's tool results
     /// ([`ItemKind::Note`]).
     pub note: Option<&'a str>,
+    /// Keep the agent's todo list in sight ([`super::todo::due`]).
+    pub todo_list: bool,
     /// Tool definitions offered to the model (the OpenAI `tools` array). They
     /// count toward the guard's estimate.
     pub tools: &'a [serde_json::Value],
@@ -578,6 +581,121 @@ pub fn run_step(
     )
 }
 
+/// The reply to a request made with [`ask_apart`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApartReply {
+    pub text: String,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+}
+
+/// Whether [`ask_apart`] would send `messages`: their calibrated estimate is
+/// within the input budget.
+///
+/// # Errors
+/// When the budget or the calibration cannot be had.
+pub fn fits_apart(deps: &TurnDeps<'_>, messages: &[Message]) -> Result<bool, TurnError> {
+    let (estimate, budget) = apart_estimate(deps, messages)?;
+    Ok(estimate <= budget.input_budget)
+}
+
+fn apart_estimate(deps: &TurnDeps<'_>, messages: &[Message]) -> Result<(u32, Budget), TurnError> {
+    let budget = profile_budget(deps.profile).map_err(TurnError::Budget)?;
+    let calibration = deps
+        .calibration
+        .load_calibration(&calibration_key(deps.profile))
+        .map_err(storage)?;
+    let raw = estimate::request_tokens(messages.iter().map(|m| estimate::item_tokens(&m.content)));
+    let margin = deps.profile.model.uncalibrated_margin_percent;
+    Ok((calibration.apply(raw, margin), budget))
+}
+
+/// Ask the model something apart from the conversation: a request of its own,
+/// without tools, that nothing in the working context changes for. It takes
+/// its turn in the queue and passes the guard like every other request
+/// (`ARCH-7`, `CX-13`), and its usage is recorded under `purpose`.
+///
+/// # Errors
+/// When the request does not fit, is cancelled or fails.
+pub fn ask_apart(
+    deps: &TurnDeps<'_>,
+    conversation_id: &str,
+    purpose: &str,
+    messages: Vec<Message>,
+    cancel: &CancellationHandle,
+) -> Result<ApartReply, TurnError> {
+    let (estimate, budget) = apart_estimate(deps, &messages)?;
+    if estimate > budget.input_budget {
+        return Err(TurnError::Provider(ProviderError::ContextOverflow(
+            format!(
+                "the {purpose} request needs {estimate} tokens and {} are free",
+                budget.input_budget
+            ),
+        )));
+    }
+    let (entry, _) = deps
+        .queue
+        .enqueue(crate::request_queue::Priority::Foreground, purpose)
+        .map_err(|e| storage(anyhow::anyhow!(e.to_string())))?;
+    let _slot = wait_for_slot(deps.queue, entry.id, cancel)?;
+    let thinking = thinking_plan(deps.profile);
+    let options = ChatOptions {
+        max_tokens: Some(budget.reserve),
+        include_usage: true,
+        reasoning_effort: thinking.reasoning_effort.map(str::to_string),
+        disable_thinking: thinking.disable_thinking,
+        tools: Vec::new(),
+        seed: None,
+        reasoning_budget: thinking_budget(&thinking, &budget),
+    };
+    let reply = deps
+        .provider
+        .chat_with_options(messages, &options, Some(cancel.clone()), &mut |_| Ok(()))
+        .map_err(|e| {
+            if cancel.is_cancelled() {
+                TurnError::Cancelled
+            } else {
+                TurnError::Provider(e)
+            }
+        })?;
+    let (prompt_tokens, completion_tokens) = if reply.usage_reported {
+        (
+            u64::from(reply.usage.prompt_tokens),
+            u64::from(reply.usage.completion_tokens),
+        )
+    } else {
+        let written = estimate::text_tokens(&reply.message.content)
+            .saturating_add(estimate::text_tokens(&reply.reasoning));
+        (u64::from(estimate), u64::from(written))
+    };
+    // Recorded with the latest step: a run id of its own would count as a step.
+    let items = deps.ledger.items(conversation_id).map_err(storage)?;
+    let run_id = items
+        .last()
+        .map_or_else(|| new_id("run"), |i| i.run_id.clone());
+    deps.ledger
+        .append_item(NewItem::new(
+            conversation_id,
+            &run_id,
+            next_turn(&items).saturating_sub(1).max(1),
+            ItemKind::UsageReport,
+            serde_json::json!({
+                "purpose": purpose,
+                "reported": reply.usage_reported,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "reply": reply.message.content,
+            })
+            .to_string(),
+        ))
+        .map_err(storage)?;
+    Ok(ApartReply {
+        text: reply.message.content,
+        prompt_tokens,
+        completion_tokens,
+    })
+}
+
 /// Run one chat turn. See the module documentation for the steps.
 ///
 /// `entry_id` and `cancel` come from enqueuing the turn on `deps.queue`.
@@ -708,6 +826,28 @@ pub fn run_step_in_slot(
         .iter()
         .map(|item| item.token_estimate)
         .fold(estimate::tools_tokens(tools), u32::saturating_add);
+    // Relief may take the todo list out of the view, and it is then sent
+    // again with this very request, so its size counts from the start.
+    let todo_note = options
+        .todo_list
+        .then(|| todo::current(&items))
+        .flatten()
+        .filter(|list| list.open().next().is_some())
+        .map(|list| {
+            let mut item = NewItem::new(
+                conversation_id,
+                &run_id,
+                turn,
+                ItemKind::Note,
+                todo::note(&list),
+            );
+            item.refs = vec![todo::NOTE_REF.to_string(), list.item_id];
+            item
+        });
+    let new_tokens = todo_note
+        .as_ref()
+        .map_or(0, |item| item.token_estimate)
+        .saturating_add(new_tokens);
     let margin = deps.profile.model.uncalibrated_margin_percent;
     let mut guarded = preflight(
         &items,
@@ -728,9 +868,7 @@ pub fn run_step_in_slot(
         margin,
         cancel: &cancel,
     };
-    // The request loop below reloads the items, so only the operations
-    // and the guard's result are kept here.
-    let (_, relieved_ops, relieved, mut compaction_report, mut folds) = relieve(
+    let (relieved_items, relieved_ops, relieved, mut compaction_report, mut folds) = relieve(
         &relief, items, operations, new_tokens, &budget, guarded, false, on_event,
     )?;
     operations = relieved_ops;
@@ -747,8 +885,9 @@ pub fn run_step_in_slot(
         .ladder
         .map(|l| l.level(pressure::utilization(estimate, budget.input_budget)));
 
+    let todo_note = todo_note.filter(|_| todo::due(&relieved_items, &operations).is_some());
     let mut appended = Vec::with_capacity(new_items.len());
-    for item in new_items {
+    for item in new_items.into_iter().chain(todo_note) {
         appended.push(deps.ledger.append_item(item).map_err(storage)?);
     }
     match input {
@@ -940,18 +1079,30 @@ pub fn run_step_in_slot(
     // then its reasoning stays, within its share of the budget (`PR-7`).
     let complete = response.tool_calls.is_empty() && !response.message.content.trim().is_empty();
     let items_now = deps.ledger.items(conversation_id).map_err(storage)?;
-    let operations_now = deps.ledger.operations(conversation_id).map_err(storage)?;
-    let batch = if complete {
-        reasoning::end_turn(&items_now, &operations_now)
-            .into_iter()
-            .collect()
-    } else {
-        reasoning::plan(&items_now, &operations_now, budget.input_budget)
+    let record = |batch: Vec<super::NewOperation>| -> Result<(), TurnError> {
+        if !batch.is_empty() {
+            deps.ledger
+                .append_operations(conversation_id, &batch)
+                .map_err(storage)?;
+        }
+        Ok(())
     };
-    if !batch.is_empty() {
-        deps.ledger
-            .append_operations(conversation_id, &batch)
-            .map_err(storage)?;
+    let operations_now = || deps.ledger.operations(conversation_id).map_err(storage);
+    if complete {
+        record(
+            reasoning::end_turn(&items_now, &operations_now()?)
+                .into_iter()
+                .collect(),
+        )?;
+    } else {
+        if !response.reasoning.is_empty() {
+            record(reasoning::unrepeat(&items_now, &operations_now()?))?;
+        }
+        record(reasoning::plan(
+            &items_now,
+            &operations_now()?,
+            budget.input_budget,
+        ))?;
     }
 
     if options.truncation.is_some() || options.segmentation.is_some() {
@@ -1438,7 +1589,6 @@ fn compact_now(
         reasoning_budget: thinking_budget(&thinking, ctx.budget),
     };
     let mut digest = None;
-    let mut outdated = Vec::new();
     // Only summaries to merge: nothing for the model to summarize.
     let attempts = if fresh.is_empty() { 0 } else { 2 };
     for attempt in 0..attempts {
@@ -1482,7 +1632,6 @@ fn compact_now(
             Ok(valid) => {
                 report.first_pass_valid = attempt == 0 && !valid.trimmed;
                 report.trimmed = valid.trimmed;
-                outdated = valid.outdated;
                 digest = Some(valid.digest);
                 break;
             }
@@ -1504,7 +1653,6 @@ fn compact_now(
             items,
             &replaced,
             digest.unwrap_or_else(|| compaction::fallback(items, &fresh)),
-            &outdated,
         ),
         cap,
     );
@@ -3256,9 +3404,9 @@ mod tests {
     }
 
     #[test]
-    fn a_compaction_absorbs_an_earlier_summary_that_the_model_only_reviews() {
+    fn a_compaction_absorbs_an_earlier_summary_without_sending_it_to_the_model() {
         // D-065: the earlier summary is replaced and merged in mechanically;
-        // the summarizer sees its entries only as numbered notes (K-062).
+        // the summarizer sees only the newly replaced items.
         let window = compaction_window();
         let ledger = MemoryLedgerStore::default();
         let conv = long_history(&ledger);
@@ -3328,9 +3476,8 @@ mod tests {
         assert!(outcome.compaction.is_some());
         let sent = provider.sent.lock().unwrap();
         assert!(
-            sent[0][1].content.contains("# Earlier notes\n\nThese stay")
-                && sent[0][1].content.contains("1. keep the lexer separate"),
-            "only as a note to review"
+            !sent[0][1].content.contains("keep the lexer separate"),
+            "the model never sees it"
         );
         drop(sent);
         let items = ledger.items(&conv).unwrap();

@@ -139,10 +139,10 @@ Work in this order.
 
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
-| B-029 | Summary replay check | test | 3 | `test/summary-replay-check` | `catalysta-exp replay-prepare`, `replay-send`, `replay-check`, with tests; 29 compactions and 17 folds prepared in both wordings. The replies wait for the model server |
+| B-029 | Summary replay check | test | 3 | `test/summary-replay-check` | `catalysta-exp replay-prepare`, `replay-send`, `replay-check`, with tests; 29 compactions and 17 folds prepared in both wordings. First replay done 2026-12-27: [result](../../research/2026-12-27-summary-replay.md) |
 | B-030 | Shared system prompt | feat | 3 | `feat/shared-system-prompt` | `prompts/agent-small.md`, filled in by `prompts.rs`; seven tests there and one in `run.rs` (a plan without its own prompt sends the app's). The app's chat records it when a conversation starts; resumed conversations stay as they are. Not seen in the running app |
 | B-031 | Summaries that miss the task | fix | 3 | `fix/summaries-that-miss-the-task` | Tests for the order of request, history and instruction, a long talk, old summaries, and what a fold request names. Arm A's recorded requests change from its compaction on, D's not at all. Waits for the replay |
-| B-032 | Outdated entries in summaries | fix | 3 | `fix/outdated-entries-in-summaries` | Tests that named entries leave, unknown numbers are ignored, and changed files and open errors stay. Waits for the replay |
+| B-032 | Outdated entries in summaries | fix | 3 | `fix/outdated-entries-in-summaries` | **Left out 2026-12-27:** repeats fell by 19%, half was asked ([replay](../../research/2026-12-27-summary-replay.md)) |
 | B-033 | Summary heading and recall wording | fix | 2 | `fix/summary-heading-recall-wording` | Tests of both headings, and that a reader without recall is not told of it. Arm B's recorded requests differ only in the tool's description |
 
 ## Acceptance criteria
@@ -238,3 +238,5 @@ cargo audit
 | 2026-12-26 | System prompt compared with the V3 prompts and extended; S11-Q5 added | Waiting for approval | The same | Not assessed |
 | 2026-12-26 | Approved (D-097); B-030 to B-033 built, B-029's tool built and its cases prepared | The replay on the user's PC, then one commit for the re-run's build | The model server, after the pilot's round 2 | Medium: whether the new wording is better is not known yet |
 | 2026-12-26 | Replay stopped at the user's request with 35 of 92 replies kept; the three texts for the prompt size test written | The size test, then the rest of the replay | The model server, after the size test | Medium: the replay is still open |
+| 2026-12-27 | Replay finished: the new wording keeps more but fails on time (compaction) and validity (folds); B-032 taken out, a leaner wording written | One more replay of the leaner wording, about 1 h | The model server, after the re-run's harness check | Medium |
+| 2026-12-29 | Second replay: the leaner wording is better for compaction but 31% slower, and no better in validity for folds; the rule is not met | The user's choice between leaner for compaction only (built), old for both, or leaner for both | That choice | Medium |

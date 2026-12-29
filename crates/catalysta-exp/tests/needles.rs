@@ -161,6 +161,7 @@ fn probed(arm_id: &str) -> Checkpoint {
     };
     let config = RunConfig {
         review_every: None,
+        finish: Default::default(),
         conversation_id: &conversation.id,
         system_prompt: Some("You are a coding agent. Use the tools."),
         prompt: "Read docs/notes.md first, then every file in src.",

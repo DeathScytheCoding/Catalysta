@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
+use catalysta_core::agent::goal::Goal;
 use catalysta_core::agent::RunLimits;
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +44,16 @@ pub struct Plan {
     /// The window of every arm but R, in place of [`SMALL_WINDOW`].
     #[serde(default)]
     pub small_window: Option<u32>,
+    /// Offer `todo_write` and `attempt_final`, in every arm (D-104, D-105).
+    /// Absent: on, as in the app's agent, unless the plan names a system prompt of
+    /// its own, which knows nothing of them. Read it with
+    /// [`Self::offers_finish_tools`].
+    #[serde(default)]
+    pub finish_tools: Option<bool>,
+    /// What finished work is checked against, in every arm (D-106). Absent: no
+    /// check. The agent sees it, so it says nothing of the hidden suites.
+    #[serde(default)]
+    pub goal: Option<Goal>,
     pub subjects: Vec<Subject>,
     /// The directory the plan was loaded from; paths resolve against it.
     #[serde(skip)]
@@ -120,6 +131,9 @@ pub struct Subject {
     pub dry_run_script: Option<PathBuf>,
     #[serde(default)]
     pub limits: Option<LimitsSpec>,
+    /// This subject's goal, in place of the plan's.
+    #[serde(default)]
+    pub goal: Option<Goal>,
     /// Repeats of this subject, overriding the plan's `repeats` (the pilot
     /// runs W1 tasks twice and W2 apps once, D-046(8)).
     #[serde(default)]
@@ -297,6 +311,12 @@ impl Plan {
         Ok(arm)
     }
 
+    /// Whether the runs offer `todo_write` and `attempt_final`.
+    pub fn offers_finish_tools(&self) -> bool {
+        self.finish_tools
+            .unwrap_or(self.system_prompt_file.is_none())
+    }
+
     /// Resolve a plan-relative path.
     pub fn path(&self, relative: &Path) -> PathBuf {
         if relative.is_absolute() {
@@ -319,6 +339,13 @@ impl Plan {
             .find(|s| s.workload == Workload::W1 && s.start.is_some())
         {
             bail!("{}: only an app (w2) has a starting folder", subject.id);
+        }
+        let goals = self.subjects.iter().map(|s| &s.goal).chain([&self.goal]);
+        if goals
+            .flatten()
+            .any(|goal| goal.checks.iter().any(|c| c.contains(".exp-suite")))
+        {
+            bail!("a goal's commands may not use the hidden suite");
         }
         if self.arms.is_empty() {
             bail!("the plan names no arms");
@@ -449,5 +476,28 @@ mod tests {
             let p = arm(id).unwrap().policy;
             assert!(p.segmentation.is_none() && p.folding.is_none(), "{id}");
         }
+    }
+
+    #[test]
+    fn the_finish_tools_are_on_unless_the_plan_brings_its_own_prompt() {
+        let plan = |extra: serde_json::Value| {
+            let mut plan = serde_json::json!({
+                "experiment": "x", "seed": 1, "repeats": 1, "arms": ["A", "C"],
+                "endpoint": {"base_url": "u", "model": "m"},
+                "subjects": [{"id": "a", "workload": "w2", "task_file": "t.md"}]
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                plan[key] = value.clone();
+            }
+            serde_json::from_value::<Plan>(plan).unwrap()
+        };
+        assert!(plan(serde_json::json!({})).offers_finish_tools());
+        assert!(!plan(serde_json::json!({"finish_tools": false})).offers_finish_tools());
+        let own = serde_json::json!({"system_prompt_file": "system.md"});
+        assert!(!plan(own).offers_finish_tools());
+        let goal = serde_json::json!({"goal": {"text": "It works.", "checks": ["python t.py"]}});
+        plan(goal).check().unwrap();
+        let hidden = serde_json::json!({"goal": {"checks": ["& ./.exp-suite/run.ps1"]}});
+        assert!(plan(hidden).check().is_err());
     }
 }

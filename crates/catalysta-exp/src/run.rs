@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
+use catalysta_core::agent::finish::FinishOptions;
 use catalysta_core::agent::{run_loop, AgentDeps, AgentEvent, RunConfig, RunReport};
 use catalysta_core::context::pipeline::{TurnDeps, TurnEvent, TurnWarning};
 use catalysta_core::context::{LedgerStore, SqliteLedgerStore};
@@ -120,10 +121,19 @@ pub struct RunRecord {
 /// The workspace gets a neutral name, because a copy's folder names the
 /// subject and the arm, and the date is the plan's: every run of a block sends
 /// the same text.
-fn system_prompt_for(own: Option<&str>, date: Option<&str>, shell: &Shell) -> String {
-    let workspace = NEUTRAL_WORKSPACE;
+fn system_prompt_for(
+    own: Option<&str>,
+    date: Option<&str>,
+    shell: &Shell,
+    finish_tools: bool,
+) -> String {
+    let environment = ToolEnvironment {
+        workspace: NEUTRAL_WORKSPACE,
+        shell,
+        finish_tools,
+    };
     own.map_or_else(
-        || prompts::system_prompt(Some(ToolEnvironment { workspace, shell }), date),
+        || prompts::system_prompt(Some(environment), date),
         str::to_string,
     )
 }
@@ -303,6 +313,7 @@ impl<'a> Runner<'a> {
             self.system_prompt.as_deref(),
             self.plan.prompt_date.as_deref(),
             &self.options.shell,
+            self.plan.offers_finish_tools(),
         );
         let deps = AgentDeps {
             turn: TurnDeps {
@@ -320,6 +331,10 @@ impl<'a> Runner<'a> {
         };
         let config = RunConfig {
             review_every: self.plan.review_every,
+            finish: FinishOptions {
+                tools: self.plan.offers_finish_tools(),
+                goal: subject.goal.clone().or_else(|| self.plan.goal.clone()),
+            },
             conversation_id: &conversation.id,
             system_prompt: Some(&system_prompt),
             prompt: &prompt,
@@ -514,13 +529,14 @@ mod tests {
         let environment = ToolEnvironment {
             workspace: NEUTRAL_WORKSPACE,
             shell: &shell,
+            finish_tools: true,
         };
         let date = Some("2026-12-26");
         assert_eq!(
-            system_prompt_for(None, date, &shell),
+            system_prompt_for(None, date, &shell, true),
             prompts::system_prompt(Some(environment), date)
         );
-        assert_eq!(system_prompt_for(Some("own"), date, &shell), "own");
+        assert_eq!(system_prompt_for(Some("own"), date, &shell, true), "own");
     }
 
     #[test]

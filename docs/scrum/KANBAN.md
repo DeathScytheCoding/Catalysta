@@ -73,13 +73,16 @@ Being worked on its task branch.
 | --- | --- | --- |
 | B-029 | Summary replay check | Sprint 11; waits for the replay on the user's PC |
 | B-031 | Summaries that miss the task | Sprint 11; waits for the replay on the user's PC |
-| B-032 | Outdated entries in summaries | Sprint 11; waits for the replay on the user's PC |
 | B-033 | Summary heading and recall wording | Sprint 11; waits for the replay on the user's PC |
 | B-050 | Command output that never ends | Done on Linux and Windows; leftovers of a command that ends normally stay open (K-067) |
 | B-034 | Fresh subjects for the new pilot | Written and checked on Linux and Windows; published when the final commit is fixed (D-098) |
 | B-035 | Reasoning lost during a run | Harness fix (D-098); proof runs and the prompt size test passed; next, the harness check on fresh subjects |
 | B-036 | Note for repeated calls | Harness fix (D-098); tests pass; no run has needed it since the fix of B-035 |
 | B-037 | Edits refused after own changes | Harness fix (D-098); tests pass on Linux; next, the harness check on fresh subjects |
+| B-039 | Repeated thoughts | Harness fix (D-098); tests pass; waits for the next runs on the user's PC |
+| B-060 | Todo list | built 2026-12-29 at the user's request; tests pass; waits for the next runs on the user's PC (K-069) |
+| B-061 | Submitting finished work | built 2026-12-29 at the user's request; tests pass; waits for the next runs on the user's PC (K-069); the review in the app stays in PB-067 |
+| B-062 | Goal check | built 2026-12-29 at the user's request; tests pass; waits for the next runs on the user's PC (K-069); `/goal` in the app comes with the agent (PB-016) |
 | B-023 | Re-run build check and pilot | Round 2 done: four tasks admitted, no app; waits for the harness fixes and new subjects (D-098) |
 
 ## Blocked / needs decision
@@ -167,7 +170,7 @@ Kept for later, deliberately not planned (for example **[LATER]** spec items). M
 | --- | --- | --- |
 | PB-073 | Model-declared branches | gated by the EXP-1 re-run (D-071) |
 | PB-035 | Project memory store | gated by the EXP-1 re-run (D-071) |
-| B-038 | Check against the request | built, off by default; the apps reach the pass mark without it (D-102) |
+| B-038 | Check against the request | built, off by default; its trial on 2026-12-28 failed (D-102) |
 | PB-045 | Memory tools and context digest | gated by the EXP-1 re-run (D-071) |
 | PB-046 | Project Memory panel | gated by the EXP-1 re-run (D-071) |
 | PB-085 | LongMemEval-V2 memory suite | gated by the EXP-1 re-run (D-071) |
@@ -197,4 +200,4 @@ Will not be done. Kept so the ID is never reused.
 
 | ID | Backlog item | Reason |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-032 | Outdated entries in summaries | Missed its criterion in the replay of 2026-12-27; PB-074 and PB-075 take up the problem |

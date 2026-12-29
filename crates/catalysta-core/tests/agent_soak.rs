@@ -227,6 +227,7 @@ fn soak(window: u32, folding: bool) -> Measured {
     }
     let config = RunConfig {
         review_every: None,
+        finish: Default::default(),
         conversation_id: &conversation.id,
         system_prompt: Some("You are a coding agent. Use the tools."),
         prompt: "Fix every module in src, checking as you go.",

@@ -69,6 +69,7 @@ mod tests {
             suite: None,
             dry_run_script: None,
             limits: None,
+            goal: None,
             repeats: None,
         };
         Plan {
@@ -90,6 +91,8 @@ mod tests {
             prompt_date: None,
             review_every: None,
             small_window: None,
+            finish_tools: None,
+            goal: None,
             subjects: vec![subject("a"), subject("b")],
             base_dir: PathBuf::new(),
         }
