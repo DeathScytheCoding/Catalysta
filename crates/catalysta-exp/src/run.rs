@@ -24,7 +24,7 @@ use serde::Serialize;
 
 use crate::copy::{DisposableCopy, WorkingCopies};
 use crate::hidden::{HiddenMaterial, HiddenMaterialFlag};
-use crate::plan::{arm, Arm, Plan, Subject, Workload};
+use crate::plan::{Arm, Plan, Subject, Workload};
 use crate::policy::AutoApprove;
 use crate::schedule::ScheduledRun;
 
@@ -247,7 +247,7 @@ impl<'a> Runner<'a> {
         on_step: &mut dyn FnMut(u32),
     ) -> Result<RunRecord> {
         let subject = self.subject(&run.subject)?;
-        let arm = arm(&run.arm)?;
+        let arm = self.plan.arm(&run.arm)?;
         let name = Self::run_name(run);
         let prompt = std::fs::read_to_string(self.plan.path(&subject.task_file))
             .with_context(|| format!("reading {}", subject.task_file.display()))?;
