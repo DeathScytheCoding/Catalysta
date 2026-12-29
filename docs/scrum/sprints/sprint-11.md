@@ -149,11 +149,11 @@ Work in this order.
 
 ### B-029 Summary replay check
 
-- [ ] A `catalysta-exp` command sends recorded compactions and folds to the model server with the old and the new wording and stores both replies; it changes no run record
-- [ ] 25 compactions and 15 folds are picked by a fixed rule from the smoke, build-check and EXP-1 ledgers before any reply is read
-- [ ] For each, the facts and the open change that a good summary must keep are listed before any reply is read
-- [ ] The replies are judged without knowing which wording wrote them
-- [ ] **Rule:** a new wording is kept only if it states the work correctly more often, keeps at least as many listed facts, has at least as many valid first replies, and takes at most 20% more time. Otherwise the old one stays
+- [x] A `catalysta-exp` command sends recorded compactions and folds to the model server with the old and the new wording and stores both replies; it changes no run record
+- [x] 25 compactions and 15 folds are picked by a fixed rule from the smoke, build-check and EXP-1 ledgers before any reply is read
+- [x] For each, the facts and the open change that a good summary must keep are listed before any reply is read
+- [ ] The replies are judged without knowing which wording wrote them. _Only in part: the wording was hidden, but the form of a reply gives it away_
+- [x] **Rule** (relaxed by the user for compaction's time, D-104)**:** a new wording is kept only if it states the work correctly more often, keeps at least as many listed facts, has at least as many valid first replies, and takes at most 20% more time. Otherwise the old one stays
 
 **How it is measured, fixed on 2026-12-26 before any reply existed:**
 
@@ -165,19 +165,21 @@ Work in this order.
 
 ### B-030 Shared system prompt
 
-- [ ] The text is one versioned file in `catalysta-core`; the app and `catalysta-exp` both get it from there, and a test fails when they differ
-- [ ] The Environment part is filled in from the real system, shell, workspace and date
-- [ ] The app's chat sends the version without tools (S11-Q3); older conversations still open
-- [ ] It names no tool that is not offered, with a test
-- [ ] `SP-1`, `SP-5`, §6.10, D-055(7) and `docs/system prompts/README.md` are updated in the same change
+- [x] The text is one versioned file in `catalysta-core`; the app and `catalysta-exp` both get it from there, and a test fails when they differ
+- [x] The Environment part is filled in from the real system, shell, workspace and date
+- [x] The app's chat sends the version without tools (S11-Q3); older conversations still open
+- [x] It names no tool that is not offered, with a test
+- [x] `SP-1`, `SP-5`, §6.10, D-055(7) and `docs/system prompts/README.md` are updated in the same change
 
 ### B-031 Summaries that miss the task
 
-- [ ] Both summarizers are shown the user's request, shortened if it is long, and end with the closing line; the guard still counts the whole request
-- [ ] `next_steps` is asked for, checked, shown and carried through a later compaction; the fallback works without it
+- [x] Both summarizers are shown the user's request, shortened if it is long, and end with the closing line; the guard still counts the whole request
+- [x] `next_steps` is asked for, checked, shown and carried through a later compaction; the fallback works without it
 - [ ] The fold request names the changed files and unrecovered failures that its check looks for
-- [ ] Size limits are given as entries, also in the retry
-- [ ] Both prompts are versioned files (`SP-6`); the replay's rule passes
+- [x] Size limits are given as entries, also in the retry
+- [x] Both prompts are versioned files (`SP-6`); the replay's rule passes
+
+_2026-12-29 (D-104): these hold for compaction only. Folds keep their old wording, without the request, the closing line, the known files and failures, and limits by entries. Their prompt is a versioned file._
 
 ### B-032 Outdated entries in summaries
 
@@ -187,13 +189,13 @@ Work in this order.
 
 ### B-033 Summary heading and recall wording
 
-- [ ] Summaries of folds and compactions, the fallback included, say that the work is the model's own
-- [ ] `context_recall` says when to use it: when an exact detail from earlier is missing and no file holds it
-- [ ] Arms without the recall tool see no mention of it
+- [x] Summaries of folds and compactions, the fallback included, say that the work is the model's own
+- [x] `context_recall` says when to use it: when an exact detail from earlier is missing and no file holds it
+- [x] Arms without the recall tool see no mention of it
 
 ### Before the re-run goes on
 
-- [ ] All tests and both context soaks pass, and the recorded requests of every arm differ only as described here
+- [x] All tests and both context soaks pass on Linux, and the recorded requests of every arm differ only as described here
 - [ ] The re-run gets one new build; the Arm C check that is already due runs on it, with at least 80% of folds valid on the first reply
 
 ## Needed from you
@@ -240,3 +242,4 @@ cargo audit
 | 2026-12-26 | Replay stopped at the user's request with 35 of 92 replies kept; the three texts for the prompt size test written | The size test, then the rest of the replay | The model server, after the size test | Medium: the replay is still open |
 | 2026-12-27 | Replay finished: the new wording keeps more but fails on time (compaction) and validity (folds); B-032 taken out, a leaner wording written | One more replay of the leaner wording, about 1 h | The model server, after the re-run's harness check | Medium |
 | 2026-12-29 | Second replay: the leaner wording is better for compaction but 31% slower, and no better in validity for folds; the rule is not met | The user's choice between leaner for compaction only (built), old for both, or leaner for both | That choice | Medium |
+| 2026-12-29 | The user chose the new wording for compaction and the old one for folds (D-104) | The re-run's folding check, which is also the due Arm C check | none | High for compaction, low for folds |

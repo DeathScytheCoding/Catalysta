@@ -71,9 +71,6 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-029 | Summary replay check | Sprint 11; waits for the replay on the user's PC |
-| B-031 | Summaries that miss the task | Sprint 11; waits for the replay on the user's PC |
-| B-033 | Summary heading and recall wording | Sprint 11; waits for the replay on the user's PC |
 | B-050 | Command output that never ends | Done on Linux and Windows; leftovers of a command that ends normally stay open (K-067) |
 | B-034 | Fresh subjects for the new pilot | Written and checked on Linux and Windows; published when the final commit is fixed (D-098) |
 | B-035 | Reasoning lost during a run | Harness fix (D-098); proof runs and the prompt size test passed; next, the harness check on fresh subjects |
@@ -109,6 +106,9 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-028 | Unreachable items behind summaries | Use of recall in the second Arm C check |
 | B-010 | Fold summary length rejections | First-reply validity was 6 of 8 in the smoke runs; judged together with the build check (B-023) |
 | B-030 | Shared system prompt | Sprint 11; start a new chat in the app and see that it answers as before |
+| B-029 | Summary replay check | Sprint 11; Read the report and its two tables |
+| B-031 | Summaries that miss the task | Sprint 11; The compactions of the folding check: does the model go on with the next steps? |
+| B-033 | Summary heading and recall wording | Sprint 11; Use of recall in the folding check |
 
 ## Done
 
