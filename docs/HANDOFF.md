@@ -1,19 +1,22 @@
 # Handoff
 
-_Last updated: 2026-12-24 · Tool: Claude Code · Branch: sprint/09-exp-1-remediation_
+_Last updated: 2026-12-30 · Tool: Claude Code · Branch: claude/project-thread-oxi7z9_
 
-Rewritten at the end of every working session, so the next session (in any tool) can carry on.
+Update this file through the project-handoff skill when meaningful work finishes or pauses.
 History lives in the sprint file's checkpoints; this file only says where things stand now.
 
 ## Active task
 
-Sprint 09, the EXP-1 remediation sprint ([sprint-09.md](scrum/sprints/sprint-09.md)). All items are done and the review passed; B-015 still waits for its live runs. B-016 was added for a cause that B-012 found (K-048).
+Sprint 12, the upgrade to dev-standards v1.5.0 ([sprint-12.md](scrum/sprints/sprint-12.md)), approved as D-120. B-080 to B-083 are built; the pull request into `main` waits for the user.
+
+Sprints 10 and 11 (EXP-1 re-run, prompts) go on at the same time on `sprint/10-exp-1-rerun`, with their own version of this file. When that branch merges `main`,
+keep its text under this file's new place, `docs/HANDOFF.md`.
 
 ## Current state
 
-- Sprint 08 is merged (pull request 13), and so are pull requests 12 (`write_file` append mode) and 14 (K-043). The version is now 0.8.0; after the merge, tag `0.8.0` on the merge commit (no `v`).
-- Everything is on `sprint/09-exp-1-remediation`, cut from `main` at `b891f0d`.
-- EXP-1's gate is ITERATE (D-071): one remediation sprint, then one re-run. Project memory waits for that.
+- `main` is at 0.8.0 (Sprint 09, pull request 15), tagged `0.8.0`, plus pull requests 16 and 17. Sprint 12 makes no release.
+- All checks pass on Linux through `scripts/ci/check.sh`, the desktop crate included. The Windows checks run in the pull request.
+- The security audits report new advisories in dependencies this sprint did not touch (K-076).
 
 ## In flight
 
@@ -22,21 +25,19 @@ Sprint 09, the EXP-1 remediation sprint ([sprint-09.md](scrum/sprints/sprint-09.
 ## Tried and rejected
 
 - Pushing tags from a cloud session: GitHub answers 403, so the user pushes tags (K-046).
-- Planting retention needles in later user messages: they are pinned in every arm (K-047).
 
 ## Next steps
 
-1. Merge the pull request, then the smoke runs.
-2. When the smoke runs are done, compare them with EXP-1 (table in `experiments/exp-1-rerun/README.md`) and recommend whether to go on.
-3. Then plan the re-run sprint from `docs/experiments/exp-1-rerun-plan.md`: subjects, pilot, threshold check, freeze, runs. The refactor sprint (D-052) still needs an order.
+1. The user merges the pull request, then switches on "Automatically delete head branches" (B-083).
+2. Sprint 10 merges `main` into its branch once its runs allow. IDs B-080 to B-083, D-120 to D-122, K-075 and K-076 are taken here.
+3. The next sprint plan sets Sprint 12's status to `Merged` and takes up K-076.
 
 ## Waiting on the user
 
-- Merge the Sprint 09 pull request.
-- A go-ahead for B-015's smoke runs.
-- Confirm that the 2026-12-21 decision may be D-074 instead of a second D-071.
-- Decide when to update the dependencies in K-044 and K-045.
+- Merge the Sprint 12 pull request.
+- The checks listed in the board's Verify table.
 
 ## Useful to know
 
-- EXP-1's model endpoint, its run records and the sibling folders `Catalysta-pilot` and `Catalysta-exp1-hidden` exist only on the user's machine; cloud sessions cannot reach them. Details: "Resume Here" in [docs/archive/project-context.md](archive/project-context.md).
+- EXP-1's model endpoint, its run records and the sibling folders `Catalysta-pilot` and `Catalysta-exp1-hidden` exist only on the user's machine; cloud sessions cannot reach them without folder access. Details: "Resume Here" in [archive/project-context.md](archive/project-context.md).
+- This repository is public. Hidden suites, needle answers and reference solutions never go into it.

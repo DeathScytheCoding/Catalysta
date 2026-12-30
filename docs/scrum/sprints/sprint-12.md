@@ -74,9 +74,9 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
 | B-080 | Dev standards v1.5.0 | chore | 5 | `chore/dev-standards-v1-5-0` | By script: 2 of 2 FIXED sections identical, 25 of 25 managed files match their fingerprints, every old FILL line kept or reworded on purpose (9 lines), no broken links but one in a test prompt. Hooks answered start, both compaction events and stop on Linux, run from a subfolder. The commit hook rejected 2 bad messages and accepted 2 good ones, one with credit lines. `setup.cjs route`: `current` |
-| B-081 | Local check script | build | 3 | `build/local-check-script` | On Linux, the desktop crate included: `rust` passes (468 tests, both context soaks among them, in one process each: 6 min 25 s and 8 min 50 s), `frontend` passes in 22 s, `docs` passes. Broken on purpose, each once: a badly formatted Rust file and a link to a missing file, both exit 1 |
+| B-081 | Local check script | build | 3 | `build/local-check-script` | On Linux, the desktop crate included: `rust` passes (469 tests, both context soaks among them, in one process each: 6 min 25 s and 8 min 50 s), `frontend` passes in 22 s, `docs` passes. Broken on purpose, each once: a badly formatted Rust file and a link to a missing file, both exit 1 |
 | B-082 | Efficient CI | ci | 3 | `ci/efficient-ci` | |
-| B-083 | Merged branch cleanup | chore | 1 | `chore/merged-branch-cleanup` | |
+| B-083 | Merged branch cleanup | chore | 1 | `chore/merged-branch-cleanup` | Inventory and mechanism in D-121; read from GitHub on 2026-12-30. Steps for the user on the board. The live check is pending |
 
 IDs start at B-080, D-120 and K-075, because Sprints 10 and 11 use the ones before on their own branch.
 

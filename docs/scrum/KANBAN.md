@@ -61,7 +61,7 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-083 | Merged branch cleanup | Sprint 12 |
+| — | Nothing here | |
 
 ## In progress
 
@@ -69,7 +69,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-082 | Efficient CI | Sprint 12 |
+| — | Nothing here | |
 
 ## Blocked / needs decision
 
@@ -100,6 +100,8 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-015 | Remediation smoke runs | Live runs on the user's machine, after a go-ahead: `run-smoke.ps1 -Build`, then `-DryRun`, then without a switch (`experiments/exp-1-rerun/README.md`); then the comparison with EXP-1 |
 | B-080 | Dev standards v1.5.0 | Start a new Claude Code session on Windows and check that the handoff hook runs without an error |
 | B-081 | Local check script | Run `bash scripts/ci/check.sh` once in Git Bash on Windows, when no EXP-1 run is going |
+| B-082 | Efficient CI | This sprint's pull request passes with the new workflow |
+| B-083 | Merged branch cleanup | After the merge: Settings, General, Pull Requests, tick "Automatically delete head branches"; the next merged branch disappears |
 
 ## Done
 
