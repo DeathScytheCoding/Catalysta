@@ -2,10 +2,10 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Planned |
+| Status | In progress |
 | Branch | `claude/project-thread-oxi7z9`, cut from `main` at `5684f46` (S12-Q1) |
 | Planned | 2026-12-30 |
-| Approved | not yet |
+| Approved | 2026-12-30 (D-120), S12-Q1 to S12-Q6 as recommended |
 | Review passed | not yet |
 | Version | 0.8.0 → no release |
 | Points | planned 12 (capacity about 24: Sprints 7 to 9 completed 24, 20 and 28); completed: filled in at the review |
@@ -139,3 +139,4 @@ cd apps/desktop/frontend && npm audit --audit-level=moderate
 | Date | Done since last checkpoint | Next | Blockers / decisions needed | Goal confidence |
 | --- | --- | --- | --- | --- |
 | 2026-12-30 | Sprint planned | Waiting for approval | Plan approval, S12-Q1 to S12-Q6 | Not assessed |
+| 2026-12-30 | Plan approved (D-120) | B-080 | none | High |

@@ -61,7 +61,6 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-080 | Dev standards v1.5.0 | Sprint 12 |
 | B-081 | Local check script | Sprint 12 |
 | B-082 | Efficient CI | Sprint 12 |
 | B-083 | Merged branch cleanup | Sprint 12 |
@@ -72,7 +71,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| — | Nothing here | |
+| B-080 | Dev standards v1.5.0 | Sprint 12 |
 
 ## Blocked / needs decision
 
