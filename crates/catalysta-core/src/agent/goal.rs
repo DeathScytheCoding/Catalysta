@@ -17,6 +17,7 @@ use serde_json::Value;
 use super::baseline::text_of;
 use super::AgentDeps;
 use crate::context::compaction::cap_text;
+use crate::context::estimate::text_tokens;
 use crate::context::pipeline::{self, TurnError};
 use crate::conversation::Message;
 use crate::request_queue::CancellationHandle;
@@ -175,20 +176,18 @@ impl Material {
         }
         let mut out = format!("# The goal\n\n{}\n\n", self.goal.trim());
         out.push_str(&format!("# The user's request\n\n{request}\n\n"));
-        let mut part = |title: &str, entries: &[(String, String)], mut left: u32, must: bool| {
+        let mut part = |title: &str, entries: &[(String, String)], left: u32, must: bool| {
             if entries.is_empty() {
                 return;
             }
             out.push_str(&format!("# {title}\n\n"));
-            for (at, (name, text)) in entries.iter().enumerate() {
-                // What earlier entries did not need goes to the later ones.
-                let share = left / (entries.len() - at) as u32;
-                let whole = text.trim_end();
+            let whole: Vec<&str> = entries.iter().map(|(_, text)| text.trim_end()).collect();
+            let sizes: Vec<u32> = whole.iter().map(|text| text_tokens(text)).collect();
+            for (((name, _), whole), share) in entries.iter().zip(whole).zip(shares(&sizes, left)) {
                 let text = cap_text(whole, share);
                 if must && text != whole {
                     cut.push(name.clone());
                 }
-                left -= crate::context::estimate::text_tokens(&text).min(share);
                 out.push_str(&format!("## {name}\n\n{text}\n\n"));
             }
         };
@@ -242,6 +241,21 @@ impl Material {
             .collect();
         words(&all.join("\n")).join(" ")
     }
+}
+
+/// How much of `room` each entry of these sizes gets. The small ones come
+/// first, so what they do not need goes to the large ones, wherever they stand:
+/// nothing is cut while everything fits.
+fn shares(sizes: &[u32], room: u32) -> Vec<u32> {
+    let mut order: Vec<usize> = (0..sizes.len()).collect();
+    order.sort_by_key(|at| sizes[*at]);
+    let mut out = vec![0; sizes.len()];
+    let mut left = room;
+    for (done, at) in order.into_iter().enumerate() {
+        out[at] = left / (sizes.len() - done) as u32;
+        left -= sizes[at].min(out[at]);
+    }
+    out
 }
 
 fn words(text: &str) -> Vec<String> {
@@ -440,6 +454,18 @@ mod tests {
     const RULES: &str = "Each line ends with a tab and the job name in quotes.";
 
     #[test]
+    fn room_goes_to_the_large_files_wherever_they_stand() {
+        let sizes = [900, 50, 50];
+        for (size, share) in sizes.iter().zip(shares(&sizes, 1_000)) {
+            assert!(share >= *size, "everything fits, so nothing is cut");
+        }
+        let short = shares(&[5_000, 100, 4_000], 2_100);
+        assert_eq!((short[0], short[2]), (1_000, 1_000));
+        assert!(short[1] >= 100);
+        assert!(shares(&[], 10).is_empty());
+    }
+
+    #[test]
     fn a_reply_is_read_with_text_around_it() {
         assert_eq!(
             read_reply(
@@ -524,7 +550,9 @@ mod tests {
             crate::context::estimate::text_tokens(&messages[1].content)
         };
         assert!(tokens(2_000) < tokens(8_000));
-        assert!(tokens(2_000) < 6_500);
+        // The parts may take 2.75 times the room, and `cap_text` counts four characters
+        // a token, so text of short words comes out longer.
+        assert!(tokens(2_000) < 10_000, "{}", tokens(2_000));
     }
 
     #[test]
