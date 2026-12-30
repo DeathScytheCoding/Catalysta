@@ -811,7 +811,7 @@ fn a_check_that_cannot_tell_asks_for_evidence() {
         vec![
             write("a.py", "x"),
             submit("Done."),
-            command("echo x n"),
+            command("echo shown-by-the-run"),
             submit("Shown."),
         ],
         &[&unclear, MET],
@@ -822,7 +822,7 @@ fn a_check_that_cannot_tell_asks_for_evidence() {
         "{:?}",
         run.notes()
     );
-    assert!(run.reviews[1].0[1].content.contains("\nx n"));
+    assert!(run.reviews[1].0[1].content.contains("\nshown-by-the-run"));
 
     let run = Case::new(goal("All rules hold."))
         .run(vec![write("a.py", "x"), submit("Done.")], &[&unclear]);

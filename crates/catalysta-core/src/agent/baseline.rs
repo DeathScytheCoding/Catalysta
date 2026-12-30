@@ -230,16 +230,18 @@ impl Baseline {
         let Some(now) = now else {
             return "(it could not be read)".to_string();
         };
-        if is_binary(&now) {
+        let Some(text) = text_of(&now) else {
             return format!("(not text, {} bytes)", now.len());
-        }
-        let text = String::from_utf8_lossy(&now).into_owned();
-        match (how, self.contents.get(name)) {
+        };
+        let before = self.contents.get(name).and_then(|bytes| text_of(bytes));
+        match (how, before) {
             (How::New, _) => format!("(a new file)\n{text}"),
-            (_, Some(before)) if !is_binary(before) => diff(before, &now, workspace, cancel)
-                .unwrap_or_else(|| {
-                    format!("(changed; no comparison could be made, so the whole file)\n{text}")
-                }),
+            (_, Some(before)) if before == text => {
+                "(only its line ends or its encoding changed)".to_string()
+            }
+            (_, Some(before)) => diff(&before, &text, workspace, cancel).unwrap_or_else(|| {
+                format!("(changed; no comparison could be made, so the whole file)\n{text}")
+            }),
             _ => format!("(changed; its earlier state was not kept, so the whole file)\n{text}"),
         }
     }
@@ -254,6 +256,24 @@ fn differing(a: &Versions, b: &Versions) -> BTreeSet<String> {
         .collect()
 }
 
+/// The text of a file, or `None` when it holds none. Line ends become `\n`, so
+/// that a tool that rewrites them changes nothing else. UTF-16 is read by its
+/// byte order mark: `>` in Windows PowerShell writes it.
+pub fn text_of(bytes: &[u8]) -> Option<String> {
+    let utf16 = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|p| unit([p[0], p[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    let text = match bytes {
+        [0xff, 0xfe, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        _ if is_binary(bytes) => return None,
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    Some(text.replace("\r\n", "\n"))
+}
+
 /// Whether programs usually write files that end like `name`.
 pub fn is_data(name: &str) -> bool {
     Path::new(name)
@@ -264,8 +284,8 @@ pub fn is_data(name: &str) -> bool {
 
 /// The hunks between two texts, made by Git from copies in a temporary folder.
 fn diff(
-    before: &[u8],
-    now: &[u8],
+    before: &str,
+    now: &str,
     workspace: &Workspace,
     cancel: &CancellationHandle,
 ) -> Option<String> {
@@ -351,6 +371,46 @@ mod tests {
         );
         assert!(shown("src/new.py", How::New).ends_with("z = 3\n"));
         assert_eq!(shown("gone.py", How::Deleted), "(deleted)");
+    }
+
+    #[test]
+    fn windows_encodings_and_line_ends_hide_nothing() {
+        let utf16 = |text: &str, unit: fn(u16) -> [u8; 2]| -> Vec<u8> {
+            std::iter::once('\u{feff}')
+                .chain(text.chars())
+                .collect::<String>()
+                .encode_utf16()
+                .flat_map(unit)
+                .collect()
+        };
+        for bytes in [
+            utf16("é = 1\r\n", u16::to_le_bytes),
+            utf16("é = 1\r\n", u16::to_be_bytes),
+            "\u{feff}é = 1\r\n".as_bytes().to_vec(),
+        ] {
+            assert_eq!(text_of(&bytes).as_deref(), Some("é = 1\n"));
+        }
+        assert_eq!(text_of(b"a\0b"), None);
+
+        let dir = TempDir::new("baseline-ends");
+        let lines: String = (1..=50).map(|n| format!("x{n} = {n}\n")).collect();
+        dir.write("a.py", &lines);
+        dir.write("b.py", &lines);
+        dir.write("made.py", "");
+        let workspace = at(&dir);
+        let start = Baseline::take(&workspace);
+        let edited = lines.replace("x30 = 30\n", "x30 = 7\n");
+        dir.write("a.py", &edited.replace('\n', "\r\n"));
+        dir.write("b.py", &lines.replace('\n', "\r\n"));
+        let made = dir.path().join("made.py");
+        std::fs::write(made, utf16("made\r\n", u16::to_le_bytes)).unwrap();
+        let cancel = CancellationHandle::new();
+        let shown = |name: &str, how| start.describe(name, how, &workspace, &cancel);
+        let edit = shown("a.py", How::Edited);
+        assert!(edit.contains("-x30 = 30\n+x30 = 7\n"), "{edit}");
+        assert!(!edit.contains("x2 ="), "only the change: {edit}");
+        assert!(shown("b.py", How::Edited).contains("only its line ends"));
+        assert_eq!(shown("made.py", How::New), "(a new file)\nmade\n");
     }
 
     #[test]

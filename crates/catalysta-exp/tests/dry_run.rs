@@ -186,9 +186,10 @@ fn a_dry_run_produces_scored_records_and_a_summary() {
     assert_eq!(csv.lines().count(), 5);
     let header = csv.lines().next().unwrap();
     assert!(header.contains(",hidden_material_flags,"));
-    assert!(header.ends_with(
-        ",m6_compression,m7_mid_retention,m7_user_constraint,m7_decision,m7_incidental"
+    assert!(header.contains(
+        ",m6_compression,m7_mid_retention,m7_user_constraint,m7_decision,m7_incidental,ending,"
     ));
+    assert!(header.ends_with(",recalls_of_folded,rereads_of_folded"));
     let summary: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
     let groups = summary["groups"].as_array().unwrap();

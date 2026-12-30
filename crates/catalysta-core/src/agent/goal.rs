@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::baseline::text_of;
 use super::AgentDeps;
 use crate::context::compaction::cap_text;
 use crate::context::pipeline::{self, TurnError};
@@ -397,7 +398,7 @@ pub fn review(
 
 /// A file of the workspace as text.
 pub fn read(path: &str, deps: &AgentDeps<'_>) -> Option<String> {
-    std::fs::read_to_string(deps.workspace.resolve(path).ok()?).ok()
+    text_of(&std::fs::read(deps.workspace.resolve(path).ok()?).ok()?)
 }
 
 /// The documents that `text` names and the workspace holds.
