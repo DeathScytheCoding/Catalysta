@@ -16,9 +16,6 @@
   "thinking_budget_tokens": 4096
  },
  "small_window": 65536,
- "goal": {
-  "text": "Every requirement in the request holds, and every rule in the documents it names."
- },
  "subjects": [
   {
    "id": "w1-chain-1",
@@ -46,7 +43,6 @@
     "timeout_secs": 3600
    },
    "goal": {
-    "text": "Every requirement in the request holds, and every rule in the documents it names.",
     "checks": [
      "cargo build -p catalysta-core -p catalysta-exp -p catalysta-mock",
      "cargo test -p catalysta-core -p catalysta-exp -p catalysta-mock --lib --bins -- --skip keyring"
@@ -79,7 +75,6 @@
     "timeout_secs": 3600
    },
    "goal": {
-    "text": "Every requirement in the request holds, and every rule in the documents it names.",
     "checks": [
      "cargo build -p catalysta-core -p catalysta-exp -p catalysta-mock",
      "cargo test -p catalysta-core -p catalysta-exp -p catalysta-mock --lib --bins -- --skip keyring"

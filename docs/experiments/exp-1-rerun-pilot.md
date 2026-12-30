@@ -192,6 +192,22 @@ met, sends the agent back at most five times. When 15% of a run's time is left, 
 (16 results, three tries each) with `catalysta-exp goal-check`, about 2 to 4 hours at the 22 written tokens per second that this PC reached in the app runs, after up to 2 hours of light preparation. When the check counts as unfit is fixed in
 the tools' research note. An unfit check is left out of the folding check, in both arms: the goals then keep their commands and lose their words.
 
+**Result of that step (2026-12-30, build `415418a`): the goal check is unfit, so the goals of the folding check keep their commands and lose their words, in both arms.**
+
+| Count of the rule | Result | Unfit from |
+| --- | --- | --- |
+| Faulty results accepted | 0 of 8 | 3 |
+| Correct results refused | 5 of 8 | 2 |
+| Refusals of faulty results that name a real fault | 18 of 23 | below half |
+
+- **The test had a flaw of its own:** all five app results that counted as correct break written rules that the hidden suites don't test, so some refusals were right. The three tasks have no known fault; one of
+  them was refused. The rule stays as fixed, because changing it after the answers would make it worthless.
+- **Weak points of the check:** 6 of 16 cases got different verdicts from the same material; wrong claims stand in at least 12 of 48 answers; 9 of 10 `met` answers came when the thinking ran into its limit; for tasks it
+  sees only the changed lines. In both pipesim runs it never named the missing last tab.
+- One check read 21,773 tokens, wrote 4,740 and took 228 seconds.
+- **For later:** a new test needs correct results that were compared with the reference programs, not only with the suites. "20 of 20" means that the suite passed, not that the app is correct. The rules that the
+  suites miss are listed in the check's folder and should be tested in the suites before the freeze.
+
 **What counts as a win** (the user's words: it meets the targets, equals compaction without folding, and does fewer full compactions):
 
 | | Run 1, tasks | Run 2, apps |

@@ -16,9 +16,6 @@
   "thinking_budget_tokens": 4096
  },
  "small_window": 65536,
- "goal": {
-  "text": "Every requirement in the request holds, and every rule in the documents it names."
- },
  "subjects": [
   {
    "id": "w2-a3b-gridcalc",
@@ -46,7 +43,6 @@
     "runnable_every": 10
    },
    "goal": {
-    "text": "Every requirement in the request holds, and every rule in the documents it names.",
     "checks": [
      "python gridcalc.py --version"
     ]
@@ -78,7 +74,6 @@
     "runnable_every": 10
    },
    "goal": {
-    "text": "Every requirement in the request holds, and every rule in the documents it names.",
     "checks": [
      "python pipesim.py --version"
     ]
@@ -110,7 +105,6 @@
     "runnable_every": 10
    },
    "goal": {
-    "text": "Every requirement in the request holds, and every rule in the documents it names.",
     "checks": [
      "python ticketdesk.py --version"
     ]
