@@ -16,7 +16,8 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 ## In flight
 
-- The harness tools are built, and the goal check was made stricter (D-112 to D-116). Next on the PC: `goal-check` on 16 recorded results (rule in `docs/research/2026-12-29-todo-goal-finish.md`), then the folding check at 64k, Arm C against Arm B (`run-folding-check.ps1`, rules in the pilot report). Nothing runs on the user's PC until the user says so.
+- Run 1 of the folding check at 64k (`run-folding-check.ps1 -Part Tasks`, rules in the pilot report). It waits for a last fix (a goal of commands alone must never say that the work is done), a new build with the
+  `finish` tests on Windows, and the user's release of the PC. The goal check was unfit, so only the goals' commands are used.
 
 ## Tried and rejected
 
