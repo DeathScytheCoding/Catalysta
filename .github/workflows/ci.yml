@@ -1,57 +1,82 @@
+# Checks every pull request into main. What runs when, and why, is in docs/CI.md.
 name: CI
 
 on:
-  push:
-    branches: [main, develop]
   pull_request:
-    branches: [main, develop]
+    branches: [main]
 
-# Cancel in-progress runs when a newer run starts on the same workflow/branch.
+# A newer push to the same pull request cancels the older run.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  rust:
-    name: Rust (windows-latest, stable)
-    runs-on: windows-latest
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: actions-rs/toolchain@v1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          toolchain: stable
-          components: rustfmt, clippy
-          override: true
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test the classifier
+        run: python3 scripts/ci/test-classify-changes.py
+
+      - name: Classify the whole pull request
+        id: classify
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Markdown that no code reads. "*" also matches folders.
+          DOC_PATHS: '["README.md", "CHANGELOG.md", "AGENTS.md", "docs/*.md"]'
+        run: |
+          mode=$(python3 scripts/ci/classify-changes.py "$BASE_SHA" "$HEAD_SHA" "$DOC_PATHS")
+          case "$mode" in full|docs) ;; *) exit 1 ;; esac
+          echo "mode=$mode" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Check whitespace
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: git diff --check "$BASE_SHA...$HEAD_SHA"
+
+      - name: Check links between documents
+        run: bash scripts/ci/check.sh docs
+
+  rust-windows:
+    name: Rust (Windows)
+    needs: changes
+    if: needs.changes.outputs.mode == 'full'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Cache Cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
-            ~/.cargo/bin
-          key: rust-cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+            ~/.cargo/git
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-registry-${{ runner.os }}-
 
-      - name: Show versions
-        run: |
-          rustc --version
-          cargo --version
-          cargo fmt --version
-          cargo clippy --version
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Build
-        run: cargo build --workspace
-
-      - name: Run clippy (deny warnings)
-        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install && rustc --version
 
       # Hosted runners run as administrator, so symlinks can be created; 8.3
       # names are switched on for the temp volume (new files only), and the
@@ -64,8 +89,8 @@ jobs:
           fsutil 8dot3name set 0
           fsutil 8dot3name query (Split-Path -Qualifier $env:TEMP)
 
-      - name: Run tests
-        run: cargo test --workspace
+      - name: Run the Rust checks
+        run: bash scripts/ci/check.sh rust
         env:
           CATALYSTA_REQUIRE_CONFINEMENT_TESTS: '1'
 
@@ -74,72 +99,75 @@ jobs:
   # is built and tested. The desktop crate is left out: it needs the WebKitGTK
   # system packages and has no Unix-specific code.
   rust-linux:
-    name: Rust core (ubuntu-latest, stable)
+    name: Rust core (Linux)
+    needs: changes
+    if: needs.changes.outputs.mode == 'full'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: actions-rs/toolchain@v1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          toolchain: stable
-          components: clippy
-          override: true
+          persist-credentials: false
 
       - name: Cache Cargo registry
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
-            ~/.cargo/bin
-          key: rust-cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+            ~/.cargo/git
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-registry-${{ runner.os }}-
 
-      - name: Build
-        run: cargo build -p catalysta-core -p catalysta-exp -p catalysta-mock
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install && rustc --version
 
-      - name: Run clippy (deny warnings)
-        run: cargo clippy -p catalysta-core -p catalysta-exp -p catalysta-mock --all-targets --all-features -- -D warnings
-
-      - name: Run tests
-        run: cargo test -p catalysta-core -p catalysta-exp -p catalysta-mock
+      - name: Run the Rust checks
+        run: bash scripts/ci/check.sh rust
         env:
           CATALYSTA_REQUIRE_CONFINEMENT_TESTS: '1'
 
   frontend:
-    name: Frontend (windows-latest, node)
-    runs-on: windows-latest
+    name: Frontend (Linux)
+    needs: changes
+    if: needs.changes.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
           cache: npm
           cache-dependency-path: apps/desktop/frontend/package-lock.json
 
-      - name: Install dependencies
-        working-directory: apps/desktop/frontend
-        run: npm ci
+      - name: Run the frontend checks
+        run: bash scripts/ci/check.sh frontend
 
-      - name: Typecheck
-        working-directory: apps/desktop/frontend
-        run: npm run typecheck
-
-      - name: Lint
-        working-directory: apps/desktop/frontend
-        run: npm run lint
-
-      - name: Check formatting
-        working-directory: apps/desktop/frontend
-        run: npm run format:check
-
-      - name: Test
-        working-directory: apps/desktop/frontend
-        run: npm run test
-
-      - name: Build
-        working-directory: apps/desktop/frontend
-        run: npm run build
+  # The one check to require on main: skipped jobs count as passed only when
+  # the change was classified as documents only.
+  result:
+    name: CI result
+    needs: [changes, rust-windows, rust-linux, frontend]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check every needed job
+        env:
+          MODE: ${{ needs.changes.outputs.mode }}
+          CHANGES: ${{ needs.changes.result }}
+          BUILDS: ${{ needs.rust-windows.result }} ${{ needs.rust-linux.result }} ${{ needs.frontend.result }}
+        run: |
+          echo "mode: $MODE; changes: $CHANGES; builds: $BUILDS"
+          [ "$CHANGES" = success ] || exit 1
+          case "$MODE" in
+            docs) [ "$BUILDS" = "skipped skipped skipped" ] ;;
+            full) [ "$BUILDS" = "success success success" ] ;;
+            *) exit 1 ;;
+          esac
