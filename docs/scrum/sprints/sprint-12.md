@@ -73,7 +73,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 
 | ID | Title | Type | Points | Branch | Evidence of done |
 | --- | --- | --- | --- | --- | --- |
-| B-080 | Dev standards v1.5.0 | chore | 5 | `chore/dev-standards-v1-5-0` | |
+| B-080 | Dev standards v1.5.0 | chore | 5 | `chore/dev-standards-v1-5-0` | By script: 2 of 2 FIXED sections identical, 25 of 25 managed files match their fingerprints, every old FILL line kept or reworded on purpose (9 lines), no broken links but one in a test prompt. Hooks answered start, both compaction events and stop on Linux, run from a subfolder. The commit hook rejected 2 bad messages and accepted 2 good ones, one with credit lines. `setup.cjs route`: `current` |
 | B-081 | Local check script | build | 3 | `build/local-check-script` | |
 | B-082 | Efficient CI | ci | 3 | `ci/efficient-ci` | |
 | B-083 | Merged branch cleanup | chore | 1 | `chore/merged-branch-cleanup` | |

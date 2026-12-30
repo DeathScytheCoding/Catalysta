@@ -61,7 +61,6 @@ In the current sprint plan, not started yet.
 
 | ID | Backlog item | Sprint |
 | --- | --- | --- |
-| B-081 | Local check script | Sprint 12 |
 | B-082 | Efficient CI | Sprint 12 |
 | B-083 | Merged branch cleanup | Sprint 12 |
 
@@ -71,7 +70,7 @@ Being worked on its task branch.
 
 | ID | Backlog item | Detail |
 | --- | --- | --- |
-| B-080 | Dev standards v1.5.0 | Sprint 12 |
+| B-081 | Local check script | Sprint 12 |
 
 ## Blocked / needs decision
 
@@ -100,6 +99,7 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-014 | Retention needles in files | Windows CI |
 | B-016 | Decisions lost from reasoning | Windows CI and the context soaks in CI; effect in the live smoke runs (B-015) |
 | B-015 | Remediation smoke runs | Live runs on the user's machine, after a go-ahead: `run-smoke.ps1 -Build`, then `-DryRun`, then without a switch (`experiments/exp-1-rerun/README.md`); then the comparison with EXP-1 |
+| B-080 | Dev standards v1.5.0 | Start a new Claude Code session on Windows and check that the handoff hook runs without an error |
 
 ## Done
 
