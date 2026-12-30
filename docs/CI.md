@@ -51,3 +51,6 @@ so update a branch from `main` before its merge when `main` has moved since its 
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-24 | 51681645498, before | 7 min 45 s | 16 min 42 s | 1 min 3 s | 16 min 55 s |
 | 2026-12-26 | 51980131835, before, the repeat on `main` | 10 min 27 s | 16 min 7 s | 45 s | 16 min 15 s |
+| 2026-12-30 | 52670336213, after (pull request 18) | 8 min 49 s | 10 min 4 s | 31 s | 10 min 43 s |
+
+The whole run is counted from the start of its first job for the last row, and from its creation for the others.

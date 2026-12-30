@@ -2,13 +2,13 @@
 
 | Field | Value |
 | --- | --- |
-| Status | In progress |
+| Status | Ready to merge |
 | Branch | `claude/project-thread-oxi7z9`, cut from `main` at `5684f46` (S12-Q1) |
 | Planned | 2026-12-30 |
 | Approved | 2026-12-30 (D-120), S12-Q1 to S12-Q6 as recommended |
-| Review passed | not yet |
+| Review passed | 2026-12-30 |
 | Version | 0.8.0 → no release |
-| Points | planned 12 (capacity about 24: Sprints 7 to 9 completed 24, 20 and 28); completed: filled in at the review |
+| Points | planned 12 (capacity about 24: Sprints 7 to 9 completed 24, 20 and 28); completed: 12 |
 | Sprint goal | Catalysta follows dev-standards v1.5.0: a short `AGENTS.md` that points to rule files read when needed, named commands, a handoff that survives compaction, one local check script and a shorter CI, with every project exception kept |
 | Traceability | UPGRADE.md (dev-standards v1.5.0); D-073, D-075, D-077 |
 | Carried in | none; the open retro actions of Sprint 09 belong to the EXP-1 re-run (Sprint 10) |
@@ -75,7 +75,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | --- | --- | --- | --- | --- | --- |
 | B-080 | Dev standards v1.5.0 | chore | 5 | `chore/dev-standards-v1-5-0` | By script: 2 of 2 FIXED sections identical, 25 of 25 managed files match their fingerprints, every old FILL line kept or reworded on purpose (9 lines), no broken links but one in a test prompt. Hooks answered start, both compaction events and stop on Linux, run from a subfolder. The commit hook rejected 2 bad messages and accepted 2 good ones, one with credit lines. `setup.cjs route`: `current` |
 | B-081 | Local check script | build | 3 | `build/local-check-script` | On Linux, the desktop crate included: `rust` passes (469 tests, both context soaks among them, in one process each: 6 min 25 s and 8 min 50 s), `frontend` passes in 22 s, `docs` passes. Broken on purpose, each once: a badly formatted Rust file and a link to a missing file, both exit 1 |
-| B-082 | Efficient CI | ci | 3 | `ci/efficient-ci` | |
+| B-082 | Efficient CI | ci | 3 | `ci/efficient-ci` | Run 52670336213 on pull request 18: all five jobs pass with Rust 1.100.1 and the pinned actions; 10 min 43 s from first to last job, against 16 to 17 min before. The classifier passes its 10 tests (documents only, mixed, renamed, unknown path, changed mode, missing commit) and `actionlint` finds nothing. A documents-only pull request has not run yet |
 | B-083 | Merged branch cleanup | chore | 1 | `chore/merged-branch-cleanup` | Inventory and mechanism in D-121; read from GitHub on 2026-12-30. Steps for the user on the board. The live check is pending |
 
 IDs start at B-080, D-120 and K-075, because Sprints 10 and 11 use the ones before on their own branch.
@@ -84,30 +84,30 @@ IDs start at B-080, D-120 and K-075, because Sprints 10 and 11 use the ones befo
 
 ### B-080 Dev standards v1.5.0
 
-- [ ] `AGENTS.md` built from the v1.5.0 template: FIXED sections identical, FILL sections filled, no `{{` left; planning backend Markdown, container publishing none
-- [ ] Every rule in the old FILL sections is in the new `AGENTS.md`, in `docs/dev-standards/rules/language.md` or in a linked project notes file; compared by script
-- [ ] Rule files, commands and the handoff skill are identical to the standards' copies, and `docs/dev-standards/install.json` lists them with matching fingerprints
-- [ ] The chosen command layouts are installed (S12-Q2)
-- [ ] `HANDOFF.md` is at `docs/HANDOFF.md`, every current link to it is updated, and the hooks answer start, compaction and stop events in a test (S12-Q3)
-- [ ] The commit hook, pull request template and sprint template carry the 1.5.0 changes and keep the project's exceptions; the hook still accepts Claude credit lines and rejects `bad message`
-- [ ] `setup.cjs route` reports `current`
+- [x] `AGENTS.md` built from the v1.5.0 template: FIXED sections identical, FILL sections filled, no `{{` left; planning backend Markdown, container publishing none
+- [x] Every rule in the old FILL sections is in the new `AGENTS.md`, in `docs/dev-standards/rules/language.md` or in a linked project notes file; compared by script
+- [x] Rule files, commands and the handoff skill are identical to the standards' copies, and `docs/dev-standards/install.json` lists them with matching fingerprints
+- [x] The chosen command layouts are installed (S12-Q2)
+- [x] `HANDOFF.md` is at `docs/HANDOFF.md`, every current link to it is updated, and the hooks answer start, compaction and stop events in a test (S12-Q3)
+- [x] The commit hook, pull request template and sprint template carry the 1.5.0 changes and keep the project's exceptions; the hook still accepts Claude credit lines and rejects `bad message`
+- [x] `setup.cjs route` reports `current`
 
 ### B-081 Local check script
 
-- [ ] One script runs format check, lint, type check, build and tests for Rust and the frontend, in Git Bash on Windows and on Linux
-- [ ] It fails when any check fails, shown by breaking one on purpose
-- [ ] `docs/CI.md` holds the policy, the commands and what cannot run on Linux
+- [x] One script runs format check, lint, type check, build and tests for Rust and the frontend, in Git Bash on Windows and on Linux
+- [x] It fails when any check fails, shown by breaking one on purpose
+- [x] `docs/CI.md` holds the policy, the commands and what cannot run on Linux
 
 ### B-082 Efficient CI
 
-- [ ] The points under "Proposed CI" are in the workflow, and its jobs call the check script
-- [ ] The change classifier is tested for documents only, mixed, renamed and unknown changes, and runs everything when in doubt
-- [ ] This sprint's pull request passes, and its times are recorded beside the ones above
+- [x] The points under "Proposed CI" are in the workflow, and its jobs call the check script
+- [x] The change classifier is tested for documents only, mixed, renamed and unknown changes, and runs everything when in doubt
+- [x] This sprint's pull request passes, and its times are recorded beside the ones above
 
 ### B-083 Merged branch cleanup
 
-- [ ] The branches, open pull requests and protection are listed, and the mechanism is recorded in `docs/DECISIONS.md`
-- [ ] The exact settings steps are given to the user; the live check is recorded as pending until the first merge after it
+- [x] The branches, open pull requests and protection are listed, and the mechanism is recorded in `docs/DECISIONS.md`
+- [x] The exact settings steps are given to the user; the live check is recorded as pending until the first merge after it
 
 ## Risks and dependencies
 
@@ -140,3 +140,60 @@ cd apps/desktop/frontend && npm audit --audit-level=moderate
 | --- | --- | --- | --- | --- |
 | 2026-12-30 | Sprint planned | Waiting for approval | Plan approval, S12-Q1 to S12-Q6 | Not assessed |
 | 2026-12-30 | Plan approved (D-120) | B-080 | none | High |
+| 2026-12-30 | B-080 to B-083 built, pull request 18 opened as a draft, review and retro written | The user's merge | The checks in the Verify table; K-076 | High |
+
+## Review
+
+- **Date:** 2026-12-30
+- **Outcome:** Accepted with items left to verify
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| Acceptance criteria, every item | Pass | Evidence per item in the Items table |
+| Test suite | Pass | Linux: 469 Rust tests, both context soaks included, and the frontend tests. Windows: the pull request's Rust job |
+| Formatter | Pass | `cargo fmt --all --check`, `npm run format:check`, through the check script |
+| Linter | Pass | clippy on the whole workspace, `npm run lint`, `npm run typecheck` |
+| Full diff read (style, debug code, secrets) | Pass | No product code changes. The files copied from the standards match their fingerprints |
+| Security audit | Findings reported | `cargo audit`: 2 advisories, both `tiny_http`; `npm audit`: 1, `minimatch` (K-076). This sprint changes no dependency |
+| Branch and commit rules | Pass | The branch is `claude/...` (S12-Q6) |
+| README and docs up to date | Pass | Every link between documents resolves |
+| KANBAN.md matches reality | Pass | 110 items, each once in the backlog and once on the board |
+| Checks that could not run here | Listed | The hooks and the check script on the user's Windows PC (K-075) |
+
+### Problems found and fixed
+
+- the check script made a Linux build write a schema file that must not be committed; `.gitignore` now leaves it out
+
+### Left for the user to verify
+
+- B-080: start a new Claude Code session on Windows and check that no hook error appears
+- B-081: run `bash scripts/ci/check.sh` once in Git Bash on Windows, when no EXP-1 run is going
+- B-083: after the merge, Settings, General, Pull Requests, "Automatically delete head branches"; the next merged branch disappears
+
+### Carried over
+
+- none
+
+## Retrospective
+
+### What worked
+
+- Asking the plan's six questions on one card; the answer came within minutes
+- Running the two context soaks side by side, which took about six minutes off CI
+
+### What did not work
+
+- The board, backlog, decisions and known issues are edited on two branches at once, so Sprint 10 will meet conflicts when it merges `main`. The rows only add up, but someone has to join them
+
+### Improvement actions
+
+Carried into the next sprint's plan.
+
+| Action | Owner | Due | Status |
+| --- | --- | --- | --- |
+| Update `tiny_http` and `minimatch`, and decide about `chrono` (K-076) | User decides, agent does it | Next sprint plan | Open |
+| Check that the first documents-only pull request skips the builds and still gets a passing "CI result" | Agent | That pull request | Open |
+
+### Added to LESSONS.md
+
+- none new; the notes on the context soaks and the Linux schema file were brought up to date
