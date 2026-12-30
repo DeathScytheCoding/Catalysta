@@ -25,6 +25,7 @@ Run the Rust commands from the repository root and the `npm` commands from `apps
 | --- | --- |
 | Install dependencies | `cargo fetch`; `npm install` |
 | Run the project | `run_app.bat` (Windows, Tauri development mode) |
+| Run every check | `bash scripts/ci/check.sh` (Git Bash on Windows); parts and rules in [docs/CI.md](docs/CI.md) |
 | Run tests | `cargo build --workspace`, then `cargo test --workspace`; `npm test` |
 | Format | `cargo fmt --all`; `npm run format` |
 | Lint | `cargo fmt --all --check && cargo clippy --workspace --all-targets --all-features -- -D warnings`; `npm run lint && npm run typecheck`, `npm run format:check` |
@@ -41,6 +42,7 @@ Run the Rust commands from the repository root and the `npm` commands from `apps
 | `crates/catalysta-mock/` | The deterministic OpenAI-compatible mock endpoint used by tests |
 | `apps/desktop/src-tauri/` | The Tauri adapter: translates commands and events, holds no business logic |
 | `apps/desktop/frontend/` | The React frontend: a pure view |
+| `scripts/ci/` | The checks that developers and CI run |
 | `docs/` | Specification, decisions, known issues, lessons, and `docs/scrum/` (backlog, board, sprints) |
 | `docs/archive/` | Dated records that are no longer updated: old scrum document, project context (with a file-by-file map of the code as of Sprint 7), Sprint 1 item plans |
 | `docs/design/`, `docs/research/`, `docs/experiments/`, `docs/system prompts/` | Design concepts, research notes, experiment protocols and results, the bundled prompt set |
