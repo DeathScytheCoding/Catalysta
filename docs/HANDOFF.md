@@ -7,7 +7,7 @@ History lives in the sprint file's checkpoints; this file only says where things
 
 ## Active task
 
-Sprint 09, the EXP-1 remediation sprint ([sprint-09.md](docs/scrum/sprints/sprint-09.md)). All items are done and the review passed; B-015 still waits for its live runs. B-016 was added for a cause that B-012 found (K-048).
+Sprint 09, the EXP-1 remediation sprint ([sprint-09.md](scrum/sprints/sprint-09.md)). All items are done and the review passed; B-015 still waits for its live runs. B-016 was added for a cause that B-012 found (K-048).
 
 ## Current state
 
@@ -39,4 +39,4 @@ Sprint 09, the EXP-1 remediation sprint ([sprint-09.md](docs/scrum/sprints/sprin
 
 ## Useful to know
 
-- EXP-1's model endpoint, its run records and the sibling folders `Catalysta-pilot` and `Catalysta-exp1-hidden` exist only on the user's machine; cloud sessions cannot reach them. Details: "Resume Here" in [docs/archive/project-context.md](docs/archive/project-context.md).
+- EXP-1's model endpoint, its run records and the sibling folders `Catalysta-pilot` and `Catalysta-exp1-hidden` exist only on the user's machine; cloud sessions cannot reach them. Details: "Resume Here" in [docs/archive/project-context.md](archive/project-context.md).

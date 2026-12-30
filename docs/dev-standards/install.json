@@ -1,0 +1,87 @@
+{
+    "schema": 1,
+    "standards_version": "1.5.0",
+    "command_layouts": {
+        "claude": true,
+        "codex": false,
+        "other": null
+    },
+    "managed_files": {
+        "docs/dev-standards/rules/delivery-review.md": "f2fc9039d3572c0e8736724067c3b748966f79773687b05fdf89479dfd4bc62d",
+        "docs/dev-standards/rules/engineering.md": "83520a3c1aee0a458155bd22c9ba8b66ee7fe6352d42b66f2e83828b4bdfa89e",
+        "docs/dev-standards/rules/git.md": "d0e7d9f35a779fe29a48aea1199db5fbd5ddc7a851505cfa2e1dbbb85ef51b0d",
+        "docs/dev-standards/rules/maintenance.md": "73a3de2306345cfe03f98997d7346f2d9339bc2d40b33010aca43a868c367339",
+        "docs/dev-standards/rules/pull-requests.md": "84c8e6e7eb91ecda5f0bee7534efca842730da5bff589e413275b3a854d252dd",
+        "docs/dev-standards/rules/releases.md": "b1fa60c673ab24bc459219ed0b58a0f61fa51867d347b5b24a25a487781585cc",
+        "docs/dev-standards/rules/scrum.md": "b6754bbc08e935ec848601a1e05fd4999bf905783f7577790a5884b11b8b3f83",
+        "docs/dev-standards/rules/session.md": "2d1fabafeffdd62041faebb6ff66b1165dbb47ac2d26366fc8aadc1619eb6356",
+        "docs/dev-standards/commands/capture-ideas.md": "2922848c45b9dc951bed863934f7b25a80e534147fed7215ac61cb3f83060348",
+        ".claude/commands/capture-ideas.md": "c1ba20662500504a3df0cb76cbdbd81cb4b17739098faf0d05be130c9a0651aa",
+        "docs/dev-standards/commands/commit.md": "61396fe3a0e116257d25caa67e3c557e4944b732dbaa82a480d16d84080fb23d",
+        ".claude/commands/commit.md": "ebe4a85179129340631a911975a9daed66579dd7dba02fc231be86c2ea9343c1",
+        "docs/dev-standards/commands/plan-next.md": "7fc67d3123641a618c4c6d8ed91dcb152034df5f41c9a821f3ca851df235b3f8",
+        ".claude/commands/plan-next.md": "7c0fe025b96c3e2fc46ee268231a62dafc19043dafe546e40446e669902ee804",
+        "docs/dev-standards/commands/pr.md": "0422a4ee89476e8ea2fbb44dc05bf0d8023c71912228d36f78dcb6412a0ba396",
+        ".claude/commands/pr.md": "ccba94adc3398c1f885035883f5af648d2c1cbd848366ba90d4c4c1a5280f144",
+        "docs/dev-standards/commands/standards.md": "5d6f627c5f447407decb3a86ff5cf5ce671a787ef2bf96bfadced14038e7e3d2",
+        ".claude/commands/standards.md": "23f636554a8cdb756e3a11c48c02a0c5e99a376b91a870a620dd78fb7ab538b4",
+        "docs/dev-standards/commands/triage-backlog.md": "1f201547155baf9ffe34e41b1b740e6691d91a9d25928c340ac4529722a4a01a",
+        ".claude/commands/triage-backlog.md": "e816c8886a457c096f46bb6006d2b2d3b7941acd59b2fbc1b44d99bdd3c01ef3",
+        "docs/dev-standards/commands/verify-work.md": "4ab86f8004243f7d7c577b3fe90acc15804836313a1c979af90e6307ce1a0d7e",
+        ".claude/commands/verify-work.md": "d8213b447ec50649003b7aaba09c4a08443ac3b1c7bd09553847a6c4d7dd36b5",
+        "docs/dev-standards/handoff/SKILL.md": "dae3a43d7e599b4bbc81c5b2cd90b443edcc97ec2df9444661d8801e265992d6",
+        ".claude/skills/project-handoff/SKILL.md": "69f7c30fa347fa78d9b4ce8be798106c1495e8a637f4eff7785a71c7d5ca34a3",
+        "docs/dev-standards/handoff/hook.cjs": "bd6df33bbf026c07f56f7afb8358985ed87cc8ef4f14a809ef68175d24483088"
+    },
+    "hook_entries": [
+        {
+            "client": "claude",
+            "event": "SessionStart",
+            "entry": {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$(git rev-parse --show-toplevel)/docs/dev-standards/handoff/hook.cjs\" claude"
+                    }
+                ],
+                "matcher": "^(startup|resume|compact|clear|fork)$"
+            }
+        },
+        {
+            "client": "claude",
+            "event": "PreCompact",
+            "entry": {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$(git rev-parse --show-toplevel)/docs/dev-standards/handoff/hook.cjs\" claude"
+                    }
+                ]
+            }
+        },
+        {
+            "client": "claude",
+            "event": "PostCompact",
+            "entry": {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$(git rev-parse --show-toplevel)/docs/dev-standards/handoff/hook.cjs\" claude"
+                    }
+                ]
+            }
+        },
+        {
+            "client": "claude",
+            "event": "Stop",
+            "entry": {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "node \"$(git rev-parse --show-toplevel)/docs/dev-standards/handoff/hook.cjs\" claude"
+                    }
+                ]
+            }
+        }
+    ]
+}

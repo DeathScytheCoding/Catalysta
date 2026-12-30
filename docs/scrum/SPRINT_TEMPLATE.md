@@ -1,5 +1,7 @@
 # Sprint NN: <Goal in Title Case>
 
+<!-- Markdown backend only. Jira projects use docs/jira/DELIVERY.template.md for dated evidence. -->
+
 | Field | Value |
 | --- | --- |
 | Status | Planned |
@@ -53,7 +55,7 @@ Copied from the backlog when the sprint is planned, then ticked during the revie
 
 ## Expected version bump
 
-Which bump and why, using the rules in `AGENTS.md` → "Versioning".
+Which bump and why, using `docs/dev-standards/rules/releases.md` → "Versioning".
 
 ## Verification commands
 

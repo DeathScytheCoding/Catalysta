@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rejects commit messages that do not follow the dev-standards format (see AGENTS.md, "Commits").
+# Rejects commit messages that do not follow the dev-standards format (see docs/dev-standards/rules/git.md, "Commits").
 # Project exception (D-077): credit lines for Claude may end the message, after a blank line.
 
 msg_file="$1"
@@ -9,7 +9,7 @@ awk -v branch="$branch" '
 function fail(reason)
 {
     print "commit-msg: " reason > "/dev/stderr"
-    print "commit-msg: see AGENTS.md, section \"Commits\"." > "/dev/stderr"
+    print "commit-msg: see docs/dev-standards/rules/git.md, section \"Commits\"." > "/dev/stderr"
     failed = 1
     exit 1
 }
@@ -83,7 +83,7 @@ END {
         fail("the title names the thing, not the action. Write \"feat: login page\", not \"feat: add login page\".")
     }
 
-    body_required = (branch == "main" || branch ~ /^sprint\//)
+    body_required = (branch == "main" || branch == "development" || branch ~ /^(sprint|delivery)\//)
     if (last < 2)
     {
         if (body_required)

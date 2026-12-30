@@ -2,7 +2,7 @@
 
 `PROJECT_CONTEXT.md` was the "read this first" file until Sprint 08 (2026-12-24, D-073). It was split: landmines, pitfalls
 and dead ends are in [LESSONS.md](../LESSONS.md), commands, layout and standing rules in [AGENTS.md](../../AGENTS.md), and where the work stands in
-[HANDOFF.md](../../HANDOFF.md). The rest is below, unchanged except for links. The "at a glance" sections are still a useful map of the code.
+[HANDOFF.md](../HANDOFF.md). The rest is below, unchanged except for links. The "at a glance" sections are still a useful map of the code.
 
 This is a dated record. It is not updated any more, and it uses the old file names: see [README.md](README.md).
 
