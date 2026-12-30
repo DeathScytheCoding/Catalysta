@@ -1259,3 +1259,51 @@ An item may move from Proposed to Ready only when:
 - **Description:** Compaction carries what a thinking model found and decided in its reasoning, which the summarizer never saw.
 - **Acceptance criteria:** in [sprints/sprint-09.md](sprints/sprint-09.md), section "B-016 Decisions lost from reasoning"
 - **Notes:** 2026-12-24: added to Sprint 09 at the user's decision, after the review.
+
+### B-080 Dev standards v1.5.0
+
+- **Type:** chore
+- **Priority:** P1
+- **Estimate:** 5
+- **Requirements:** none (process work; UPGRADE.md, dev-standards v1.5.0)
+- **From idea:** the user's request for the new dev standards (2026-12-26)
+- **Depends on:** none
+- **Description:** The upgrade from dev-standards v1.3.1 to v1.5.0: rule files, commands, handoff skill and hooks, templates.
+- **Acceptance criteria:** in [sprints/sprint-12.md](sprints/sprint-12.md), section "B-080 Dev standards v1.5.0"
+- **Notes:** 2026-12-30: created with the Sprint 12 plan. IDs B-017 to B-079 are used or kept for Sprints 10 and 11.
+
+### B-081 Local check script
+
+- **Type:** build
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** none (process work; UPGRADE.md, dev-standards v1.5.0)
+- **From idea:** the user's request for the new dev standards (2026-12-26)
+- **Depends on:** B-080
+- **Description:** One script that runs every check, on the PC and in CI.
+- **Acceptance criteria:** in [sprints/sprint-12.md](sprints/sprint-12.md), section "B-081 Local check script"
+- **Notes:** 2026-12-30: created with the Sprint 12 plan. IDs B-017 to B-079 are used or kept for Sprints 10 and 11.
+
+### B-082 Efficient CI
+
+- **Type:** ci
+- **Priority:** P1
+- **Estimate:** 3
+- **Requirements:** none (process work; UPGRADE.md, dev-standards v1.5.0)
+- **From idea:** the user's request for the new dev standards (2026-12-26)
+- **Depends on:** B-081; the user's approval of S12-Q4
+- **Description:** No repeated or needless CI runs, and the pinned Rust version.
+- **Acceptance criteria:** in [sprints/sprint-12.md](sprints/sprint-12.md), section "B-082 Efficient CI"
+- **Notes:** 2026-12-30: created with the Sprint 12 plan. IDs B-017 to B-079 are used or kept for Sprints 10 and 11.
+
+### B-083 Merged branch cleanup
+
+- **Type:** chore
+- **Priority:** P2
+- **Estimate:** 1
+- **Requirements:** none (process work; UPGRADE.md, dev-standards v1.5.0)
+- **From idea:** the user's request for the new dev standards (2026-12-26)
+- **Depends on:** B-080; a repository setting only the user can change
+- **Description:** GitHub deletes a branch once its pull request is merged.
+- **Acceptance criteria:** in [sprints/sprint-12.md](sprints/sprint-12.md), section "B-083 Merged branch cleanup"
+- **Notes:** 2026-12-30: created with the Sprint 12 plan. IDs B-017 to B-079 are used or kept for Sprints 10 and 11.

@@ -1014,7 +1014,7 @@ All decisions are recorded in [`docs/DECISIONS.md`](DECISIONS.md), the single de
 2. Identify the current roadmap phase and which `AC-*` criteria it targets.
 3. Write a short plan; break it into focused, independently testable tasks.
 4. Implement incrementally; write tests with the code (context manager, loop detector, permissions, and providers require tests before merge).
-5. Update `HANDOFF.md`, `docs/LESSONS.md`, `docs/DECISIONS.md`, `docs/KNOWN_ISSUES.md`, and `docs/scrum/` (backlog, board, sprints) when architecture or status changes. Architecture lives in this document (§3) until a separate `ARCHITECTURE.md` is warranted. Do not generate documentation for trivial changes.
+5. Update `docs/HANDOFF.md`, `docs/LESSONS.md`, `docs/DECISIONS.md`, `docs/KNOWN_ISSUES.md`, and `docs/scrum/` (backlog, board, sprints) when architecture or status changes. Architecture lives in this document (§3) until a separate `ARCHITECTURE.md` is warranted. Do not generate documentation for trivial changes.
 6. Avoid large refactors when a smaller change suffices; avoid premature abstraction and premature optimization, but keep replaceable interfaces at the boundaries listed in §3.4.
 
 **Testing priorities**

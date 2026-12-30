@@ -273,6 +273,7 @@ Run the `cargo` commands from the repository root and the `npm` commands from `a
 
 | Task | Command |
 | --- | --- |
+| Run every check | `bash scripts/ci/check.sh` (Git Bash on Windows; see [docs/CI.md](docs/CI.md)) |
 | Run tests | `cargo build --workspace`, `cargo test --workspace`; `npm test` |
 | Format | `cargo fmt --all`; `npm run format` |
 | Lint | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`; `npm run lint`, `npm run typecheck` |

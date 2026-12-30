@@ -91,10 +91,10 @@ Problems that come up again, and the way around them.
 - Path with spaces: `E:\Software Projects\Catalysta` — quote all paths.
 - Rust installs to `~/.rustup/...`, not `~/.cargo/bin`, by default.
 - Database: `%APPDATA%/catalysta/events.sqlite`.
-- **Building the desktop crate on Linux** writes `apps/desktop/src-tauri/gen/schemas/linux-schema.json`. Do not commit it. The build needs
+- **Building the desktop crate on Linux** writes `apps/desktop/src-tauri/gen/schemas/linux-schema.json`, which `.gitignore` leaves out. The build needs
   `libwebkit2gtk-4.1-dev`.
-- **The two tests in `tests/context_soak.rs`** wait for each other behind a lock and take about 17 minutes on Linux. Run each by name in its own
-  process to run them side by side (about 9 minutes).
+- **The two tests in `tests/context_soak.rs`** take about 9 minutes on Linux, side by side. Set `SOAK_TURNS=30` for a quick look (under a minute);
+  only the default 300 turns count as a pass.
 
 - **`cfg(windows)` tests that also run on Linux (Sprint 9):** `arm_equivalence.rs`, `catalysta-exp`'s `tests/probe.rs` and `agent_soak.rs`
   pass on Linux when the `#![cfg(windows)]` line is lifted for a local run (put it back before committing), and Arm A's recorded requests can be

@@ -6,7 +6,7 @@ Sprint 08 (2026-12-24). Today's names:
 | Old name | Now |
 | --- | --- |
 | `CLAUDE.md`, `style-guide.md` | [AGENTS.md](../../AGENTS.md) |
-| `PROJECT_CONTEXT.md` | [LESSONS.md](../LESSONS.md), [AGENTS.md](../../AGENTS.md), [HANDOFF.md](../../HANDOFF.md); the rest in [project-context.md](project-context.md) |
+| `PROJECT_CONTEXT.md` | [LESSONS.md](../LESSONS.md), [AGENTS.md](../../AGENTS.md), [HANDOFF.md](../HANDOFF.md); the rest in [project-context.md](project-context.md) |
 | `docs/MASTER-SPEC.md` | [docs/SPEC.md](../SPEC.md) |
 | `docs/DYNAMIC-SCRUM.md` | [docs/scrum/](../scrum/) (backlog, board, sprints); the rest in [dynamic-scrum.md](dynamic-scrum.md) |
 | `plans/sprint-N.md` | `docs/scrum/sprints/sprint-0N.md` |

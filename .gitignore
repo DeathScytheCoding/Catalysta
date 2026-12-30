@@ -41,6 +41,8 @@ coverage/
 # Tauri
 # ==========================================
 /src-tauri/gen/schemas/
+# Written by a build on Linux; the app is released for Windows.
+/apps/desktop/src-tauri/gen/schemas/linux-schema.json
 
 # ==========================================
 # Environment variables and secrets

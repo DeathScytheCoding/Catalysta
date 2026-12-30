@@ -98,6 +98,9 @@ Squash merged into the sprint branch. Waiting for the sprint review, or for a ch
 | B-014 | Retention needles in files | Windows CI |
 | B-016 | Decisions lost from reasoning | Windows CI and the context soaks in CI; effect in the live smoke runs (B-015) |
 | B-015 | Remediation smoke runs | Live runs on the user's machine, after a go-ahead: `run-smoke.ps1 -Build`, then `-DryRun`, then without a switch (`experiments/exp-1-rerun/README.md`); then the comparison with EXP-1 |
+| B-080 | Dev standards v1.5.0 | Start a new Claude Code session on Windows and check that the handoff hook runs without an error |
+| B-081 | Local check script | Run `bash scripts/ci/check.sh` once in Git Bash on Windows, when no EXP-1 run is going |
+| B-083 | Merged branch cleanup | After the merge: Settings, General, Pull Requests, tick "Automatically delete head branches"; the next merged branch disappears |
 
 ## Done
 
@@ -141,6 +144,7 @@ Passed verification. Newest first.
 | PB-003 | Implement append-only, sequence-numbered, persisted event log from the first milestone | Sprint 01 |
 | PB-004 | Add SQLite persistence foundation, WAL configuration, migrations, and persistence trait | Sprint 01 |
 | PB-005 | Add structured logging, diagnostics foundation, and secret-redaction conventions | Sprint 01 |
+| B-082 | Efficient CI | Sprint 12; passed on pull request 18 |
 
 ## Deferred
 
