@@ -59,6 +59,12 @@ impl Goal {
         self.text.trim().is_empty() && self.checks.is_empty()
     }
 
+    /// Whether the goal is commands without words. Their success does not say
+    /// that the request is done (D-117).
+    pub fn only_commands(&self) -> bool {
+        self.text.trim().is_empty() && !self.checks.is_empty()
+    }
+
     /// `request` with the goal in front. A long user message stays whole in
     /// the working context only at its start (`CX-9`), so the goal comes first.
     pub fn with_request(&self, request: &str) -> String {
@@ -72,6 +78,12 @@ impl Goal {
         for command in &self.checks {
             out.push_str(&format!("- This command succeeds: `{command}`\n"));
         }
+        if self.only_commands() {
+            out.push_str(
+                "- These commands are only a part: the work is done when the whole request below \
+                 is.\n",
+            );
+        }
         format!("{out}\n{request}")
     }
 }
@@ -82,6 +94,9 @@ impl Goal {
 pub enum GoalStatus {
     /// Every command succeeded and the check found nothing missing.
     Met,
+    /// Every command succeeded, and the goal has no words, so nothing looked at
+    /// whether the request is done.
+    CommandsPassed,
     /// The last check found something missing.
     Unmet,
     /// The last check found nothing wrong, but not enough to say that the goal

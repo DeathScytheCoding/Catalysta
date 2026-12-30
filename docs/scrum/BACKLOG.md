@@ -180,6 +180,7 @@ An item may move from Proposed to Ready only when:
 | B-073 | Check results that outlast compaction | fix | P0 | 3 | CX-4c; CX-7; D-114 |
 | B-074 | Run endings and costs | feat | P0 | 2 | §6.10; D-116 |
 | B-075 | Reasoning effort of the goal check | feat | P1 | 2 | TL-9; PR-12 |
+| B-076 | Goal reviewer, second version | fix | P1 | 5 | TL-9; K-069 |
 
 ## Items
 
@@ -1673,3 +1674,16 @@ An item may move from Proposed to Ready only when:
 - **Description:** The goal check can think harder or less than the agent does.
 - **Acceptance criteria:** A setting apart from the agent's effort; without it both are the same. Needed for the test of low effort for the work and high effort for the check, after the folding check's first run.
 - **Notes:** 2026-12-29: written down, not started.
+
+### B-076 Goal reviewer, second version
+
+- **Type:** fix
+- **Priority:** P1
+- **Estimate:** 5
+- **Requirements:** TL-9; K-069
+- **From idea:** the reviewer's test of 2026-12-30, which it failed
+- **Depends on:** B-062
+- **Description:** The goal reviewer recognises finished work, gives the same answer to the same material, and does not invent faults.
+- **Acceptance criteria:** Fixed with the plan, before the first answer, and tried on results whose faults are known from the written rules, not only from the hidden suites.
+- **Notes:** 2026-12-30: written down, not started; nothing in the loop changes before the folding check is over. What the test showed: 0 of 8 faulty results accepted, 5 of 8 "correct" ones refused, but the five apps among those broke written rules that the suites do not test; 6 of 16 cases got different verdicts from the same material; 9 of 10 "met" answers were ended by the thinking limit; at least 12 of 48 answers held an invented fault; one refusal came from seeing only the changed lines.
+  To try, one at a time: let a finding count only when a command shows the fault; show more of the code around a change; more room for thinking; let unused room pass between the parts of the material.

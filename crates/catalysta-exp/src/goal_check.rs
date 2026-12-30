@@ -190,7 +190,7 @@ pub fn run(
                 bail!("{}: the model server gave no answer", case.id);
             }
             let verdict = match review.status() {
-                GoalStatus::Met => "met",
+                GoalStatus::Met | GoalStatus::CommandsPassed => "met",
                 GoalStatus::Unmet => "unmet",
                 GoalStatus::CannotTell => "cannot_tell",
                 GoalStatus::Unverified | GoalStatus::NotChecked => "unverified",

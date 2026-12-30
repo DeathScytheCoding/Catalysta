@@ -15,6 +15,7 @@ Written by the agent, waiting for the user's approval.
 | B-063 | Reviewer model setting | the user, 2026-12-29: "eventually we can have a setting" |
 | B-064 | Todo list in the app | comes with the agent (PB-016) |
 | B-075 | Reasoning effort of the goal check | before the test of low effort for the work and high effort for the check |
+| B-076 | Goal reviewer, second version | after the folding check |
 
 ## Ready
 

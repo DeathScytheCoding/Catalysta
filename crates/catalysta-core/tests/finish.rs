@@ -376,7 +376,7 @@ fn a_goals_command_is_run_by_the_harness_until_it_succeeds() {
         ],
         &[MET],
     );
-    assert_eq!(run.report.finish.goal, Some(GoalStatus::Met));
+    assert_eq!(run.report.finish.goal, Some(GoalStatus::CommandsPassed));
     assert_eq!(run.report.finish.goal_refusals, 1);
     assert!(run.reviews.is_empty(), "no words, so no separate check");
     assert!(run.notes()[0].contains("wrong"), "{:?}", run.notes());
@@ -919,4 +919,91 @@ fn open_findings_end_every_request_until_the_next_check() {
             .any(|m| m.content.contains("A check of the work as it is now found"));
     }
     assert!(note_was_cut, "the note itself never left the context");
+}
+
+/// Commands alone never tell the model that its work is done (D-117).
+#[test]
+fn a_goal_of_commands_does_not_end_the_work() {
+    let commands = || {
+        Some(Goal {
+            text: String::new(),
+            checks: vec!["git --version".into()],
+        })
+    };
+    let run = Case::new(commands()).run(
+        vec![
+            write("a.py", "x"),
+            say("The first part is done."),
+            write("b.py", "y"),
+            submit("All parts are done."),
+        ],
+        &[MET],
+    );
+    assert_eq!(run.report.steps, 4);
+    assert_eq!(run.report.finish.goal, Some(GoalStatus::CommandsPassed));
+    assert_eq!(run.report.ending(), Ending::Unverified);
+    let user = &run.steps[0].0[1].content;
+    assert!(user.contains("only a part"), "{user}");
+
+    // The first of three tasks is done, and the list says what is left.
+    let list = [
+        ("task 1", "completed"),
+        ("task 2", "pending"),
+        ("task 3", "pending"),
+    ];
+    let all = list.map(|(task, _)| (task, "completed"));
+    let tasks = Case::new(commands()).run(
+        vec![
+            write("a.py", "1"),
+            calls(&[(TODO_WRITE, todos(&list))]),
+            say("Task 1 is done."),
+            write("b.py", "2"),
+            say("Task 2 is done."),
+            write("c.py", "3"),
+            say("Task 3 is done."),
+            calls(&[(TODO_WRITE, todos(&all))]),
+            submit("All three."),
+        ],
+        &[MET],
+    );
+    assert_eq!(tasks.report.final_text, "All three.");
+    assert!(tasks.notes()[0].contains("- task 2\n- task 3"));
+
+    // The same without a list: a reply after every task, then one too many.
+    let no_list = Case::new(commands()).run(
+        vec![
+            write("a.py", "1"),
+            say("Task 1 is done."),
+            write("b.py", "2"),
+            say("Task 2 is done."),
+            write("c.py", "3"),
+            say("Task 3 is done."),
+            say("That was all."),
+        ],
+        &[MET],
+    );
+    assert_eq!(no_list.report.final_text, "That was all.");
+    assert_eq!(no_list.report.finish.reply_questions, 3);
+
+    let sleep = if cfg!(windows) {
+        "Start-Sleep 1"
+    } else {
+        "sleep 1"
+    };
+    let mut late = Case::new(commands());
+    late.max_wall_clock = Duration::from_secs(8);
+    late.options.reserve_percent = 50;
+    let late = late.run(vec![write("a.py", "x"), command(sleep)], &[MET]);
+    assert!(late.report.finish.low_time_check);
+    let notes = [run.notes(), tasks.notes(), no_list.notes(), late.notes()]
+        .concat()
+        .join("\n");
+    assert!(notes.contains("left of this run"), "{notes}");
+    assert_eq!(
+        notes.matches("do not show that the whole request").count(),
+        6
+    );
+    for wrong in ["goal is met", "is met", "Start nothing new"] {
+        assert!(!notes.contains(wrong), "{notes}");
+    }
 }

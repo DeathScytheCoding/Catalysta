@@ -64,6 +64,9 @@ pub const RESERVE_PERCENT: u32 = 15;
 /// than the default of `run_command`.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 
+/// How often plain replies are questioned when the goal is commands alone.
+const MOST_QUESTIONS: u32 = 5;
+
 /// Wanting to finish this often in a row with nothing done in between ends
 /// the refusals.
 const MOST_IDLE: u32 = 2;
@@ -263,6 +266,9 @@ pub struct Finish<'a> {
     /// Documents that the run read and did not write.
     read: Vec<String>,
     commands: Vec<Ran>,
+    /// Whether a file tool changed something since a plain reply was last
+    /// questioned.
+    changed_since_question: bool,
     /// The workspace when the goal was last found met.
     met_at: Option<Rc<Versions>>,
     /// Whether anything ran or changed since the last refusal over the goal.
@@ -303,6 +309,7 @@ impl<'a> Finish<'a> {
             },
             start: None,
             met_at: None,
+            changed_since_question: false,
             changed: Vec::new(),
             read: Vec::new(),
             commands: Vec::new(),
@@ -364,6 +371,10 @@ impl<'a> Finish<'a> {
         if self.report.goal == Some(GoalStatus::Met) && !self.still_met(deps) {
             self.report.goal = Some(GoalStatus::Unverified);
         }
+        let commands = self.options.goal.as_ref().is_some_and(Goal::only_commands);
+        if commands && self.report.goal == Some(GoalStatus::Met) {
+            self.report.goal = Some(GoalStatus::CommandsPassed);
+        }
     }
 
     /// Take in a finished call.
@@ -400,6 +411,7 @@ impl<'a> Finish<'a> {
         };
         if FILE_CHANGE_TOOLS.contains(&tool) {
             self.changed_now = true;
+            self.changed_since_question = true;
             self.worked = true;
             // What ran before the change says nothing about the work as it is.
             // Where the workspace is known, the check compares it instead.
@@ -488,10 +500,29 @@ impl<'a> Finish<'a> {
             if judged != Judgement::Accept {
                 return Ok(judged);
             }
+            // Commands do not show that the whole request is done. A request of
+            // several tasks brings a plain reply after each, so every reply that
+            // follows new changes is questioned, up to a limit.
+            let more = self.changed_since_question && self.report.reply_questions < MOST_QUESTIONS;
+            if bare
+                && self.options.tools
+                && goal.only_commands()
+                && self.report.goal == Some(GoalStatus::Met)
+                && (self.report.reply_questions == 0 || more)
+            {
+                self.report.reply_questions += 1;
+                self.changed_since_question = false;
+                return Ok(Judgement::GoOn(format!(
+                    "{SENDER} The commands of the goal succeed, but they do not show that the \
+                     whole request is done. If a part of it is still open, go on with it now. \
+                     If every part works, call {ATTEMPT_FINAL} with your message for the user."
+                )));
+            }
             // The goal holds: `attempt_final` ends the work. A model that
             // stops once more without it is done all the same.
             if bare
                 && self.options.tools
+                && !goal.only_commands()
                 && self.report.goal == Some(GoalStatus::Met)
                 && self.report.reply_questions == 0
             {
@@ -606,6 +637,11 @@ impl<'a> Finish<'a> {
         let left = left.saturating_sub(started.elapsed()).as_secs() / 60;
         let time = format!("{SENDER} About {left} minutes are left of this run.");
         Ok(Some(match self.report.goal {
+            Some(GoalStatus::Met) if goal.only_commands() => format!(
+                "{time} The commands of the goal succeed as the work stands, but they do not show \
+                 that the whole request is done. Go on with the most important part that is still \
+                 open. Leave the work in a state that runs, and then {end}."
+            ),
             Some(GoalStatus::Met) => format!(
                 "{time} The goal was checked just now and is met. Start nothing new: {end} now."
             ),
