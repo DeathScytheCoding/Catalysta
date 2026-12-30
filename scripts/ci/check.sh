@@ -9,9 +9,6 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 FRONTEND_DIR="apps/desktop/frontend"
-# The two soaks wait for each other inside one process, so each gets its own.
-SOAK_FILTER="zero_requests_overflow"
-SOAKS=(zero_requests_overflow_the_true_window zero_requests_overflow_with_the_product_policy)
 
 step()
 {
@@ -30,43 +27,13 @@ select_packages()
     fi
 }
 
-run_soaks()
-{
-    local pids=() logs=() failed=0 log_dir index
-    log_dir="$(mktemp -d)"
-    printf '\n==> context soaks, one process each\n'
-    for index in "${!SOAKS[@]}"
-    do
-        logs[index]="$log_dir/${SOAKS[index]}.log"
-        cargo test --locked "${PACKAGES[@]}" --test context_soak "${SOAKS[index]}" -- --exact \
-            > "${logs[index]}" 2>&1 &
-        pids[index]=$!
-    done
-    for index in "${!SOAKS[@]}"
-    do
-        if ! wait "${pids[index]}"
-        then
-            failed=1
-        # A renamed soak would match nothing and still pass.
-        elif ! grep -q '^test result: ok. 1 passed' "${logs[index]}"
-        then
-            echo "No test named ${SOAKS[index]} ran." >&2
-            failed=1
-        fi
-        cat "${logs[index]}"
-    done
-    rm -rf "$log_dir"
-    return "$failed"
-}
-
 check_rust()
 {
     select_packages
     step cargo fmt --all --check
     step cargo build --locked "${PACKAGES[@]}"
     step cargo clippy --locked "${PACKAGES[@]}" --all-targets --all-features -- -D warnings
-    step cargo test --locked "${PACKAGES[@]}" -- --skip "$SOAK_FILTER"
-    run_soaks
+    step cargo test --locked "${PACKAGES[@]}"
 }
 
 check_frontend()

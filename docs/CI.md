@@ -9,7 +9,7 @@ How this project follows the CI policy of dev-standards v1.5.0 (`github/CI.md` t
 | Command | What it checks | When |
 | --- | --- | --- |
 | `bash scripts/ci/check.sh` | everything below except `audit` | before a push that changes code, build or CI files, or anything uncertain |
-| `bash scripts/ci/check.sh rust` | format, build, clippy, tests, both context soaks | while working on Rust code |
+| `bash scripts/ci/check.sh rust` | format, build, clippy, tests, the two context soaks included | while working on Rust code |
 | `bash scripts/ci/check.sh frontend` | types, lint, format, tests, build | while working on the frontend |
 | `bash scripts/ci/check.sh docs` | links between Markdown files | before a push that changes documents only |
 | `bash scripts/ci/check.sh audit` | `cargo audit` and `npm audit`; needs the network | in every sprint review |

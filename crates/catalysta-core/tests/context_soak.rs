@@ -89,35 +89,30 @@ fn mock_binary() -> PathBuf {
         .join(format!("catalysta-mock{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Start the mock on a free port. The two soaks take turns (see
-/// [`ONE_SOAK_AT_A_TIME`]), so no other test in this binary races for it.
+/// Start the mock on a port it picks itself (`--port 0`) and read the address
+/// from its banner, so soaks that run at the same time never share a mock (K-026).
 fn spawn_mock(args: &[String]) -> (Mock, String) {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let mock = Mock(
-        Command::new(mock_binary())
-            .args([
-                "--host",
-                "127.0.0.1",
-                "--port",
-                &port.to_string(),
-                "--stream",
-            ])
-            .args(args)
-            .stdout(Stdio::null())
-            .spawn()
-            .expect("spawn the mock (run `cargo build --workspace` first, K-019)"),
-    );
-    for _ in 0..100 {
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            return (mock, format!("http://127.0.0.1:{port}"));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    panic!("mock did not start");
+    use std::io::BufRead;
+    let mut child = Command::new(mock_binary())
+        .args(["--host", "127.0.0.1", "--port", "0", "--stream"])
+        .args(args)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn the mock (run `cargo build --workspace` first, K-019)");
+    let stdout = child.stdout.take().expect("mock stdout");
+    let mock = Mock(child);
+    let mut reader = std::io::BufReader::new(stdout);
+    let mut line = String::new();
+    reader.read_line(&mut line).expect("read the mock banner");
+    // Keep draining: the mock may print more, and a closed pipe would kill it.
+    std::thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()));
+    let base_url = line
+        .trim()
+        .strip_prefix("catalysta-mock listening on ")
+        .unwrap_or_else(|| panic!("unexpected mock banner: {line}"))
+        .trim_end_matches('/')
+        .to_string();
+    (mock, base_url)
 }
 
 /// A deterministic xorshift generator, so every run sends the same messages.
@@ -498,14 +493,7 @@ fn run(
     Some(tally)
 }
 
-/// The soaks take turns: each starts its mocks on a pre-chosen free port, so
-/// two running at once could race for one (K-026's pattern).
-static ONE_SOAK_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 fn soak(policy: Option<&ContextPolicy>) {
-    let _turn = ONE_SOAK_AT_A_TIME
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut ran = 0;
     // Per tier: (compactions, turns sent), for AC-CX-2.
     let mut compactions: std::collections::BTreeMap<u32, (u32, u32)> = Default::default();

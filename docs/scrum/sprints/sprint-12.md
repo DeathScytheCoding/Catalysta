@@ -163,6 +163,7 @@ cd apps/desktop/frontend && npm audit --audit-level=moderate
 ### Problems found and fixed
 
 - the check script made a Linux build write a schema file that must not be committed; `.gitignore` now leaves it out
+- 2026-12-30, found by the Codex review of the pull request: two soaks in separate processes could pick the same port and share a mock. Each mock now picks its own port (`fix: shared mock port between soaks`), so both run side by side in a plain `cargo test`, and the separate processes planned under "Proposed CI" are no longer needed
 
 ### Left for the user to verify
 
