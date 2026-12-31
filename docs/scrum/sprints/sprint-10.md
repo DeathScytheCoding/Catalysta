@@ -276,6 +276,7 @@ One row per working session. Keep entries short and factual.
 | 2026-12-25 | B-028 done; pilot round 1: Arm R solved no candidate ([report](../../experiments/exp-1-rerun-pilot.md)); smaller versions written | New build, pilot round 2 | none | Low until round 2: the subjects have to fit the model |
 | 2026-12-26 | Pilot round 2: four tasks admitted, no app ([report](../../experiments/exp-1-rerun-pilot.md)) | The app decision, then the build with Sprint 11's system prompt | User's choice on the apps; Sprint 11's final commit | Medium for the tasks, low for the apps |
 | 2026-12-26 | The user chose to fix the harness first and then run the experiment again (D-098) | Fresh subjects (B-034), while the causes are found and fixed | Final commit of the prompts and the fixes | Open until the fixes are tried on the development subjects |
+| 2026-12-31 | Folding check, run 1: Arm C wins by the rule, 4 of 5 tasks on both sides and 3 full compactions instead of 9 ([report](../../experiments/exp-1-rerun-pilot.md)) | Run 2 with the apps; Arm A on the same tasks | The user's release of the PC | Medium: one unclear task could turn the win into an open result |
 
 ## Review
 

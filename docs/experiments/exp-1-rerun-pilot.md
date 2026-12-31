@@ -235,3 +235,37 @@ still look equal or better in about one of three such runs. The honest wording a
 **Scoring a conversation with several tasks.** Each task's hidden test runs on the final state, one after the other; a task is solved when its test and the tests that existed at the pinned commit pass. The prompt asks
 for a commit after each finished change. If the final state does not build, because the run was cut off in the middle of a change, the last commit is scored instead. Checked on Linux with the reference
 solutions of all five tasks in one tree each.
+
+#### Run 1, the tasks: folding wins by the rule (2026-12-30 17:50 to 2026-12-31 02:32, PC time)
+
+Build `6ce1fc5`, 4 runs, no runner errors, no leftover processes. Records: `Catalysta-pilot\out-folding-tasks-64k`.
+
+| Part of the rule | B, no folding | C, folding | |
+| --- | ---: | ---: | --- |
+| C solves at least 4 of 5 | 4 | 4 | holds |
+| C solves as many as B or more | 4 | 4 | holds |
+| C has at most two thirds of B's full compactions | 9 | 3 | holds |
+| C uses at most 150% of B's tokens | 12,371,252 | 12,265,828 | holds (99%) |
+| At least 80% of folds valid on the first reply | | 22 of 24 (92%) | holds |
+| No ledger item lost | 0 | 0 | holds |
+| B compacts at least 4 times | 9 | | holds |
+
+| | chain-2, B | chain-2, C | chain-1, B | chain-1, C |
+| --- | ---: | ---: | ---: | ---: |
+| Tasks solved | t9 of t9, t12 | t9 of t9, t12 | all of t7, t8, t11 | all of t7, t8, t11 |
+| Steps | 129 | 157 | 267 | 221 |
+| Minutes | 97.5 | 98.4 | 171.7 | 143.0 |
+| Full compactions (per 100 steps) | 3 (2.33) | 1 (0.64) | 6 (2.25) | 2 (0.90) |
+| Folds | 0 | 8 | 0 | 14 |
+| Minutes spent on summaries | 9.2 | 13.7 | 16.3 | 18.6 |
+| Tokens written | 102,851 | 99,940 | 156,746 | 130,717 |
+
+- **All four runs worked through every task and ended with `attempt_final`**, with nothing open in the todo list. The harness tools did what they were built for.
+- **Folding is not free:** C spent 32.3 minutes on summaries, B 25.5. C's runs were still shorter in all, 241 against 269 minutes, but that is one run each.
+- **The win is thinner than the table looks.** Both arms failed t12 on one point: phrases in a search do not ignore upper and lower case. The prompt says so for words, not for phrases, so the hidden test asks for more than
+  the text states. B's program is a consistent reading of the text. C's has a real fault: a phrase with a capital letter is never found. A fair test would probably pass B and fail C, so 5 against 4 tasks, and the rule would then
+  read "open", not "win". The recorded result stays, because the test was fixed before the run.
+- C read content again 83 times that it had folded, and recalled none of it.
+- **What this shows:** two thirds fewer full compactions at the same tokens. It does not show equal results: five tasks are too few, and the one task that decides it is unclear.
+
+What follows by the rules: run 2 with the apps, and Arm A on the same tasks (up to 5.75 hours), because folding won.

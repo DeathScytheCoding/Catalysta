@@ -16,8 +16,8 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 ## In flight
 
-- Run 1 of the folding check at 64k (`run-folding-check.ps1 -Part Tasks`, rules in the pilot report). It waits for a last fix (a goal of commands alone must never say that the work is done), a new build with the
-  `finish` tests on Windows, and the user's release of the PC. The goal check was unfit, so only the goals' commands are used.
+- The folding check at 64k. Run 1 (tasks) is over: folding wins by the rule, narrowly ([report](docs/experiments/exp-1-rerun-pilot.md)). Next: run 2 with the apps (`run-folding-check.ps1 -Part Apps`), and Arm A on the tasks. Both
+  wait for the user to release the PC. `main` (Sprint 12, and the move of the backlog to Jira) has to be merged in while no run is going.
 
 ## Tried and rejected
 

@@ -88,7 +88,7 @@ Being worked on its task branch.
 | B-072 | Time kept for a last check | built 2026-12-29 after the user approved the plan; tests pass; waits for the next runs on the user's PC (K-069) |
 | B-073 | Check results that outlast compaction | built 2026-12-29 after the user approved the plan; tests pass; waits for the next runs on the user's PC (K-069) |
 | B-074 | Run endings and costs | built 2026-12-29 after the user approved the plan; tests pass; waits for the next runs on the user's PC (K-069) |
-| B-023 | Re-run build check and pilot | Round 2 done: four tasks admitted, no app; waits for the harness fixes and new subjects (D-098) |
+| B-023 | Re-run build check and pilot | Harness check: tasks pass, apps don't. Folding check at 64k, run 1: folding wins by the rule. Next: run 2 with the apps |
 
 ## Blocked / needs decision
 
