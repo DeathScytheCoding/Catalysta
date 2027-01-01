@@ -118,7 +118,7 @@ Work in this order. Status is tracked on `KANBAN.md`; this table records what pr
 | B-020 | Re-run launchers and checks | test | 3 | `test/re-run-launchers-and-checks` | Two tests for the bar above Arm R; on Linux with PowerShell 7 and stand-in suites the launchers finished their dry runs, one with a notes folder, and refused a missing server, a missing freeze, a changed prompt, a changed build and a leftover copy. Windows, 2026-12-24: the build, the build check's and the pilot's dry runs finished, and a changed build was refused. The scored night's launcher needs the final plan and is dry-run in B-024 |
 | B-021 | Re-run repository tasks | test | 5 | `test/re-run-repository-tasks` | Six prompts at 1,000 to 1,400 tokens. On Linux each hidden test fails on `3a9f1c4` and passes with its reference solution, together with the existing suites (without the keyring test, which fails there unchanged) and clippy. Two suites found faults in the drafts: t9's guard stopped an existing test, and small-number needles matched line numbers. Windows, 2026-12-24: all six fail unchanged and pass with their reference |
 | B-022 | Re-run apps | test | 5 | `test/re-run-apps` | On Linux each reference app passes 26 of 26 and the starting folder 0 of 26; all nine candidates finished a dry run of the pilot's plan, and the probes found the needles. Windows, 2026-12-24: 26 of 26 and 0 of 26 for each app, after a fix to gridcalc's reference (Windows refuses a thread stack of 256 MiB) |
-| B-023 | Re-run build check and pilot | test | 3 | `test/re-run-build-check-pilot` | |
+| B-023 | Re-run build check and pilot | test | 3 | `test/re-run-build-check-pilot` | In progress. The unscored 64k task check finished Dec 31. The app check and Arm A task comparison are next, followed by the fresh-subject pilot. [CAT-26](https://deathscythecoding.atlassian.net/browse/CAT-26) |
 | B-024 | Re-run subject freeze | test | 2 | `test/re-run-subject-freeze` | |
 | B-025 | Re-run scored runs | test | 3 | `test/re-run-scored-runs` | |
 | B-026 | Re-run results and gate decision | docs | 3 | `docs/re-run-results-gate-decision` | |
@@ -168,6 +168,16 @@ IDs B-017 to B-019, D-083 to D-089 and K-049 to K-054 are left free for the depe
 - [ ] Every admitted app exceeds three windows of context and every admitted task one and a half, measured on Arm R's runs
 - [ ] At least one pilot run of Arm A lost a needle from its context
 - [ ] `catalysta-exp thresholds` passes on the pilot's scores, or its failure went to the user after two rounds
+
+#### Next development run
+
+Start the unscored 64k app check from the Windows repository root on `sprint/10-exp-1-rerun` with the local model server running and the experiment runner idle.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\experiments\exp-1-rerun\run-folding-check.ps1 -Part Apps
+```
+
+The launcher uses the existing runner in `Catalysta-pilot\bin-rerun`. It runs three apps under each of Arms B and C, up to 11.5 hours total, and writes records to `Catalysta-pilot\out-folding-apps-64k`. Running the same command again resumes from completed records. The task result and its scoring caveat are in the [pilot report](../../experiments/exp-1-rerun-pilot.md#run-1-the-tasks-folding-wins-by-the-rule-2026-12-30-1750-to-2026-12-31-0232-pc-time).
 
 ### B-024 Re-run subject freeze
 
