@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Ready to merge |
+| Status | Merged 2026-12-30 (pull request 18, `fad4713`) |
 | Branch | `claude/project-thread-oxi7z9`, cut from `main` at `5684f46` (S12-Q1) |
 | Planned | 2026-12-30 |
 | Approved | 2026-12-30 (D-120), S12-Q1 to S12-Q6 as recommended |

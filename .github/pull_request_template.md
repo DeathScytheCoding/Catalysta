@@ -40,7 +40,7 @@
 
 ## Needs your verification
 
-<!-- Items still in Verify in Jira or on KANBAN.md, each with the exact steps to check it. -->
+<!-- Items still in Verify in Jira, each with the exact steps to check it. -->
 
 - None
 

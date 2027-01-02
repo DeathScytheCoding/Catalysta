@@ -247,7 +247,7 @@ Catalysta is currently in early development. The roadmap follows the rescoped MV
   - [ ] Multi-agent orchestration and subagents
   - [ ] Remote mobile supervision
 
-See [docs/SPEC.md](docs/SPEC.md) (authoritative), [docs/scrum/](docs/scrum/) and [docs/DECISIONS.md](docs/DECISIONS.md) for the specification, the backlog and sprints, and the decisions.
+See [docs/SPEC.md](docs/SPEC.md) (authoritative) for the specification, [docs/DECISIONS.md](docs/DECISIONS.md) for the decisions and [docs/archive/scrum/](docs/archive/scrum/) for finished sprints. Planning is done in Jira.
 
 ## Benchmarks
 

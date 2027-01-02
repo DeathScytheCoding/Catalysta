@@ -32,7 +32,7 @@ scrum-style Backlog/Sprint/Task views over project memory.
 
 - **License:** GPL-3.0-or-later.
 - **Authoritative spec:** [`docs/MASTER-SPEC.md`](../SPEC.md) (v3.0, 2026-12-09).
-- **Subordinate:** [`docs/DYNAMIC-SCRUM.md`](../scrum/BACKLOG.md), [`docs/DECISIONS.md`](../DECISIONS.md),
+- **Subordinate:** [`docs/DYNAMIC-SCRUM.md`](dynamic-scrum.md), [`docs/DECISIONS.md`](../DECISIONS.md),
   [`docs/KNOWN_ISSUES.md`](../KNOWN_ISSUES.md).
 
 ## Research roadmap (approved 2026-12-18, D-069)
@@ -55,16 +55,16 @@ The PO approved CompAct-Bench, BFCL and LongMemEval-V2 in addition to Compact-Be
 **Phase 1 = streaming chat** (Sprint 3) is Done and merged to `main` (PR 4, 2026-12-10).
 
 **Sprint 4 (Context core I: PB-011, PB-012, PB-042) is Done**: merged to `main` through PR 5 on 2026-12-11
-after the review fixes (D-038 to D-040). Plan and review: [`plans/sprint-4.md`](../scrum/sprints/sprint-04.md).
+after the review fixes (D-038 to D-040). Plan and review: [`plans/sprint-4.md`](scrum/sprint-04.md).
 
 **Sprint 5 (Tool loop and EXP-1 harness: PB-015, PB-057, PB-024, PB-043, PB-055) is Done**: merged to `main`
-through PR 6 on 2026-12-11. Plan: [`plans/sprint-5.md`](../scrum/sprints/sprint-05.md).
+through PR 6 on 2026-12-11. Plan: [`plans/sprint-5.md`](scrum/sprint-05.md).
 
 **Sprint 6 (Truncation, compaction, pilot: PB-020, PB-058, PB-022, PB-059, PB-060, PB-054, PB-061; 35 points) is
-Done**: merged to `main` through PR 8 on 2026-12-16. Plan and Sprint Review: [`plans/sprint-6.md`](../scrum/sprints/sprint-06.md).
+Done**: merged to `main` through PR 8 on 2026-12-16. Plan and Sprint Review: [`plans/sprint-6.md`](scrum/sprint-06.md).
 
 **Sprint 7 (Folding and the experiment: PB-021, PB-044) is authorized (2026-12-16, D-063)** on branch
-`sprint/sprint-7`. Plan: [`plans/sprint-7.md`](../scrum/sprints/sprint-07.md). Plan decisions S7-Q1–Q10 approved as recommended
+`sprint/sprint-7`. Plan: [`plans/sprint-7.md`](scrum/sprint-07.md). Plan decisions S7-Q1–Q10 approved as recommended
 (D-064); no scored EXP-1 run without the PO's go-ahead. **Workflow:** each
 feature or fix on its own branch, squash-merged into `sprint/sprint-7` (one commit per task); nothing is pushed until
 the PO approves after review. Sprint 8 needs explicit authorization.
@@ -197,7 +197,7 @@ only plan set.
 
 ## Sprint 3 Progress (2026-12-01 session; historical)
 
-Plan: [`plans/sprint-3.md`](../scrum/sprints/sprint-03.md). All S3 tasks complete; full workspace green.
+Plan: [`plans/sprint-3.md`](scrum/sprint-03.md). All S3 tasks complete; full workspace green.
 
 - [x] S3-02 Confirm reqwest `stream` works under pinned rust-version 1.80; decide async.
 - [x] S3-03 SSE streaming parser + unit tests (`crates/catalysta-core/src/streaming/mod.rs`).
