@@ -98,7 +98,7 @@ Organize related work into outcome-based epics where there are multiple distinct
 issues supporting a coherent initiative. Reuse existing epics when suitable; standalone work can
 remain unassigned. Do not create one-item or catch-all epics, invent child work, or double-count
 epic estimates. During migration, approve the proposed epic mapping and verify actual Jira parent
-relationships as described in the standards' `jira/MIGRATION.md`. In routine planning, propose
+relationships as described in the standards repository's [`jira/MIGRATION.md`](https://github.com/DeathScytheCoding/dev-standards/blob/main/jira/MIGRATION.md). In routine planning, propose
 new epics and changes to membership for approval with the backlog; never silently reorganize work.
 
 Definition of Ready: clear outcome; type, priority and spec references; observable acceptance criteria;

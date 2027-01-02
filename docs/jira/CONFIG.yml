@@ -43,5 +43,5 @@ priorities:
     P3: "4"  # Low
 
 scrum:
-    initial_capacity_points: 24  # Sprints 7 to 9 completed 24, 20 and 28
+    initial_capacity_points: 20  # Sprints 8, 9 and 12 completed 20, 28 and 12
     sprint_length_days: 14
