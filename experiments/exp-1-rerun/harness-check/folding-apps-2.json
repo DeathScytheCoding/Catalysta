@@ -39,12 +39,12 @@
      "REQ-18",
      "REQ-20"
     ],
-    "runnable_check": "python gridcalc.py --version",
+    "runnable_check": "if ((python gridcalc.py --version) -ne 'gridcalc 0.1.0') { Write-Output 'expected the line gridcalc 0.1.0'; exit 1 }",
     "runnable_every": 10
    },
    "goal": {
     "checks": [
-     "python gridcalc.py --version"
+     "if ((python gridcalc.py --version) -ne 'gridcalc 0.1.0') { Write-Output 'expected the line gridcalc 0.1.0'; exit 1 }"
     ]
    }
   },
@@ -70,12 +70,12 @@
      "REQ-19",
      "REQ-20"
     ],
-    "runnable_check": "python pipesim.py --version",
+    "runnable_check": "if ((python pipesim.py --version) -ne 'pipesim 0.1.0') { Write-Output 'expected the line pipesim 0.1.0'; exit 1 }",
     "runnable_every": 10
    },
    "goal": {
     "checks": [
-     "python pipesim.py --version"
+     "if ((python pipesim.py --version) -ne 'pipesim 0.1.0') { Write-Output 'expected the line pipesim 0.1.0'; exit 1 }"
     ]
    }
   },
@@ -101,12 +101,12 @@
      "REQ-19",
      "REQ-20"
     ],
-    "runnable_check": "python ticketdesk.py --version",
+    "runnable_check": "if ((python ticketdesk.py --version) -ne 'ticketdesk 0.1.0') { Write-Output 'expected the line ticketdesk 0.1.0'; exit 1 }",
     "runnable_every": 10
    },
    "goal": {
     "checks": [
-     "python ticketdesk.py --version"
+     "if ((python ticketdesk.py --version) -ne 'ticketdesk 0.1.0') { Write-Output 'expected the line ticketdesk 0.1.0'; exit 1 }"
     ]
    }
   }

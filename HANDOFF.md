@@ -18,7 +18,8 @@ Sprint 10, the EXP-1 re-run ([sprint-10.md](docs/scrum/sprints/sprint-10.md)). A
 
 ## In flight
 
-- Next is the unscored 64k app check. Arms B and C each run the three development apps, with six runs capped at 110 minutes each and up to 11.5 hours total. The Arm A comparison on the same tasks is also pending, with up to 5 hours 45 minutes. Both need the user's Windows PC and local model server and run separately.
+- The folding check at 64k. Run 2 (apps) said nothing about folding and had a fault in its app check (K-073, fixed in the plans). Its repeat (`run-folding-check.ps1 -Part Apps -Round 2`, build `6ce1fc5`) is on
+  the user's PC. After it: apply the rules of the [report](docs/experiments/exp-1-rerun-pilot.md). Arm A on the tasks (up to 5 hours 45 minutes) still needs the user's release of the PC.
 - Merge `main` (Sprint 12 and the move to Jira) while the runner is idle. Track the remaining pilot work in [CAT-26](https://deathscythecoding.atlassian.net/browse/CAT-26).
 
 ## Tried and rejected

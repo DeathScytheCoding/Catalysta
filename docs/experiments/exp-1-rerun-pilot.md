@@ -269,3 +269,25 @@ Build `6ce1fc5`, 4 runs, no runner errors, no leftover processes. Records: `Cata
 - **What this shows:** two thirds fewer full compactions at the same tokens. It does not show equal results: five tasks are too few, and the one task that decides it is unclear.
 
 What follows by the rules: run 2 with the apps, and Arm A on the same tasks (up to 5.75 hours), because folding won.
+
+#### Run 2, the apps (2027-01-01 to 2027-01-02): it says nothing about folding
+
+Build `6ce1fc5`, 6 runs. Records: `Catalysta-pilot\out-folding-apps-64k`. The first start stopped on 2027-01-01 at 10:15 for an unknown reason; the run it cut off (pipesim, C) was made again in full.
+
+| Requirements passed, of 20 | B, no folding | C, folding |
+| --- | ---: | ---: |
+| a3b-gridcalc | 0 | 8 |
+| a5b-ticketdesk | 15 | 11 |
+| a4b-pipesim | 0 | 0 |
+| Total of 60 | 15 | 19 |
+| Full compactions | 2 | 1 |
+| Folds (valid on first reply) | 0 | 13 (20 of 24 attempts) |
+| Tokens in total | 7,501,712 | 9,412,995 |
+
+- **By the rules this run says nothing about folding:** B compacted only 2 times in all, fewer than the 4 that the rule needs. All six runs ended at the 110-minute limit, none with `attempt_final`.
+- **The three zeros:** the programs never had an entry point. One run never ran its program; two cut or overwrote their own file while rewriting it. No scoring fault, no check beyond the prompt.
+- **A fault of the test (K-073):** the goal's command could not fail on such a program, so both pipesim runs were told that it succeeds.
+- **Maybe the 64k window:** the programs were read again 22 to 48 times per run, against 2 to 22 in the 128k runs. The build also changed, so the two can't be told apart.
+
+**Repeat.** The user asked to fix what is broken in the test and run it again. The app plans' commands now compare the printed line; nothing else changes. All six runs are made again
+(`-Part Apps -Round 2`, other seeds), as the one repeat that the rules allow.
