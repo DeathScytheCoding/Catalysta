@@ -2,12 +2,12 @@
 
 The dated plan. [Jira](https://deathscythecoding.atlassian.net/jira/software/projects/CAT/boards/4) is authoritative for issues, status and priorities.
 
-**Waiting for the user's approval. No code before it, and no start before the conditions below hold.**
+**Approved by the user on 2027-01-02, questions 1 to 3 as recommended. Not started: conditions 1 and 2 below do not hold yet.**
 
 - Method: Scrum
 - Jira sprint: 14, "Sprint 14: Benchmark groundwork" (sprint ID 7), not started
 - Branch and base commit: `claude/project-thread-jexfzo` for this plan, from `main` at `fad4713`. The base for the code is question 1
-- Approved scope: the user approved the [proposal](https://claude.ai/artifact/MpHxSZV8AFd1vwKbG1Qorj) "as recommended" on 2027-01-02. That covers the Jira changes and this plan, not its start. The decision gets its number in `docs/DECISIONS.md` when the sprint is approved
+- Approved scope: the user approved the [proposal](https://claude.ai/artifact/MpHxSZV8AFd1vwKbG1Qorj) "as recommended" on 2027-01-02. That covered the Jira changes and the writing of this plan. The plan itself was approved the same day. Both get their numbers in `docs/DECISIONS.md` on the code's branch when the sprint starts
 - Goal: everything needed to compare the same model with and without single Catalysta features, and one BFCL baseline
 - Planned points: 19. Capacity is 20, the average of Sprints 8, 9 and 12 (20, 28 and 12 points)
 - Proposed version: no release
@@ -16,7 +16,7 @@ The dated plan. [Jira](https://deathscythecoding.atlassian.net/jira/software/pro
 
 1. The folding test is over: run 2 and, if the user still wants it, the Arm A comparison.
 2. Pull request 19 (planning in Jira) is merged.
-3. The user has approved this plan.
+3. The user has approved this plan (done, 2027-01-02).
 
 ## Items
 
@@ -58,6 +58,8 @@ About 8 hours in all, an estimate: 4 hours of BFCL for each of two models. Each 
 
 ## Plan decisions for the user
 
+Approved as recommended on 2027-01-02.
+
 | # | Question | Recommendation |
 | --- | --- | --- |
 | 1 | Which base does the code get? `main` lacks the runner changes of Sprints 10 and 11 | `sprint/10-exp-1-rerun`, as an exception to the rule that sprints start from `main`. It is merged into `main` after Sprint 10, and never back into Sprint 10 |
@@ -76,6 +78,7 @@ About 8 hours in all, an estimate: 4 hours of BFCL for each of two models. Each 
 | Date | Issue keys | Evidence / commit | Next action | Blocker or pending Jira operation |
 | --- | --- | --- | --- | --- |
 | 2027-01-02 | CAT-73, CAT-168, CAT-51, CAT-75, CAT-169 | This plan; the issues are in Jira sprint 7 with the status Sprint Planned | The user approves or changes the plan | Starting the Jira sprint, after approval and once the start conditions hold |
+| 2027-01-02 | the same | The user approved the plan as recommended | Wait for the folding test and the merge of pull request 19 | Starting the Jira sprint, once both hold |
 
 ## Review
 
