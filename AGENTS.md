@@ -13,7 +13,7 @@ Read this file first. Before taking an action listed below, read the matching lo
 - **Languages and stack:** Rust (core, experiment runner, mock endpoint), Tauri 2 (desktop adapter), React, TypeScript and Vite (frontend), SQLite
 - **Version is stored in:** `Cargo.toml` (`[workspace.package] version`), `apps/desktop/frontend/package.json` and `apps/desktop/src-tauri/tauri.conf.json`; keep all three the same
 - **Repository:** https://github.com/DeathScytheCoding/Catalysta
-- **Planning backend:** Markdown
+- **Planning backend:** Jira, project CAT ([workflow](docs/jira/WORKFLOW.md), [IDs](docs/jira/CONFIG.yml))
 - **Planning methodology:** Scrum
 - **Container publishing:** none
 
@@ -43,8 +43,9 @@ Run the Rust commands from the repository root and the `npm` commands from `apps
 | `apps/desktop/src-tauri/` | The Tauri adapter: translates commands and events, holds no business logic |
 | `apps/desktop/frontend/` | The React frontend: a pure view |
 | `scripts/ci/` | The checks that developers and CI run |
-| `docs/` | Specification, decisions, known issues, lessons, and `docs/scrum/` (backlog, board, sprints) |
-| `docs/archive/` | Dated records that are no longer updated: old scrum document, project context (with a file-by-file map of the code as of Sprint 7), Sprint 1 item plans |
+| `docs/` | Specification, decisions, known issues and lessons |
+| `docs/jira/` | How planning works in Jira, the project's Jira IDs, dated delivery records, and [which old ID became which issue](docs/jira/MIGRATION.md) |
+| `docs/archive/` | Dated records that are no longer updated: finished sprints (`scrum/`), old scrum document, project context (with a file-by-file map of the code as of Sprint 7), Sprint 1 item plans |
 | `docs/design/`, `docs/research/`, `docs/experiments/`, `docs/system prompts/` | Design concepts, research notes, experiment protocols and results, the bundled prompt set |
 | `experiments/exp-1/` | EXP-1's plans, subjects, freeze record and launchers |
 <!-- END FILL: project -->
@@ -55,7 +56,7 @@ Run the Rust commands from the repository root and the `npm` commands from `apps
 | When | Read and apply |
 | --- | --- |
 | Start or finish project work, or resume after context loss | [Session rules](docs/dev-standards/rules/session.md) and [project handoff skill](docs/dev-standards/handoff/SKILL.md) |
-| Capture, triage, plan or execute delivery work | For Markdown, [Scrum rules](docs/dev-standards/rules/scrum.md). For Jira, `docs/jira/WORKFLOW.md` and `docs/jira/CONFIG.yml`. Use only the configured planning backend. |
+| Capture, triage, plan or execute delivery work | [Jira workflow](docs/jira/WORKFLOW.md) and [Jira configuration](docs/jira/CONFIG.yml). Use only Jira. |
 | Change code or documentation | [Engineering rules](docs/dev-standards/rules/engineering.md) and [this project's language rules](docs/dev-standards/rules/language.md) |
 | Verify acceptance or review delivery work | [Shared Definition of Done](docs/dev-standards/rules/delivery-review.md), engineering rules and the review procedure for the configured backend |
 | Create or clean up a branch, commit, squash merge or push | [Git rules](docs/dev-standards/rules/git.md) |
@@ -89,8 +90,13 @@ Read [the project language rules](docs/dev-standards/rules/language.md) for the 
 <!-- BEGIN FILL: notes -->
 ## Project notes
 
+**All tracking is in Jira.** Ideas, backlog items, bugs, sprints, status and releases are tracked in the Jira project CAT and nowhere else (D-123).
+Do not create a backlog, board, idea list or sprint plan in Markdown. Where a file under `docs/dev-standards/` describes both ways, follow the Jira part and ignore the Markdown part.
+Without a Jira connection, say so and stop planning; do not fall back to files. `docs/KNOWN_ISSUES.md` takes environment limits and experiment findings; new product bugs go to Jira.
+Old IDs such as `B-062` or `PB-016` start the title of their issue and are its label (`migrated-PB-016`).
+
 **Version names have no `v`.** This project's tags are plain semantic versions: `0.7.0`, not `v0.7.0` (D-075). Wherever these rules
-write `vX.Y.Z` (tags, GitHub releases, release commits, PR titles), leave out the `v`. In the release tagging check, a changelog version
+write `vX.Y.Z` (tags, GitHub releases, Jira versions, release commits, PR titles), leave out the `v`. In the release tagging check, a changelog version
 `X.Y.Z` is tagged when the tag `X.Y.Z` exists. Never create a tag that starts with `v`.
 
 **Old file names.** Older entries and archived files use the names from before Sprint 08; [docs/archive/README.md](docs/archive/README.md) maps them.

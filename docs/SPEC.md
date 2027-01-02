@@ -218,7 +218,7 @@ repo/
 │   ├── persistence/        # SQLite, migrations, blob store
 │   └── shared/             # types, errors, ids
 ├── prompts/                # versioned system prompts + mode manifests
-├── docs/                   # SPEC, DECISIONS, KNOWN_ISSUES, LESSONS, scrum/
+├── docs/                   # SPEC, DECISIONS, KNOWN_ISSUES, LESSONS, jira/
 ├── tests/
 │   ├── integration/
 │   ├── soak/               # synthetic long sessions, retention harness
@@ -491,7 +491,7 @@ Project memory is a structured, agent-maintained store of typed entries that rec
 - `MEM-10` **Retrieval.** Structured filters (type, status, tag, link, date) plus case-insensitive keyword matching over title and body. SQLite FTS5 MAY be used because it is lexical, not semantic. No embeddings, vector store, or semantic ranking (deferred, §8).
 - `MEM-11` **UI.** A Project Memory panel to list and filter entries by type and status, view an entry with its links, provenance (jump to the ledger item or file), and revisions, and to create, edit (creates a revision), and archive. List and detail views only: no board, kanban, or sprint view in the MVP.
 - `MEM-12` **Persistence and portability.** Stored in the workspace's SQLite database (`DA-1`) with forward migrations. Export to Markdown/JSON is SHOULD, for backup and version control. Entries are not mirrored into repository files (D-027): mirroring would invite conflicts between agent writes and Git.
-- `MEM-13` **Forward compatibility with scrum views (design constraint).** The schema MUST provide typed entries, explicit status fields whose `backlog_item` vocabulary matches the backlog states used in `docs/scrum/KANBAN.md`, nullable priority and estimate, parent/child (`child_of`) and `in_sprint` links, and stable IDs, so Backlog / Sprint / Task views can later be built as *queries over this store* with no separate data system and no migration of existing entries. A fixture test (AC-MEM-5) proves a `backlog_item` can be linked to a reserved-type `sprint` entry and to child `task` entries and queried; no sprint/task tools or UI ship in the MVP.
+- `MEM-13` **Forward compatibility with scrum views (design constraint).** The schema MUST provide typed entries, explicit status fields whose `backlog_item` vocabulary matches the backlog states used in this project's planning (`docs/jira/CONFIG.yml`), nullable priority and estimate, parent/child (`child_of`) and `in_sprint` links, and stable IDs, so Backlog / Sprint / Task views can later be built as *queries over this store* with no separate data system and no migration of existing entries. A fixture test (AC-MEM-5) proves a `backlog_item` can be linked to a reserved-type `sprint` entry and to child `task` entries and queried; no sprint/task tools or UI ship in the MVP.
 - `MEM-14` **Limits.** Per-entry body cap (default 2k tokens), per-run agent write cap (default 20), and per-workspace entry cap, all configurable, to bound runaway or adversarial writes.
 - `MEM-15` **Reliability.** Memory writes are atomic transactions covered by crash recovery (`DA-4`, `NF-3`); no committed entry or revision is lost across a crash.
 
@@ -938,12 +938,12 @@ Nothing below was deleted. Each item keeps its requirement text or plan referenc
 
 A future direction, not an MVP deliverable. *Revised by D-074 (2026-12-21): the scrum data is its own SQLite record store, not views over project memory (which becomes Markdown, §4.6 note).*
 
-- **Records.** Backlog items, sprints, and each sprint's todo items are rows in the workspace's SQLite database with stable IDs, a recorded status, nullable priority and estimate, links (todo item to backlog item, backlog item to sprint, sprint to its plan), and revision history. Backlog statuses match `docs/scrum/KANBAN.md`.
+- **Records.** Backlog items, sprints, and each sprint's todo items are rows in the workspace's SQLite database with stable IDs, a recorded status, nullable priority and estimate, links (todo item to backlog item, backlog item to sprint, sprint to its plan), and revision history. Backlog statuses match this project's own (`docs/jira/CONFIG.yml`).
 - **Agent tools.** The agent creates and updates these records through tools instead of keeping backlogs and todo lists in files. Keeping the backlog and the current sprint's todo list current is part of the agent's normal work (`SP-5`), not something the views ask for.
 - **Scrum tab.** A Scrum (or project management) tab shows the backlog, a board by status, each sprint, and its todo list. The agent and the user edit the same records.
 - **Progress bars.** Along the top of a project: one long bar for **project progress** (done backlog items over the whole backlog) and, below it, a shorter bar per **sprint** (done todo items over that sprint's todo list; for a closed sprint, its final state). Values come only from recorded statuses, so the bars need no extra agent output and no reading of files. Progress weights by estimate where every item has one and otherwise counts items, and the bar says which it used, since it is an estimate. Clicking a sprint's bar opens that sprint's plan.
 
-Not committed: velocity analytics, burndown charts, multi-user support, generating `docs/scrum/` from the store.
+Not committed: velocity analytics, burndown charts, multi-user support, generating planning files from the store.
 
 ### 8.3 Later phases
 
@@ -1014,7 +1014,7 @@ All decisions are recorded in [`docs/DECISIONS.md`](DECISIONS.md), the single de
 2. Identify the current roadmap phase and which `AC-*` criteria it targets.
 3. Write a short plan; break it into focused, independently testable tasks.
 4. Implement incrementally; write tests with the code (context manager, loop detector, permissions, and providers require tests before merge).
-5. Update `docs/HANDOFF.md`, `docs/LESSONS.md`, `docs/DECISIONS.md`, `docs/KNOWN_ISSUES.md`, and `docs/scrum/` (backlog, board, sprints) when architecture or status changes. Architecture lives in this document (§3) until a separate `ARCHITECTURE.md` is warranted. Do not generate documentation for trivial changes.
+5. Update `docs/HANDOFF.md`, `docs/LESSONS.md`, `docs/DECISIONS.md` and `docs/KNOWN_ISSUES.md`, and the issues in Jira, when architecture or status changes. Architecture lives in this document (§3) until a separate `ARCHITECTURE.md` is warranted. Do not generate documentation for trivial changes.
 6. Avoid large refactors when a smaller change suffices; avoid premature abstraction and premature optimization, but keep replaceable interfaces at the boundaries listed in §3.4.
 
 **Testing priorities**

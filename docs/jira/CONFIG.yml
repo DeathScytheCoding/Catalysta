@@ -1,0 +1,47 @@
+# The project's Jira site and IDs, read from Jira on 2027-01-02. No tokens, passwords or personal data belong here.
+schema_version: 1
+site_url: https://deathscythecoding.atlassian.net
+cloud_id: f90bce8a-cce8-4ed2-a0ea-6d7fd3766403
+project_key: CAT
+project_id: "10003"
+board_id: 4
+
+# Status IDs, not transition IDs.
+statuses:
+    proposed: "10022"
+    ready: "10024"
+    sprint_planned: "10025"
+    in_progress: "3"
+    blocked: "10026"
+    verify: "10023"
+    ready_to_merge: "10027"
+    done: "10021"
+    deferred: "10028"
+    dropped: "10029"
+
+issue_types:
+    epic: "10018"
+    story: "10021"  # feat
+    task: "10020"  # every commit type except feat and fix
+    bug: "10023"  # fix
+    spike: null  # not available; use a task with the label "research"
+    subtask: "10019"
+
+fields:
+    story_points: customfield_10016
+    sprint: customfield_10020
+    fix_versions: fixVersions
+    priority: priority
+    legacy_id: null  # the label "migrated-<old ID>" and the start of the title; see MIGRATION.md
+    spec_references: null  # in the description, under "Requirements"
+
+# P0 is the old backlog's scale: foundational or release-critical. New items use P1 to P3.
+priorities:
+    P0: "1"  # Highest
+    P1: "2"  # High
+    P2: "3"  # Medium
+    P3: "4"  # Low
+
+scrum:
+    initial_capacity_points: 20  # Sprints 8, 9 and 12 completed 20, 28 and 12
+    sprint_length_days: 14
